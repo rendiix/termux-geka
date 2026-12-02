@@ -772,6 +772,26 @@ public final class TermuxConstants {
     /** Termux app and Termux:Styling font.ttf file */
     public static final File TERMUX_FONT_FILE = new File(TERMUX_FONT_FILE_PATH);
 
+    /** Termux app font-bold.ttf file path */
+    public static final String TERMUX_FONT_BOLD_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-bold.ttf";
+    public static final File TERMUX_FONT_BOLD_FILE = new File(TERMUX_FONT_BOLD_FILE_PATH);
+
+    /** Termux app font-italic.ttf file path */
+    public static final String TERMUX_FONT_ITALIC_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-italic.ttf";
+    public static final File TERMUX_FONT_ITALIC_FILE = new File(TERMUX_FONT_ITALIC_FILE_PATH);
+
+    /** Termux app font-bold-italic.ttf file path */
+    public static final String TERMUX_FONT_BOLD_ITALIC_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-bold-italic.ttf";
+    public static final File TERMUX_FONT_BOLD_ITALIC_FILE = new File(TERMUX_FONT_BOLD_ITALIC_FILE_PATH);
+
+    /** Termux app font-thin.ttf file path */
+    public static final String TERMUX_FONT_THIN_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-thin.ttf";
+    public static final File TERMUX_FONT_THIN_FILE = new File(TERMUX_FONT_THIN_FILE_PATH);
+
+    /** Termux app font-light.ttf file path */
+    public static final String TERMUX_FONT_LIGHT_FILE_PATH = TERMUX_DATA_HOME_DIR_PATH + "/font-light.ttf";
+    public static final File TERMUX_FONT_LIGHT_FILE = new File(TERMUX_FONT_LIGHT_FILE_PATH);
+
 
     /** Termux app and plugins crash log file path */
     public static final String TERMUX_CRASH_LOG_FILE_PATH = TERMUX_HOME_DIR_PATH + "/crash_log.md"; // Default: "/data/data/com.termux/files/home/crash_log.md"

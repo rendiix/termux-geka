@@ -151,9 +151,17 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         MAX_FONTSIZE = sizes[2];
     }
 
+    public int getDefaultFontSize() {
+        return DEFAULT_FONTSIZE;
+    }
+
     public int getFontSize() {
         int fontSize = SharedPreferenceUtils.getIntStoredAsString(mSharedPreferences, TERMUX_APP.KEY_FONTSIZE, DEFAULT_FONTSIZE);
         return DataUtils.clamp(fontSize, MIN_FONTSIZE, MAX_FONTSIZE);
+    }
+
+    public int clampFontSize(int value) {
+        return DataUtils.clamp(value, MIN_FONTSIZE, MAX_FONTSIZE);
     }
 
     public void setFontSize(int value) {
@@ -256,6 +264,361 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public void setCrashReportNotificationsEnabled(boolean value) {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, value, false);
+    }
+
+
+    private static String normalizeGestureAction(String value, String fallback) {
+        if (value == null) return fallback;
+        switch (value) {
+            case TERMUX_APP.GESTURE_ACTION_NONE:
+            case TERMUX_APP.GESTURE_ACTION_SHOW_KEYBOARD:
+            case TERMUX_APP.GESTURE_ACTION_SELECT_WORD:
+            case TERMUX_APP.GESTURE_ACTION_SELECT_LINE:
+            case TERMUX_APP.GESTURE_ACTION_PASTE:
+            case TERMUX_APP.GESTURE_ACTION_CONTEXT_MENU:
+            case TERMUX_APP.GESTURE_ACTION_TOGGLE_TOOLBAR:
+            case TERMUX_APP.GESTURE_ACTION_RESET_ZOOM:
+                return value;
+            default:
+                return fallback;
+        }
+    }
+
+    private static String normalizeGestureTapResponseMode(String value) {
+        if (TERMUX_APP.GESTURE_TAP_RESPONSE_INSTANT.equals(value)) {
+            return TERMUX_APP.GESTURE_TAP_RESPONSE_INSTANT;
+        }
+        return TERMUX_APP.GESTURE_TAP_RESPONSE_BALANCED;
+    }
+
+    private static String normalizeGestureMouseAction(String value, String fallback) {
+        if (value == null) return fallback;
+        switch (value) {
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_LEFT_CLICK:
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_RIGHT_CLICK:
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_MIDDLE_CLICK:
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE:
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_NONE:
+                return value;
+            default:
+                return fallback;
+        }
+    }
+
+    private static String normalizeGestureMouseAnchor(String value) {
+        if (TERMUX_APP.GESTURE_MOUSE_ANCHOR_MIDPOINT.equals(value)) {
+            return TERMUX_APP.GESTURE_MOUSE_ANCHOR_MIDPOINT;
+        }
+        return TERMUX_APP.GESTURE_MOUSE_ANCHOR_PRIMARY_FINGER;
+    }
+
+    private static String normalizeGestureTuiScrollMode(String value, String fallback) {
+        if (value == null) return fallback;
+        switch (value) {
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_AUTO:
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_ARROWS:
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_PAGE:
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_HISTORY:
+                return value;
+            default:
+                return fallback;
+        }
+    }
+
+    private static String normalizeGestureTuiScrollSpeed(String value) {
+        if (value == null) return TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_SPEED;
+        switch (value) {
+            case TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_SLOW:
+            case TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_NORMAL:
+            case TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_FAST:
+                return value;
+            default:
+                return TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_SPEED;
+        }
+    }
+
+    public String getGestureSingleTapAction() {
+        return normalizeGestureAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_SINGLE_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION
+        );
+    }
+
+    public void setGestureSingleTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_SINGLE_TAP_ACTION,
+            normalizeGestureAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION), false);
+    }
+
+    public String getGestureDoubleTapAction() {
+        return normalizeGestureAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_DOUBLE_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION
+        );
+    }
+
+    public void setGestureDoubleTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_DOUBLE_TAP_ACTION,
+            normalizeGestureAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION), false);
+    }
+
+    public String getGestureTripleTapAction() {
+        return normalizeGestureAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TRIPLE_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION
+        );
+    }
+
+    public void setGestureTripleTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TRIPLE_TAP_ACTION,
+            normalizeGestureAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION), false);
+    }
+
+    public String getGestureTwoFingerTapAction() {
+        return normalizeGestureAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TWO_FINGER_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION
+        );
+    }
+
+    public void setGestureTwoFingerTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TWO_FINGER_TAP_ACTION,
+            normalizeGestureAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION), false);
+    }
+
+    public String getGestureTapResponseMode() {
+        return normalizeGestureTapResponseMode(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TAP_RESPONSE_MODE, TERMUX_APP.DEFAULT_VALUE_GESTURE_TAP_RESPONSE_MODE, true)
+        );
+    }
+
+    public void setGestureTapResponseMode(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TAP_RESPONSE_MODE,
+            normalizeGestureTapResponseMode(value), false);
+    }
+
+    public boolean isGesturePinchZoomEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_PINCH_ZOOM_ENABLED, TERMUX_APP.DEFAULT_VALUE_GESTURE_PINCH_ZOOM_ENABLED);
+    }
+
+    public void setGesturePinchZoomEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_PINCH_ZOOM_ENABLED, value, false);
+    }
+
+    public boolean isGestureTwoFingerScrollEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TWO_FINGER_SCROLL_ENABLED, TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_SCROLL_ENABLED);
+    }
+
+    public void setGestureTwoFingerScrollEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TWO_FINGER_SCROLL_ENABLED, value, false);
+    }
+
+    public boolean isGestureHapticFeedbackEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_HAPTIC_FEEDBACK_ENABLED, TERMUX_APP.DEFAULT_VALUE_GESTURE_HAPTIC_FEEDBACK_ENABLED);
+    }
+
+    public void setGestureHapticFeedbackEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_HAPTIC_FEEDBACK_ENABLED, value, false);
+    }
+
+    public boolean isGestureTouchMouseEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TOUCH_MOUSE_ENABLED, TERMUX_APP.DEFAULT_VALUE_GESTURE_TOUCH_MOUSE_ENABLED);
+    }
+
+    public void setGestureTouchMouseEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TOUCH_MOUSE_ENABLED, value, false);
+    }
+
+    public String getGestureMouseSingleTapAction() {
+        return normalizeGestureMouseAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_SINGLE_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION
+        );
+    }
+
+    public void setGestureMouseSingleTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_SINGLE_TAP_ACTION,
+            normalizeGestureMouseAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION), false);
+    }
+
+    public String getGestureMouseTwoFingerTapAction() {
+        return normalizeGestureMouseAction(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION, TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION
+        );
+    }
+
+    public void setGestureMouseTwoFingerTapAction(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION,
+            normalizeGestureMouseAction(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION), false);
+    }
+
+    public String getGestureMouseTwoFingerAnchor() {
+        return normalizeGestureMouseAnchor(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_TWO_FINGER_ANCHOR, TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_ANCHOR, true)
+        );
+    }
+
+    public void setGestureMouseTwoFingerAnchor(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_MOUSE_TWO_FINGER_ANCHOR,
+            normalizeGestureMouseAnchor(value), false);
+    }
+
+    public String getGestureTuiScrollMode() {
+        return normalizeGestureTuiScrollMode(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_MODE, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_MODE, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_MODE
+        );
+    }
+
+    public void setGestureTuiScrollMode(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_MODE,
+            normalizeGestureTuiScrollMode(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_MODE), false);
+    }
+
+    public String getGestureTuiTwoFingerScrollMode() {
+        return normalizeGestureTuiScrollMode(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_TWO_FINGER_SCROLL_MODE, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_TWO_FINGER_SCROLL_MODE, true),
+            TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_TWO_FINGER_SCROLL_MODE
+        );
+    }
+
+    public void setGestureTuiTwoFingerScrollMode(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_TWO_FINGER_SCROLL_MODE,
+            normalizeGestureTuiScrollMode(value, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_TWO_FINGER_SCROLL_MODE), false);
+    }
+
+    public String getGestureTuiScrollSpeed() {
+        return normalizeGestureTuiScrollSpeed(
+            SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_SPEED, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_SPEED, true)
+        );
+    }
+
+    public void setGestureTuiScrollSpeed(String value) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_SPEED,
+            normalizeGestureTuiScrollSpeed(value), false);
+    }
+
+    public boolean isGestureTuiScrollInvert() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_INVERT, TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_INVERT);
+    }
+
+    public void setGestureTuiScrollInvert(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_GESTURE_TUI_SCROLL_INVERT, value, false);
+    }
+
+    public void resetGesturePreferencesToDefault() {
+        setGestureSingleTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION);
+        setGestureDoubleTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION);
+        setGestureTripleTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION);
+        setGestureTwoFingerTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION);
+        setGestureTapResponseMode(TERMUX_APP.DEFAULT_VALUE_GESTURE_TAP_RESPONSE_MODE);
+        setGesturePinchZoomEnabled(TERMUX_APP.DEFAULT_VALUE_GESTURE_PINCH_ZOOM_ENABLED);
+        setGestureTwoFingerScrollEnabled(TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_SCROLL_ENABLED);
+        setGestureHapticFeedbackEnabled(TERMUX_APP.DEFAULT_VALUE_GESTURE_HAPTIC_FEEDBACK_ENABLED);
+        setGestureTouchMouseEnabled(TERMUX_APP.DEFAULT_VALUE_GESTURE_TOUCH_MOUSE_ENABLED);
+        setGestureMouseSingleTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION);
+        setGestureMouseTwoFingerTapAction(TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION);
+        setGestureMouseTwoFingerAnchor(TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_ANCHOR);
+        setGestureTuiScrollMode(TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_MODE);
+        setGestureTuiTwoFingerScrollMode(TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_TWO_FINGER_SCROLL_MODE);
+        setGestureTuiScrollSpeed(TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_SPEED);
+        setGestureTuiScrollInvert(TERMUX_APP.DEFAULT_VALUE_GESTURE_TUI_SCROLL_INVERT);
+    }
+
+    private static String normalizeSplitPaneToolbarVisibility(String value) {
+        if (TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE.equals(value)
+            || TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_HIDDEN.equals(value)
+            || TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_ALWAYS.equals(value)) {
+            return value;
+        }
+        return TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_VISIBILITY;
+    }
+
+    private static String normalizeSplitPaneToolbarStyle(String value) {
+        if (TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_COMPACT.equals(value)
+            || TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_TRANSPARENT.equals(value)
+            || TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_SOLID.equals(value)) {
+            return value;
+        }
+        return TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_STYLE;
+    }
+
+    public String getSplitPaneEnabledPresetsCsv() {
+        String raw = SharedPreferenceUtils.getString(
+            mSharedPreferences,
+            TERMUX_APP.KEY_SPLIT_PANE_ENABLED_PRESETS,
+            TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS,
+            true
+        );
+        return (raw == null || raw.trim().isEmpty())
+            ? TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS
+            : raw.trim();
+    }
+
+    public void setSplitPaneEnabledPresetsCsv(String csv) {
+        String value = (csv == null || csv.trim().isEmpty())
+            ? TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS
+            : csv.trim();
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_SPLIT_PANE_ENABLED_PRESETS, value, false);
+    }
+
+    public String getSplitPaneToolbarVisibility() {
+        return normalizeSplitPaneToolbarVisibility(
+            SharedPreferenceUtils.getString(
+                mSharedPreferences,
+                TERMUX_APP.KEY_SPLIT_PANE_TOOLBAR_VISIBILITY,
+                TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_VISIBILITY,
+                true
+            )
+        );
+    }
+
+    public void setSplitPaneToolbarVisibility(String value) {
+        SharedPreferenceUtils.setString(
+            mSharedPreferences,
+            TERMUX_APP.KEY_SPLIT_PANE_TOOLBAR_VISIBILITY,
+            normalizeSplitPaneToolbarVisibility(value),
+            false
+        );
+    }
+
+    public String getSplitPaneToolbarStyle() {
+        return normalizeSplitPaneToolbarStyle(
+            SharedPreferenceUtils.getString(
+                mSharedPreferences,
+                TERMUX_APP.KEY_SPLIT_PANE_TOOLBAR_STYLE,
+                TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_STYLE,
+                true
+            )
+        );
+    }
+
+    public void setSplitPaneToolbarStyle(String value) {
+        SharedPreferenceUtils.setString(
+            mSharedPreferences,
+            TERMUX_APP.KEY_SPLIT_PANE_TOOLBAR_STYLE,
+            normalizeSplitPaneToolbarStyle(value),
+            false
+        );
+    }
+
+    public boolean isSplitPaneDragSwapEnabled() {
+        return SharedPreferenceUtils.getBoolean(
+            mSharedPreferences,
+            TERMUX_APP.KEY_SPLIT_PANE_DRAG_SWAP_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_DRAG_SWAP_ENABLED
+        );
+    }
+
+    public void setSplitPaneDragSwapEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_SPLIT_PANE_DRAG_SWAP_ENABLED, value, false);
+    }
+
+    public void resetSplitPanePreferencesToDefaults() {
+        setSplitPaneEnabledPresetsCsv(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS);
+        setSplitPaneToolbarVisibility(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_VISIBILITY);
+        setSplitPaneToolbarStyle(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_STYLE);
+        setSplitPaneDragSwapEnabled(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_DRAG_SWAP_ENABLED);
     }
 
 }

@@ -2,29 +2,36 @@ package com.termux.shared.termux.extrakeys;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ScheduledExecutorService;
 
 import java.util.Map;
 import java.util.HashMap;
 import java.util.stream.Collectors;
 
+import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.WindowManager;
 import android.widget.GridLayout;
 import android.widget.PopupWindow;
 
@@ -32,6 +39,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.DynamicColors;
+import com.google.android.material.color.MaterialColors;
 import com.termux.shared.R;
 import com.termux.shared.termux.terminal.io.TerminalExtraKeys;
 import com.termux.shared.theme.ThemeUtils;
@@ -203,11 +212,201 @@ public final class ExtraKeysView extends GridLayout {
      * and a swipe up action is done on an extra key. */
     protected PopupWindow mPopupWindow;
 
-    protected ScheduledExecutorService mScheduledExecutor;
     protected Handler mHandler;
+    private Runnable mRepetitiveKeyRunnable;
     protected SpecialButtonsLongHoldRunnable mSpecialButtonsLongHoldRunnable;
     protected int mLongPressCount;
 
+
+    protected int mContainerBackgroundColor;
+    protected int mButtonRippleColor;
+    private int mFixedToolbarHeightPx = 0;
+    private final Typeface mButtonTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private ColorStateList mButtonTextTintList;
+    private ColorStateList mNormalBgTintList;
+    private ColorStateList mActiveBgTintList;
+    private ColorStateList mRippleTintList;
+    private int mActiveTouchPointerId = MotionEvent.INVALID_POINTER_ID;
+    private View mActiveTouchView = null;
+
+    public void setFixedToolbarHeightPx(int heightPx) {
+        int clamped = Math.max(0, heightPx);
+        if (mFixedToolbarHeightPx != clamped) {
+            mFixedToolbarHeightPx = clamped;
+            requestLayout();
+        }
+    }
+
+    /** Callback notified when a popup-enabled Extra Key locks horizontal parent swipes during vertical swipe-up. */
+    public interface OnVerticalPopupLockListener {
+        void onVerticalPopupLockChanged(boolean locked);
+    }
+
+    @Nullable
+    private OnVerticalPopupLockListener mOnVerticalPopupLockListener;
+
+    public void setOnVerticalPopupLockListener(@Nullable OnVerticalPopupLockListener listener) {
+        mOnVerticalPopupLockListener = listener;
+    }
+
+    /**
+     * Computes terminal-synchronized Extra Keys & Composer colors purely from terminal palette
+     * colors without Android framework dependencies.
+     *
+     * @return int[6] = { containerBg, buttonBg, buttonText, buttonActiveBg, buttonActiveText, rippleColor }
+     */
+    public static int[] computeToolbarPalette(int terminalBg, int terminalFg, int terminalCursor) {
+        int bg = 0xFF000000 | terminalBg;
+        int fg = 0xFF000000 | terminalFg;
+        double bgLum = relativeLuminance(bg);
+        boolean isDark = bgLum < 0.45d;
+
+        int buttonBg = isDark
+            ? blendOpaqueRgb(bg, 0xFFFFFFFF, 0.11f)
+            : blendOpaqueRgb(bg, 0xFF000000, 0.09f);
+
+        int fallbackText = isDark ? 0xFFECEFF4 : 0xFF181C20;
+        int buttonText = contrastRatio(fg, buttonBg) >= 3.2d ? fg : fallbackText;
+
+        int buttonActiveBg = blendOpaqueRgb(bg, buttonText, 0.78f);
+        int buttonActiveText;
+        if (contrastRatio(bg, buttonActiveBg) >= 4.5d) {
+            buttonActiveText = bg;
+        } else {
+            int altWhite = 0xFFFFFFFF;
+            int altBlack = 0xFF111316;
+            buttonActiveText = contrastRatio(altWhite, buttonActiveBg) >= contrastRatio(altBlack, buttonActiveBg)
+                ? altWhite
+                : altBlack;
+        }
+
+        int rippleColor = (buttonText & 0x00FFFFFF) | (isDark ? 0x33000000 : 0x24000000);
+        return new int[] { bg, buttonBg, buttonText, buttonActiveBg, buttonActiveText, rippleColor };
+    }
+
+    private static int blendOpaqueRgb(int fromArgb, int toArgb, float ratio) {
+        float t = Math.max(0f, Math.min(1f, ratio));
+        int r1 = (fromArgb >> 16) & 0xFF;
+        int g1 = (fromArgb >> 8) & 0xFF;
+        int b1 = fromArgb & 0xFF;
+        int r2 = (toArgb >> 16) & 0xFF;
+        int g2 = (toArgb >> 8) & 0xFF;
+        int b2 = toArgb & 0xFF;
+        int r = Math.round(r1 + (r2 - r1) * t);
+        int g = Math.round(g1 + (g2 - g1) * t);
+        int b = Math.round(b1 + (b2 - b1) * t);
+        return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    }
+
+    private static double relativeLuminance(int argb) {
+        double r = linearizeChannel(((argb >> 16) & 0xFF) / 255.0d);
+        double g = linearizeChannel(((argb >> 8) & 0xFF) / 255.0d);
+        double b = linearizeChannel((argb & 0xFF) / 255.0d);
+        return (0.2126d * r) + (0.7152d * g) + (0.0722d * b);
+    }
+
+    private static double linearizeChannel(double c) {
+        return c <= 0.04045d ? c / 12.92d : Math.pow((c + 0.055d) / 1.055d, 2.4d);
+    }
+
+    static double contrastRatio(int argb1, int argb2) {
+        double l1 = relativeLuminance(argb1);
+        double l2 = relativeLuminance(argb2);
+        double lighter = Math.max(l1, l2);
+        double darker = Math.min(l1, l2);
+        return (lighter + 0.05d) / (darker + 0.05d);
+    }
+
+    /**
+     * Synchronizes container, key surface, text, active modifier, and ripple colors with the
+     * active terminal background/foreground palette and updates existing child buttons live.
+     */
+    public void applyTerminalPalette(int terminalBg, int terminalFg, int terminalCursor) {
+        int[] palette = computeToolbarPalette(terminalBg, terminalFg, terminalCursor);
+        mContainerBackgroundColor = palette[0];
+        mButtonRippleColor = palette[5];
+        setButtonColors(palette[2], palette[4], palette[1], palette[3]);
+        refreshCachedTintLists();
+        setBackgroundColor(mContainerBackgroundColor);
+
+        int childCount = getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            View child = getChildAt(i);
+            if (child instanceof MaterialButton) {
+                MaterialButton btn = (MaterialButton) child;
+                boolean active = isActiveSpecialButtonView(btn);
+                btn.setRippleColor(mRippleTintList);
+                btn.setBackgroundTintList(active ? mActiveBgTintList : mNormalBgTintList);
+                btn.setTextColor(active ? mButtonActiveTextColor : mButtonTextColor);
+                btn.invalidate();
+            }
+        }
+    }
+
+    private boolean isActiveSpecialButtonView(MaterialButton button) {
+        if (mSpecialButtons == null || button == null) return false;
+        for (SpecialButtonState state : mSpecialButtons.values()) {
+            if (state != null && state.isActive && state.buttons != null && state.buttons.contains(button)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void initDynamicThemeColors(Context context) {
+        Context dynamicContext = DynamicColors.wrapContextIfAvailable(context);
+        boolean isNight = ThemeUtils.isNightModeEnabled(context);
+
+        int defContainer = isNight ? 0xFF1C1B1F : 0xFFF3F3F7;
+        mContainerBackgroundColor = MaterialColors.getColor(dynamicContext,
+            com.google.android.material.R.attr.colorSurfaceContainer,
+            defContainer);
+
+        int defKeyBg = isNight ? 0xFF2B2930 : 0xFFE6E5EA;
+        int keyBg = MaterialColors.getColor(dynamicContext,
+            com.google.android.material.R.attr.colorSurfaceContainerHigh,
+            defKeyBg);
+
+        int defText = isNight ? 0xFFE6E1E5 : 0xFF1C1B1F;
+        int keyText = MaterialColors.getColor(dynamicContext,
+            com.google.android.material.R.attr.colorOnSurface,
+            defText);
+
+        int defActiveBg = isNight ? 0xFF4F378B : 0xFFE8DEF8;
+        int keyActiveBg = MaterialColors.getColor(dynamicContext,
+            com.google.android.material.R.attr.colorPrimaryContainer,
+            defActiveBg);
+
+        int defActiveText = isNight ? 0xFFEADDFF : 0xFF21005D;
+        int keyActiveText = MaterialColors.getColor(dynamicContext,
+            com.google.android.material.R.attr.colorOnPrimaryContainer,
+            defActiveText);
+
+        mButtonRippleColor = MaterialColors.getColor(dynamicContext,
+            androidx.appcompat.R.attr.colorControlHighlight,
+            isNight ? 0x33FFFFFF : 0x22000000);
+
+        setButtonColors(keyText, keyActiveText, keyBg, keyActiveBg);
+        setBackgroundColor(mContainerBackgroundColor);
+    }
+
+    public int getContainerBackgroundColor() {
+        return mContainerBackgroundColor;
+    }
+
+    public int getButtonRippleColor() {
+        return mButtonRippleColor;
+    }
+
+    public boolean isSpecialButtonActive(ExtraKeyButton buttonInfo) {
+        if (buttonInfo == null || !isSpecialButton(buttonInfo)) return false;
+        try {
+            SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonInfo.getKey()));
+            return state != null && state.isActive;
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     public ExtraKeysView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -215,14 +414,45 @@ public final class ExtraKeysView extends GridLayout {
         setRepetitiveKeys(ExtraKeysConstants.PRIMARY_REPETITIVE_KEYS);
         setSpecialButtons(getDefaultSpecialButtons(this));
 
-        setButtonColors(
-            ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_TEXT_COLOR, DEFAULT_BUTTON_TEXT_COLOR),
-            ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_ACTIVE_TEXT_COLOR, DEFAULT_BUTTON_ACTIVE_TEXT_COLOR),
-            ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_BACKGROUND_COLOR, DEFAULT_BUTTON_BACKGROUND_COLOR),
-            ThemeUtils.getSystemAttrColor(context, ATTR_BUTTON_ACTIVE_BACKGROUND_COLOR, DEFAULT_BUTTON_ACTIVE_BACKGROUND_COLOR));
+        initDynamicThemeColors(context);
 
         setLongPressTimeout(ViewConfiguration.getLongPressTimeout());
         setLongPressRepeatDelay(DEFAULT_LONG_PRESS_REPEAT_DELAY);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (mFixedToolbarHeightPx > 0) {
+            heightMeasureSpec = MeasureSpec.makeMeasureSpec(mFixedToolbarHeightPx, MeasureSpec.EXACTLY);
+        }
+        int heightMode = MeasureSpec.getMode(heightMeasureSpec);
+        int heightSize = MeasureSpec.getSize(heightMeasureSpec);
+
+        if (heightMode != MeasureSpec.EXACTLY && getRowCount() > 0) {
+            float density = getContext().getResources().getDisplayMetrics().density;
+            int desiredHeight = Math.round(getRowCount() * 37.5f * density) + getPaddingTop() + getPaddingBottom();
+            if (heightMode == MeasureSpec.AT_MOST) {
+                desiredHeight = Math.min(desiredHeight, heightSize);
+            }
+            heightMeasureSpec = MeasureSpec.makeMeasureSpec(desiredHeight, MeasureSpec.EXACTLY);
+        }
+
+        int rows = getRowCount();
+        int totalHeight = MeasureSpec.getSize(heightMeasureSpec);
+        int innerHeight = totalHeight - getPaddingTop() - getPaddingBottom();
+        if (rows > 0 && innerHeight > 0) {
+            int rowSlotHeight = innerHeight / rows;
+            int childCount = getChildCount();
+            for (int i = 0; i < childCount; i++) {
+                ViewGroup.LayoutParams rawLp = getChildAt(i).getLayoutParams();
+                if (rawLp instanceof GridLayout.LayoutParams) {
+                    GridLayout.LayoutParams lp = (GridLayout.LayoutParams) rawLp;
+                    lp.height = Math.max(1, rowSlotHeight - lp.topMargin - lp.bottomMargin);
+                }
+            }
+        }
+
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
 
@@ -281,6 +511,14 @@ public final class ExtraKeysView extends GridLayout {
         mButtonActiveTextColor = buttonActiveTextColor;
         mButtonBackgroundColor = buttonBackgroundColor;
         mButtonActiveBackgroundColor = buttonActiveBackgroundColor;
+        refreshCachedTintLists();
+    }
+
+    private void refreshCachedTintLists() {
+        mButtonTextTintList = ColorStateList.valueOf(mButtonTextColor);
+        mNormalBgTintList = ColorStateList.valueOf(mButtonBackgroundColor);
+        mActiveBgTintList = ColorStateList.valueOf(mButtonActiveBackgroundColor);
+        mRippleTintList = ColorStateList.valueOf(mButtonRippleColor);
     }
 
 
@@ -352,13 +590,26 @@ public final class ExtraKeysView extends GridLayout {
         return mLongPressRepeatDelay;
     }
 
+    /** Validate and clamp {@code longPressRepeatDelay} to allowed bounds or return default. */
+    public static int resolveLongPressRepeatDelay(int longPressRepeatDelay) {
+        if (longPressRepeatDelay >= MIN_LONG_PRESS__REPEAT_DELAY && longPressRepeatDelay <= MAX_LONG_PRESS__REPEAT_DELAY) {
+            return longPressRepeatDelay;
+        } else {
+            return DEFAULT_LONG_PRESS_REPEAT_DELAY;
+        }
+    }
+
+    /**
+     * Returns true only when finger movement is predominantly upward beyond {@code touchSlop},
+     * allowing parent horizontal pagers to intercept left/right swipes started on popup buttons.
+     */
+    public static boolean shouldLockParentForVerticalPopup(float dx, float dy, int touchSlop) {
+        return dy < -Math.max(0, touchSlop) && Math.abs(dy) > Math.abs(dx);
+    }
+
     /** Set {@link #mLongPressRepeatDelay}. */
     public void setLongPressRepeatDelay(int longPressRepeatDelay) {
-        if (mLongPressRepeatDelay >= MIN_LONG_PRESS__REPEAT_DELAY && mLongPressRepeatDelay <= MAX_LONG_PRESS__REPEAT_DELAY) {
-            mLongPressRepeatDelay = longPressRepeatDelay;
-        } else {
-            mLongPressRepeatDelay = DEFAULT_LONG_PRESS_REPEAT_DELAY;
-        }
+        mLongPressRepeatDelay = resolveLongPressRepeatDelay(longPressRepeatDelay);
     }
 
 
@@ -387,82 +638,201 @@ public final class ExtraKeysView extends GridLayout {
         if (extraKeysInfo == null)
             return;
 
-        for(SpecialButtonState state : mSpecialButtons.values())
+        stopScheduledExecutors();
+        dismissPopup();
+
+        for (SpecialButtonState state : mSpecialButtons.values()) {
             state.buttons = new ArrayList<>();
+            state.setIsCreated(false);
+        }
 
         removeAllViews();
+
+        setUseDefaultMargins(false);
+        setAlignmentMode(ALIGN_BOUNDS);
+
+        float density = getContext().getResources().getDisplayMetrics().density;
+        int padH = (int) (3 * density);
+        int padV = (int) (2.5f * density);
+        setPadding(padH, padV, padH, padV);
+        setBackgroundColor(mContainerBackgroundColor);
+        refreshCachedTintLists();
 
         ExtraKeyButton[][] buttons = extraKeysInfo.getMatrix();
 
         setRowCount(buttons.length);
         setColumnCount(maximumLength(buttons));
 
+        int cornerRadius = (int) (8 * density);
+        int marginH = (int) (2 * density);
+        int marginV = (int) (2.5f * density);
+        final int touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+
         for (int row = 0; row < buttons.length; row++) {
             for (int col = 0; col < buttons[row].length; col++) {
                 final ExtraKeyButton buttonInfo = buttons[row][col];
 
-                MaterialButton button;
-                if (isSpecialButton(buttonInfo)) {
-                    button = createSpecialButton(buttonInfo.getKey(), true);
-                    if (button == null) return;
-                } else {
-                    button = new MaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
+                MaterialButton specialBtn = isSpecialButton(buttonInfo) ? createSpecialButton(buttonInfo.getKey(), true) : null;
+                if (specialBtn == null) {
+                    specialBtn = new PopupHintMaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
+                    specialBtn.setTextColor(mButtonTextColor);
+                    specialBtn.setBackgroundTintList(mNormalBgTintList);
+                }
+                final MaterialButton button = specialBtn;
+                if (button instanceof PopupHintMaterialButton) {
+                    ExtraKeyButton popup = buttonInfo.getPopup();
+                    ((PopupHintMaterialButton) button).setPopupHint(popup != null ? popup.getDisplay() : null);
                 }
 
                 button.setText(buttonInfo.getDisplay());
-                button.setTextColor(mButtonTextColor);
                 button.setAllCaps(mButtonTextAllCaps);
                 button.setPadding(0, 0, 0, 0);
+                button.setCornerRadius(cornerRadius);
+                button.setInsetTop(0);
+                button.setInsetBottom(0);
+                button.setMinHeight(0);
+                button.setMinimumHeight(0);
+                button.setMinWidth(0);
+                button.setMinimumWidth(0);
+                button.setStateListAnimator(null);
+                button.setRippleColor(mRippleTintList);
+                button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                button.setTypeface(mButtonTypeface);
+                button.setSingleLine(true);
+                button.setMaxLines(1);
+                button.setEllipsize(TextUtils.TruncateAt.END);
+                button.setIncludeFontPadding(false);
 
                 button.setOnClickListener(view -> {
                     performExtraKeyButtonHapticFeedback(view, buttonInfo, button);
                     onAnyExtraKeyButtonClick(view, buttonInfo, button);
                 });
 
+                final float[] touchDown = new float[2];
                 button.setOnTouchListener((view, event) -> {
-                    switch (event.getAction()) {
-                        case MotionEvent.ACTION_DOWN:
-                            view.setBackgroundColor(mButtonActiveBackgroundColor);
+                    int action = event.getActionMasked();
+                    switch (action) {
+                        case MotionEvent.ACTION_DOWN: {
+                            int ptrId = event.getPointerId(0);
+                            if (mActiveTouchView != null && mActiveTouchView != view) {
+                                return false;
+                            }
+                            mActiveTouchView = view;
+                            mActiveTouchPointerId = ptrId;
+                            touchDown[0] = event.getX(0);
+                            touchDown[1] = event.getY(0);
+                            if (mOnVerticalPopupLockListener != null) {
+                                mOnVerticalPopupLockListener.onVerticalPopupLockChanged(false);
+                            }
+                            button.setBackgroundTintList(mActiveBgTintList);
+                            button.setTextColor(mButtonActiveTextColor);
                             // Start long press scheduled executors which will be stopped in next MotionEvent
                             startScheduledExecutors(view, buttonInfo, button);
                             return true;
+                        }
 
-                        case MotionEvent.ACTION_MOVE:
+                        case MotionEvent.ACTION_MOVE: {
+                            if (mActiveTouchView != view) return false;
+                            int ptrIdx = mActiveTouchPointerId != MotionEvent.INVALID_POINTER_ID
+                                ? event.findPointerIndex(mActiveTouchPointerId)
+                                : 0;
+                            if (ptrIdx < 0) return true;
+                            float curX = event.getX(ptrIdx);
+                            float curY = event.getY(ptrIdx);
                             if (buttonInfo.getPopup() != null) {
+                                float dx = curX - touchDown[0];
+                                float dy = curY - touchDown[1];
+                                boolean lockVertical = mPopupWindow != null || shouldLockParentForVerticalPopup(dx, dy, touchSlop);
+                                if (lockVertical) {
+                                    if (mOnVerticalPopupLockListener != null) {
+                                        mOnVerticalPopupLockListener.onVerticalPopupLockChanged(true);
+                                    }
+                                    ViewParent parent = view.getParent();
+                                    if (parent != null) {
+                                        parent.requestDisallowInterceptTouchEvent(true);
+                                    }
+                                }
                                 // Show popup on swipe up
-                                if (mPopupWindow == null && event.getY() < 0) {
+                                if (mPopupWindow == null && curY < 0) {
                                     stopScheduledExecutors();
-                                    view.setBackgroundColor(mButtonBackgroundColor);
+                                    if (!isSpecialButtonActive(buttonInfo)) {
+                                        button.setBackgroundTintList(mNormalBgTintList);
+                                        button.setTextColor(mButtonTextColor);
+                                    }
                                     showPopup(view, buttonInfo.getPopup());
                                 }
-                                if (mPopupWindow != null && event.getY() > 0) {
-                                    view.setBackgroundColor(mButtonActiveBackgroundColor);
+                                if (mPopupWindow != null && curY > 0) {
+                                    button.setBackgroundTintList(mActiveBgTintList);
+                                    button.setTextColor(mButtonActiveTextColor);
                                     dismissPopup();
                                 }
                             }
                             return true;
+                        }
 
                         case MotionEvent.ACTION_CANCEL:
-                            view.setBackgroundColor(mButtonBackgroundColor);
+                            if (mActiveTouchView == view) {
+                                mActiveTouchView = null;
+                                mActiveTouchPointerId = MotionEvent.INVALID_POINTER_ID;
+                            }
+                            if (mOnVerticalPopupLockListener != null) {
+                                mOnVerticalPopupLockListener.onVerticalPopupLockChanged(false);
+                            }
+                            if (buttonInfo.getPopup() != null && view.getParent() != null) {
+                                view.getParent().requestDisallowInterceptTouchEvent(false);
+                            }
+                            if (!isSpecialButtonActive(buttonInfo)) {
+                                button.setBackgroundTintList(mNormalBgTintList);
+                                button.setTextColor(mButtonTextColor);
+                            }
+                            dismissPopup();
                             stopScheduledExecutors();
                             return true;
 
-                        case MotionEvent.ACTION_UP:
-                            view.setBackgroundColor(mButtonBackgroundColor);
+                        case MotionEvent.ACTION_POINTER_UP: {
+                            int upPtrId = event.getPointerId(event.getActionIndex());
+                            if (mActiveTouchView != view || upPtrId != mActiveTouchPointerId) {
+                                return true;
+                            }
+                            // Active finger lifted during multi-touch: fall through to UP logic for this pointer
+                        }
+                        case MotionEvent.ACTION_UP: {
+                            if (mActiveTouchView != view) return false;
+                            int ptrIdx = mActiveTouchPointerId != MotionEvent.INVALID_POINTER_ID
+                                ? event.findPointerIndex(mActiveTouchPointerId)
+                                : 0;
+                            float upX = ptrIdx >= 0 ? event.getX(ptrIdx) : event.getX();
+                            float upY = ptrIdx >= 0 ? event.getY(ptrIdx) : event.getY();
+                            mActiveTouchView = null;
+                            mActiveTouchPointerId = MotionEvent.INVALID_POINTER_ID;
+                            if (mOnVerticalPopupLockListener != null) {
+                                mOnVerticalPopupLockListener.onVerticalPopupLockChanged(false);
+                            }
+                            if (buttonInfo.getPopup() != null && view.getParent() != null) {
+                                view.getParent().requestDisallowInterceptTouchEvent(false);
+                            }
+                            if (!isSpecialButtonActive(buttonInfo)) {
+                                button.setBackgroundTintList(mNormalBgTintList);
+                                button.setTextColor(mButtonTextColor);
+                            }
                             stopScheduledExecutors();
-                            // If ACTION_UP up was not from a repetitive key or was with a key with a popup button
+                            boolean withinReleaseBounds = upX >= -touchSlop && upX <= view.getWidth() + touchSlop
+                                && upY >= -touchSlop && upY <= view.getHeight() + touchSlop;
+                            // If ACTION_UP was not from a repetitive key or was with a key with a popup button
                             if (mLongPressCount == 0 || mPopupWindow != null) {
                                 // Trigger popup button click if swipe up complete
                                 if (mPopupWindow != null) {
                                     dismissPopup();
                                     if (buttonInfo.getPopup() != null) {
+                                        performExtraKeyButtonHapticFeedback(view, buttonInfo.getPopup(), button);
                                         onAnyExtraKeyButtonClick(view, buttonInfo.getPopup(), button);
                                     }
-                                } else {
+                                } else if (withinReleaseBounds) {
                                     view.performClick();
                                 }
                             }
                             return true;
+                        }
 
                         default:
                             return true;
@@ -471,17 +841,22 @@ public final class ExtraKeysView extends GridLayout {
 
                 LayoutParams param = new GridLayout.LayoutParams();
                 param.width = 0;
-                if(Build.VERSION.SDK_INT == Build.VERSION_CODES.LOLLIPOP) {
-                   param.height = (int)(heightPx + 0.5);
-                } else {
-                    param.height = 0;
-                }
-                param.setMargins(0, 0, 0, 0);
+                float effectiveHeightPx = heightPx > 0 ? heightPx : (37.5f * density);
+                param.height = Math.max(1, Math.round(effectiveHeightPx) - marginV * 2);
+                param.setMargins(marginH, marginV, marginH, marginV);
                 param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
-                param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
+                param.rowSpec = GridLayout.spec(row, GridLayout.FILL);
                 button.setLayoutParams(param);
 
                 addView(button);
+            }
+        }
+
+        // Clear any special modifier that is no longer present in the active matrix
+        for (SpecialButtonState state : mSpecialButtons.values()) {
+            if (!state.isCreated) {
+                state.setIsActive(false);
+                state.setIsLocked(false);
             }
         }
     }
@@ -500,18 +875,8 @@ public final class ExtraKeysView extends GridLayout {
                 return;
         }
 
-        if (Settings.System.getInt(getContext().getContentResolver(),
-            Settings.System.HAPTIC_FEEDBACK_ENABLED, 0) != 0) {
-
-            if (Build.VERSION.SDK_INT >= 28) {
-                button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            } else {
-                // Perform haptic feedback only if no total silence mode enabled.
-                if (Settings.Global.getInt(getContext().getContentResolver(), "zen_mode", 0) != 2) {
-                    button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                }
-            }
-        }
+        // Delegate directly to Android View haptic settings without synchronous Settings Binder IPC on UI thread.
+        button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     }
 
 
@@ -536,13 +901,21 @@ public final class ExtraKeysView extends GridLayout {
         stopScheduledExecutors();
         mLongPressCount = 0;
         if (mRepetitiveKeys.contains(buttonInfo.getKey())) {
-            // Auto repeat key if long pressed until ACTION_UP stops it by calling stopScheduledExecutors.
-            // Currently, only one (last) repeat key can run at a time. Old ones are stopped.
-            mScheduledExecutor = Executors.newSingleThreadScheduledExecutor();
-            mScheduledExecutor.scheduleWithFixedDelay(() -> {
-                mLongPressCount++;
-                onExtraKeyButtonClick(view, buttonInfo, button);
-            }, mLongPressTimeout, mLongPressRepeatDelay, TimeUnit.MILLISECONDS);
+            // Auto repeat key on the main thread if long pressed until ACTION_UP/ACTION_CANCEL stops it.
+            if (mHandler == null)
+                mHandler = new Handler(Looper.getMainLooper());
+            mRepetitiveKeyRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    if (mRepetitiveKeyRunnable != this) return;
+                    mLongPressCount++;
+                    onExtraKeyButtonClick(view, buttonInfo, button);
+                    if (mRepetitiveKeyRunnable == this && mHandler != null) {
+                        mHandler.postDelayed(this, mLongPressRepeatDelay);
+                    }
+                }
+            };
+            mHandler.postDelayed(mRepetitiveKeyRunnable, mLongPressTimeout);
         } else if (isSpecialButton(buttonInfo)) {
             // Lock the key if long pressed by running mSpecialButtonsLongHoldRunnable after
             // waiting for mLongPressTimeout milliseconds. If user does not long press, then the
@@ -558,9 +931,11 @@ public final class ExtraKeysView extends GridLayout {
     }
 
     public void stopScheduledExecutors() {
-        if (mScheduledExecutor != null) {
-            mScheduledExecutor.shutdownNow();
-            mScheduledExecutor = null;
+        if (mRepetitiveKeyRunnable != null) {
+            if (mHandler != null) {
+                mHandler.removeCallbacks(mRepetitiveKeyRunnable);
+            }
+            mRepetitiveKeyRunnable = null;
         }
 
         if (mSpecialButtonsLongHoldRunnable != null && mHandler != null) {
@@ -577,6 +952,7 @@ public final class ExtraKeysView extends GridLayout {
         }
 
         public void run() {
+            if (mSpecialButtonsLongHoldRunnable != this || !isAttachedToWindow()) return;
             // Toggle active and lock state
             mState.setIsLocked(!mState.isActive);
             mState.setIsActive(!mState.isActive);
@@ -587,39 +963,108 @@ public final class ExtraKeysView extends GridLayout {
 
 
     void showPopup(View view, ExtraKeyButton extraButton) {
-        int width = view.getMeasuredWidth();
-        int height = view.getMeasuredHeight();
-        MaterialButton button;
+        if (view == null || extraButton == null || !view.isAttachedToWindow() || view.getWindowToken() == null) {
+            return;
+        }
+        dismissPopup();
+        float density = getContext().getResources().getDisplayMetrics().density;
+        int width = view.getMeasuredWidth() > 0 ? view.getMeasuredWidth() : Math.round(36 * density);
+        int height = view.getMeasuredHeight() > 0 ? view.getMeasuredHeight() : Math.round(32 * density);
+
+        MaterialButton button = null;
         if (isSpecialButton(extraButton)) {
             button = createSpecialButton(extraButton.getKey(), false);
-            if (button == null) return;
-        } else {
-            button = new MaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
-            button.setTextColor(mButtonTextColor);
         }
+        if (button == null) {
+            button = new MaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
+        }
+
+        // Keep popup opaque and highlighted over terminal text even for inactive special keys or translucent tints.
+        int popupBgColor = (mButtonActiveBackgroundColor & 0xFF000000) == 0
+            ? 0xFF4F378B
+            : (mButtonActiveBackgroundColor | 0xFF000000);
+        int popupStrokeColor = (mButtonActiveTextColor & 0x00FFFFFF) | 0x55000000;
+        button.setTextColor(mButtonActiveTextColor);
+        button.setBackgroundTintList(ColorStateList.valueOf(popupBgColor));
+        button.setStrokeColor(ColorStateList.valueOf(popupStrokeColor));
+        button.setStrokeWidth(Math.max(1, Math.round(1f * density)));
+
+        // Configure single-line text before pixel dimensions because setSingleLine(true) resets lines=1 height.
         button.setText(extraButton.getDisplay());
         button.setAllCaps(mButtonTextAllCaps);
+        button.setSingleLine(true);
+        button.setMaxLines(1);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        button.setIncludeFontPadding(false);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        button.setTypeface(mButtonTypeface);
+        button.setGravity(Gravity.CENTER);
         button.setPadding(0, 0, 0, 0);
+        button.setCornerRadius((int) (8 * density));
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
         button.setMinHeight(0);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinimumHeight(0);
         button.setWidth(width);
         button.setHeight(height);
-        button.setBackgroundColor(mButtonActiveBackgroundColor);
-        mPopupWindow = new PopupWindow(this);
-        mPopupWindow.setWidth(LayoutParams.WRAP_CONTENT);
-        mPopupWindow.setHeight(LayoutParams.WRAP_CONTENT);
+        button.setLayoutParams(new ViewGroup.LayoutParams(width, height));
+
+        mPopupWindow = new PopupWindow(getContext());
+        mPopupWindow.setWidth(width);
+        mPopupWindow.setHeight(height);
         mPopupWindow.setContentView(button);
-        mPopupWindow.setOutsideTouchable(true);
+        mPopupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        mPopupWindow.setElevation(8 * density);
+        mPopupWindow.setClippingEnabled(false);
+        mPopupWindow.setTouchable(false);
+        mPopupWindow.setOutsideTouchable(false);
         mPopupWindow.setFocusable(false);
-        mPopupWindow.showAsDropDown(view, 0, -2 * height);
+        mPopupWindow.setAnimationStyle(0);
+        mPopupWindow.setEnterTransition(null);
+        mPopupWindow.setExitTransition(null);
+        mPopupWindow.setWindowLayoutType(WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL);
+
+        final int[] popupPos = computePopupWindowPosition(view, height, density);
+
+        try {
+            mPopupWindow.showAtLocation(this, Gravity.NO_GRAVITY, popupPos[0], popupPos[1]);
+        } catch (WindowManager.BadTokenException ignored) {
+            dismissPopup();
+        }
+    }
+
+    /** Compute [x, y] in window coordinates so popup always appears above ExtraKeysView top edge. */
+    @androidx.annotation.VisibleForTesting
+    public int[] computePopupWindowPosition(@NonNull View anchorView, int popupHeight, float density) {
+        final int[] viewLocation = new int[2];
+        final int[] containerLocation = new int[2];
+        anchorView.getLocationInWindow(viewLocation);
+        getLocationInWindow(containerLocation);
+
+        int gapPx = Math.round(6 * density);
+        int anchorTopY = Math.min(viewLocation[1], containerLocation[1]);
+        int popupX = viewLocation[0];
+        int popupY = Math.max(0, anchorTopY - popupHeight - gapPx);
+        return new int[]{popupX, popupY};
     }
 
     public void dismissPopup() {
-        mPopupWindow.setContentView(null);
-        mPopupWindow.dismiss();
-        mPopupWindow = null;
+        if (mPopupWindow != null) {
+            mPopupWindow.setContentView(null);
+            mPopupWindow.dismiss();
+            mPopupWindow = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        mActiveTouchView = null;
+        mActiveTouchPointerId = MotionEvent.INVALID_POINTER_ID;
+        stopScheduledExecutors();
+        dismissPopup();
     }
 
 
@@ -655,15 +1100,66 @@ public final class ExtraKeysView extends GridLayout {
     }
 
     public MaterialButton createSpecialButton(String buttonKey, boolean needUpdate) {
-        SpecialButtonState state = mSpecialButtons.get(SpecialButton.valueOf(buttonKey));
+        if (buttonKey == null) return null;
+        SpecialButton specialButton = SpecialButton.valueOf(buttonKey);
+        if (specialButton == null) return null;
+        SpecialButtonState state = mSpecialButtons.get(specialButton);
         if (state == null) return null;
-        state.setIsCreated(true);
-        MaterialButton button = new MaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
+        if (needUpdate) {
+            state.setIsCreated(true);
+        }
+        MaterialButton button = new PopupHintMaterialButton(getContext(), null, android.R.attr.buttonBarButtonStyle);
         button.setTextColor(state.isActive ? mButtonActiveTextColor : mButtonTextColor);
+        button.setBackgroundTintList(state.isActive ? mActiveBgTintList : mNormalBgTintList);
         if (needUpdate) {
             state.buttons.add(button);
         }
         return button;
+    }
+
+    /**
+     * MaterialButton that paints an unobtrusive swipe-up popup hint in the top-right corner
+     * when a button defines a `popup` key or macro.
+     */
+    private static final class PopupHintMaterialButton extends MaterialButton {
+        private final Paint mPopupPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float mDensity;
+        private final float mCachedAscent;
+        @Nullable
+        private String mPopupHint;
+
+        PopupHintMaterialButton(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
+            super(context, attrs, defStyleAttr);
+            mDensity = context.getResources().getDisplayMetrics().density;
+            mPopupPaint.setTextSize(8f * mDensity);
+            mPopupPaint.setTextAlign(Paint.Align.RIGHT);
+            mPopupPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            mCachedAscent = mPopupPaint.getFontMetrics().ascent;
+        }
+
+        void setPopupHint(@Nullable String popupHint) {
+            if (popupHint == null || popupHint.trim().isEmpty()) {
+                mPopupHint = null;
+            } else {
+                String trimmed = popupHint.trim();
+                mPopupHint = trimmed.length() > 5 ? trimmed.substring(0, 5) : trimmed;
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (mPopupHint == null || getWidth() <= 0 || getHeight() <= 0) {
+                return;
+            }
+            int baseColor = getCurrentTextColor();
+            int alpha = Math.round(Color.alpha(baseColor) * 0.58f);
+            mPopupPaint.setColor(Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor)));
+            float x = getWidth() - (3.5f * mDensity);
+            float y = (2f * mDensity) - mCachedAscent;
+            canvas.drawText(mPopupHint, x, y, mPopupPaint);
+        }
     }
 
 

@@ -180,6 +180,113 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED = "crash_report_notifications_enabled";
         public static final boolean DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED = true;
 
+
+        /** Supported terminal gesture actions. */
+        public static final String GESTURE_ACTION_NONE = "none";
+        public static final String GESTURE_ACTION_SHOW_KEYBOARD = "show_keyboard";
+        public static final String GESTURE_ACTION_SELECT_WORD = "select_word";
+        public static final String GESTURE_ACTION_SELECT_LINE = "select_line";
+        public static final String GESTURE_ACTION_PASTE = "paste";
+        public static final String GESTURE_ACTION_CONTEXT_MENU = "context_menu";
+        public static final String GESTURE_ACTION_TOGGLE_TOOLBAR = "toggle_toolbar";
+        public static final String GESTURE_ACTION_RESET_ZOOM = "reset_zoom";
+
+        /** Supported tap responsiveness modes. */
+        public static final String GESTURE_TAP_RESPONSE_BALANCED = "balanced";
+        public static final String GESTURE_TAP_RESPONSE_INSTANT = "instant";
+
+        public static final String KEY_GESTURE_SINGLE_TAP_ACTION = "gesture_single_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION = GESTURE_ACTION_SHOW_KEYBOARD;
+
+        public static final String KEY_GESTURE_DOUBLE_TAP_ACTION = "gesture_double_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION = GESTURE_ACTION_SELECT_WORD;
+
+        public static final String KEY_GESTURE_TRIPLE_TAP_ACTION = "gesture_triple_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION = GESTURE_ACTION_SELECT_LINE;
+
+        public static final String KEY_GESTURE_TWO_FINGER_TAP_ACTION = "gesture_two_finger_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION = GESTURE_ACTION_PASTE;
+
+        public static final String KEY_GESTURE_TAP_RESPONSE_MODE = "gesture_tap_response_mode";
+        public static final String DEFAULT_VALUE_GESTURE_TAP_RESPONSE_MODE = GESTURE_TAP_RESPONSE_BALANCED;
+
+        public static final String KEY_GESTURE_PINCH_ZOOM_ENABLED = "gesture_pinch_zoom_enabled";
+        public static final boolean DEFAULT_VALUE_GESTURE_PINCH_ZOOM_ENABLED = true;
+
+        public static final String KEY_GESTURE_TWO_FINGER_SCROLL_ENABLED = "gesture_two_finger_scroll_enabled";
+        public static final boolean DEFAULT_VALUE_GESTURE_TWO_FINGER_SCROLL_ENABLED = true;
+
+        public static final String KEY_GESTURE_HAPTIC_FEEDBACK_ENABLED = "gesture_haptic_feedback_enabled";
+        public static final boolean DEFAULT_VALUE_GESTURE_HAPTIC_FEEDBACK_ENABLED = true;
+
+        /** Supported touch mouse simulation actions when mouse tracking is active. */
+        public static final String GESTURE_MOUSE_ACTION_LEFT_CLICK = "mouse_left_click";
+        public static final String GESTURE_MOUSE_ACTION_RIGHT_CLICK = "mouse_right_click";
+        public static final String GESTURE_MOUSE_ACTION_MIDDLE_CLICK = "mouse_middle_click";
+        public static final String GESTURE_MOUSE_ACTION_SHELL_GESTURE = "shell_gesture";
+        public static final String GESTURE_MOUSE_ACTION_NONE = "none";
+
+        /** Supported anchor coordinate modes for two-finger tap mouse click. */
+        public static final String GESTURE_MOUSE_ANCHOR_PRIMARY_FINGER = "primary_finger";
+        public static final String GESTURE_MOUSE_ANCHOR_MIDPOINT = "midpoint";
+
+        public static final String KEY_GESTURE_TOUCH_MOUSE_ENABLED = "gesture_touch_mouse_enabled";
+        public static final boolean DEFAULT_VALUE_GESTURE_TOUCH_MOUSE_ENABLED = true;
+
+        public static final String KEY_GESTURE_MOUSE_SINGLE_TAP_ACTION = "gesture_mouse_single_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION = GESTURE_MOUSE_ACTION_LEFT_CLICK;
+
+        public static final String KEY_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION = "gesture_mouse_two_finger_tap_action";
+        public static final String DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION = GESTURE_MOUSE_ACTION_RIGHT_CLICK;
+
+        public static final String KEY_GESTURE_MOUSE_TWO_FINGER_ANCHOR = "gesture_mouse_two_finger_anchor";
+        public static final String DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_ANCHOR = GESTURE_MOUSE_ANCHOR_PRIMARY_FINGER;
+
+        /** Supported TUI scroll modes when alternate buffer or mouse tracking is active. */
+        public static final String GESTURE_TUI_SCROLL_MODE_AUTO = "auto";
+        public static final String GESTURE_TUI_SCROLL_MODE_ARROWS = "arrows";
+        public static final String GESTURE_TUI_SCROLL_MODE_PAGE = "page";
+        public static final String GESTURE_TUI_SCROLL_MODE_HISTORY = "history";
+
+        /** Supported TUI scroll speed presets. */
+        public static final String GESTURE_TUI_SCROLL_SPEED_SLOW = "slow";
+        public static final String GESTURE_TUI_SCROLL_SPEED_NORMAL = "normal";
+        public static final String GESTURE_TUI_SCROLL_SPEED_FAST = "fast";
+
+        public static final String KEY_GESTURE_TUI_SCROLL_MODE = "gesture_tui_scroll_mode";
+        public static final String DEFAULT_VALUE_GESTURE_TUI_SCROLL_MODE = GESTURE_TUI_SCROLL_MODE_AUTO;
+
+        public static final String KEY_GESTURE_TUI_TWO_FINGER_SCROLL_MODE = "gesture_tui_two_finger_scroll_mode";
+        public static final String DEFAULT_VALUE_GESTURE_TUI_TWO_FINGER_SCROLL_MODE = GESTURE_TUI_SCROLL_MODE_AUTO;
+
+        public static final String KEY_GESTURE_TUI_SCROLL_SPEED = "gesture_tui_scroll_speed";
+        public static final String DEFAULT_VALUE_GESTURE_TUI_SCROLL_SPEED = GESTURE_TUI_SCROLL_SPEED_NORMAL;
+
+        public static final String KEY_GESTURE_TUI_SCROLL_INVERT = "gesture_tui_scroll_invert";
+        public static final boolean DEFAULT_VALUE_GESTURE_TUI_SCROLL_INVERT = false;
+
+        /**
+         * Multi-window / split pane settings.
+         */
+        public static final String KEY_SPLIT_PANE_ENABLED_PRESETS = "split_pane_enabled_presets";
+        public static final String DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS = "single,split_2_v,split_2_h,split_3_top,split_3_left,split_4_grid";
+        public static final int SPLIT_PANE_MAX_ENABLED_PRESETS = 6;
+
+        public static final String KEY_SPLIT_PANE_TOOLBAR_VISIBILITY = "split_pane_toolbar_visibility";
+        public static final String SPLIT_PANE_TOOLBAR_VISIBILITY_ALWAYS = "always";
+        public static final String SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE = "auto_hide";
+        public static final String SPLIT_PANE_TOOLBAR_VISIBILITY_HIDDEN = "hidden";
+        public static final String DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_VISIBILITY = SPLIT_PANE_TOOLBAR_VISIBILITY_ALWAYS;
+
+        public static final String KEY_SPLIT_PANE_TOOLBAR_STYLE = "split_pane_toolbar_style";
+        public static final String SPLIT_PANE_TOOLBAR_STYLE_SOLID = "solid";
+        public static final String SPLIT_PANE_TOOLBAR_STYLE_COMPACT = "compact";
+        public static final String SPLIT_PANE_TOOLBAR_STYLE_TRANSPARENT = "transparent";
+        public static final String DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_STYLE = SPLIT_PANE_TOOLBAR_STYLE_SOLID;
+
+        public static final String KEY_SPLIT_PANE_DRAG_SWAP_ENABLED = "split_pane_drag_swap_enabled";
+        public static final boolean DEFAULT_VALUE_SPLIT_PANE_DRAG_SWAP_ENABLED = true;
+
     }
 
 

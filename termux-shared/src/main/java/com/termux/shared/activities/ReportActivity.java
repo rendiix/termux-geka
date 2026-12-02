@@ -1,5 +1,6 @@
 package com.termux.shared.activities;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
@@ -73,6 +74,14 @@ public class ReportActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Logger.logVerbose(LOG_TAG, "onCreate");
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                // Remove activity from recents menu on back button press
+                finishAndRemoveTask();
+            }
+        });
 
         AppCompatActivityUtils.setNightMode(this, NightMode.getAppNightMode().getName(), true);
 
@@ -174,9 +183,9 @@ public class ReportActivity extends AppCompatActivity {
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
-        if (mBundle.containsKey(EXTRA_REPORT_INFO_OBJECT_FILE_PATH)) {
+        if (mBundle != null && mBundle.containsKey(EXTRA_REPORT_INFO_OBJECT_FILE_PATH)) {
             outState.putString(EXTRA_REPORT_INFO_OBJECT_FILE_PATH, mReportInfoFilePath);
-        } else {
+        } else if (mReportInfo != null) {
             outState.putSerializable(EXTRA_REPORT_INFO_OBJECT, mReportInfo);
         }
     }
@@ -194,7 +203,7 @@ public class ReportActivity extends AppCompatActivity {
         final MenuInflater inflater = getMenuInflater();
         inflater.inflate(R.menu.menu_report, menu);
 
-        if (mReportInfo.reportSaveFilePath == null) {
+        if (mReportInfo == null || mReportInfo.reportSaveFilePath == null) {
             MenuItem item = menu.findItem(R.id.menu_item_save_report_to_file);
             if (item != null)
                 item.setEnabled(false);
@@ -204,13 +213,8 @@ public class ReportActivity extends AppCompatActivity {
     }
 
     @Override
-    public void onBackPressed() {
-        // Remove activity from recents menu on back button press
-        finishAndRemoveTask();
-    }
-
-    @Override
     public boolean onOptionsItemSelected(final MenuItem item) {
+        if (mReportInfo == null) return false;
         int id = item.getItemId();
         if (id == R.id.menu_item_share_report) {
             ShareUtils.shareText(this, getString(R.string.title_report_text), ReportInfo.getReportInfoMarkdownString(mReportInfo));

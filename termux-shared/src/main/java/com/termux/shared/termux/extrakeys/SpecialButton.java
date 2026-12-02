@@ -3,6 +3,8 @@ package com.termux.shared.termux.extrakeys;
 import androidx.annotation.NonNull;
 
 import java.util.HashMap;
+import java.util.Locale;
+import java.util.Objects;
 
 /** The {@link Class} that implements special buttons for {@link ExtraKeysView}. */
 public class SpecialButton {
@@ -40,7 +42,25 @@ public class SpecialButton {
      * @param key The unique key name for the special button.
      */
     public static SpecialButton valueOf(String key) {
-        return map.get(key);
+        if (key == null) return null;
+        SpecialButton button = map.get(key);
+        if (button == null) {
+            button = map.get(key.toUpperCase(Locale.ROOT));
+        }
+        return button;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        SpecialButton that = (SpecialButton) o;
+        return Objects.equals(key, that.key);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(key);
     }
 
     @NonNull

@@ -146,7 +146,7 @@ public class ShareUtils {
         if (clipboardManager == null) return null;
 
         ClipData clipData = clipboardManager.getPrimaryClip();
-        if (clipData == null) return null;
+        if (clipData == null || clipData.getItemCount() == 0) return null;
 
         ClipData.Item clipItem = clipData.getItemAt(0);
         if (clipItem == null) return null;
@@ -164,7 +164,11 @@ public class ShareUtils {
      */
     public static void openUrl(final Context context, final String url) {
         if (context == null || url == null || url.isEmpty()) return;
-        Uri uri = Uri.parse(url);
+        String finalUrl = url;
+        if (finalUrl.startsWith("www.")) {
+            finalUrl = "https://" + finalUrl;
+        }
+        Uri uri = Uri.parse(finalUrl);
         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
         try {
             context.startActivity(intent);

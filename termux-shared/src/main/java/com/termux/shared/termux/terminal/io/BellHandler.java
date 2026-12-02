@@ -3,48 +3,80 @@ package com.termux.shared.termux.terminal.io;
 import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 
 import com.termux.shared.logger.Logger;
 
 public class BellHandler {
-    private static BellHandler instance = null;
+    private static volatile BellHandler instance = null;
     private static final Object lock = new Object();
 
     private static final String LOG_TAG = "BellHandler";
 
     public static BellHandler getInstance(Context context) {
-        if (instance == null) {
+        BellHandler current = instance;
+        if (current == null) {
             synchronized (lock) {
-                if (instance == null) {
-                    instance = new BellHandler((Vibrator) context.getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE));
+                current = instance;
+                if (current == null) {
+                    Context appContext = context != null ? context.getApplicationContext() : null;
+                    Vibrator vibrator = resolveVibrator(appContext);
+                    current = new BellHandler(vibrator);
+                    instance = current;
                 }
             }
         }
 
-        return instance;
+        return current;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Vibrator resolveVibrator(Context appContext) {
+        if (appContext == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager manager = (VibratorManager) appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (manager != null) {
+                return manager.getDefaultVibrator();
+            }
+        }
+        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
     }
 
     private static final long DURATION = 50;
     private static final long MIN_PAUSE = 3 * DURATION;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Handler handler;
     private long lastBell = 0;
+    private boolean pendingBell = false;
     private final Runnable bellRunnable;
 
     private BellHandler(final Vibrator vibrator) {
-        bellRunnable = new Runnable() {
+        HandlerThread handlerThread = new HandlerThread("TermuxBellHandler");
+        handlerThread.start();
+        Looper looper = handlerThread.getLooper();
+        this.handler = looper != null ? new Handler(looper) : new Handler(Looper.getMainLooper());
+        this.bellRunnable = new Runnable() {
             @Override
             public void run() {
-                if (vibrator != null) {
+                synchronized (BellHandler.this) {
+                    pendingBell = false;
+                }
+                if (vibrator != null && vibrator.hasVibrator()) {
                     try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            vibrator.vibrate(VibrationEffect.createOneShot(DURATION, VibrationEffect.DEFAULT_AMPLITUDE));
+                        VibrationEffect effect = VibrationEffect.createOneShot(DURATION, VibrationEffect.DEFAULT_AMPLITUDE);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            VibrationAttributes attrs = new VibrationAttributes.Builder()
+                                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                                .build();
+                            vibrator.vibrate(effect, attrs);
                         } else {
-                            vibrator.vibrate(DURATION);
+                            vibrator.vibrate(effect);
                         }
                     } catch (Exception e) {
                         // Issue on samsung devices on android 8
@@ -60,16 +92,20 @@ public class BellHandler {
         long now = now();
         long timeSinceLastBell = now - lastBell;
 
-        if (timeSinceLastBell < 0) {
+        if (pendingBell || timeSinceLastBell < 0) {
             // there is a next bell pending; don't schedule another one
         } else if (timeSinceLastBell < MIN_PAUSE) {
-            // there was a bell recently, schedule the next one
-            handler.postDelayed(bellRunnable, MIN_PAUSE - timeSinceLastBell);
-            lastBell = lastBell + MIN_PAUSE;
+            // there was a bell recently, schedule the next one off the main thread
+            long scheduledAt = lastBell + MIN_PAUSE;
+            long delay = Math.max(0L, scheduledAt - now);
+            lastBell = scheduledAt;
+            pendingBell = true;
+            handler.postDelayed(bellRunnable, delay);
         } else {
-            // the last bell was long ago, do it now
-            bellRunnable.run();
+            // the last bell was long ago, schedule immediately on the bell handler thread
             lastBell = now;
+            pendingBell = true;
+            handler.post(bellRunnable);
         }
     }
 

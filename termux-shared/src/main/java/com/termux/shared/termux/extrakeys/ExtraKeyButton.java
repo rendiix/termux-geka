@@ -88,7 +88,8 @@ public class ExtraKeyButton {
             keys = new String[]{keyFromConfig};
             this.macro = false;
         } else if (macroFromConfig != null) {
-            keys = macroFromConfig.split(" ");
+            String trimmedMacro = macroFromConfig.trim();
+            keys = trimmedMacro.isEmpty() ? new String[0] : trimmedMacro.split("\\s+");
             this.macro = true;
         } else {
             throw new JSONException("All keys have to specify either key or macro");

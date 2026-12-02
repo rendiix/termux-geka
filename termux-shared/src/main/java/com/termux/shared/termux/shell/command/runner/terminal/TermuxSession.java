@@ -165,6 +165,36 @@ public class TermuxSession {
     }
 
     /**
+     * Create a headless viewer {@link TermuxSession} backed by {@link TerminalSession#createViewerSession}
+     * without spawning any shell process or PTY.
+     */
+    @Nullable
+    public static TermuxSession createViewerSession(@NonNull ExecutionCommand executionCommand,
+                                                      @NonNull TerminalSessionClient terminalSessionClient,
+                                                      @Nullable TermuxSessionClient termuxSessionClient,
+                                                      boolean inputEnabled) {
+        if (executionCommand.commandLabel == null) {
+            executionCommand.commandLabel = executionCommand.shellName != null
+                ? executionCommand.shellName
+                : "viewer";
+        }
+        if (!executionCommand.setState(ExecutionCommand.ExecutionState.EXECUTING)) {
+            return null;
+        }
+
+        TerminalSession terminalSession = TerminalSession.createViewerSession(
+            executionCommand.terminalTranscriptRows,
+            inputEnabled,
+            terminalSessionClient
+        );
+        if (executionCommand.shellName != null) {
+            terminalSession.mSessionName = executionCommand.shellName;
+        }
+        terminalSession.initializeEmulator(80, 24, 0, 0);
+        return new TermuxSession(terminalSession, executionCommand, termuxSessionClient, false);
+    }
+
+    /**
      * Signal that this {@link TermuxSession} has finished.  This should be called when
      * {@link TerminalSessionClient#onSessionFinished(TerminalSession)} callback is received by the caller.
      *

@@ -1,14 +1,16 @@
 package com.termux.shared.termux.interact;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.text.Selection;
-import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.ViewGroup.LayoutParams;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+
+import androidx.appcompat.app.AlertDialog;
+
+import com.termux.shared.interact.ExpressiveDialogStyler;
 
 public final class TextInputDialogUtils {
 
@@ -23,6 +25,7 @@ public final class TextInputDialogUtils {
                                  final DialogInterface.OnDismissListener onDismiss) {
         final EditText input = new EditText(activity);
         input.setSingleLine();
+        ExpressiveDialogStyler.styleTextInput(activity, input);
         if (initialText != null) {
             input.setText(initialText);
             Selection.setSelection(input.getText(), initialText.length());
@@ -32,22 +35,22 @@ public final class TextInputDialogUtils {
         input.setImeActionLabel(activity.getResources().getString(positiveButtonText), KeyEvent.KEYCODE_ENTER);
         input.setOnEditorActionListener((v, actionId, event) -> {
             onPositive.onTextSet(input.getText().toString());
-            dialogHolder[0].dismiss();
+            if (dialogHolder[0] != null) dialogHolder[0].dismiss();
             return true;
         });
 
-        float dipInPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, activity.getResources().getDisplayMetrics());
-        // https://www.google.com/design/spec/components/dialogs.html#dialogs-specs
-        int paddingTopAndSides = Math.round(16 * dipInPixels);
-        int paddingBottom = Math.round(24 * dipInPixels);
+        int paddingSides = ExpressiveDialogStyler.dp(activity, 20);
+        int paddingTop = ExpressiveDialogStyler.dp(activity, 14);
+        int paddingBottom = ExpressiveDialogStyler.dp(activity, 18);
 
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setLayoutParams(new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        layout.setPadding(paddingTopAndSides, paddingTopAndSides, paddingTopAndSides, paddingBottom);
+        layout.setPadding(paddingSides, paddingTop, paddingSides, paddingBottom);
         layout.addView(input);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
+        AlertDialog.Builder builder = new AlertDialog.Builder(
+            activity, ExpressiveDialogStyler.dialogThemeResId(activity))
             .setTitle(titleText).setView(layout)
             .setPositiveButton(positiveButtonText, (d, whichButton) -> onPositive.onTextSet(input.getText().toString()));
 
@@ -66,6 +69,8 @@ public final class TextInputDialogUtils {
 
         dialogHolder[0] = builder.create();
         dialogHolder[0].setCanceledOnTouchOutside(false);
+        dialogHolder[0].setOnShowListener(d ->
+            ExpressiveDialogStyler.applySurfaceAndButtons(activity, dialogHolder[0]));
         dialogHolder[0].show();
     }
 

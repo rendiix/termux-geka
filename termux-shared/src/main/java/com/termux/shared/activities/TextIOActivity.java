@@ -19,6 +19,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
@@ -62,6 +63,13 @@ public class TextIOActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Logger.logVerbose(LOG_TAG, "onCreate");
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                confirm();
+            }
+        });
 
         setContentView(R.layout.activity_text_io);
 
@@ -187,7 +195,7 @@ public class TextIOActivity extends AppCompatActivity {
     }
 
     private void updateTextIOInfoText() {
-        if (mTextIOText != null)
+        if (mTextIOInfo != null && mTextIOText != null)
             mTextIOInfo.setText(mTextIOText.getText().toString());
     }
 
@@ -221,20 +229,15 @@ public class TextIOActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == android.R.id.home) {
             confirm();
-        } if (id == R.id.menu_item_cancel) {
+        } else if (id == R.id.menu_item_cancel) {
             cancel();
         } else if (id == R.id.menu_item_share_text) {
-            ShareUtils.shareText(this, mTextIOInfo.getTitle(), text);
+            ShareUtils.shareText(this, mTextIOInfo != null ? mTextIOInfo.getTitle() : null, text);
         } else if (id == R.id.menu_item_copy_text) {
             ShareUtils.copyTextToClipboard(this, text, null);
         }
 
         return false;
-    }
-
-    @Override
-    public void onBackPressed() {
-        confirm();
     }
 
     /** Confirm current text and send it back to calling {@link Activity}. */

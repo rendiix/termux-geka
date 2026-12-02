@@ -24,15 +24,20 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
         mTerminalView = terminalView;
     }
 
+    protected TerminalView getTerminalView() {
+        return mTerminalView;
+    }
+
     @Override
     public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
         if (buttonInfo.isMacro()) {
-            String[] keys = buttonInfo.getKey().split(" ");
+            String[] keys = buttonInfo.getKey().trim().split("\\s+");
             boolean ctrlDown = false;
             boolean altDown = false;
             boolean shiftDown = false;
             boolean fnDown = false;
             for (String key : keys) {
+                if (key.isEmpty()) continue;
                 if (SpecialButton.CTRL.getKey().equals(key)) {
                     ctrlDown = true;
                 } else if (SpecialButton.ALT.getKey().equals(key)) {
@@ -52,6 +57,9 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
     }
 
     protected void onTerminalExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {
+        TerminalView terminalView = getTerminalView();
+        if (terminalView == null || !terminalView.isInputEnabled()) return;
+
         if (PRIMARY_KEY_CODES_FOR_STRINGS.containsKey(key)) {
             Integer keyCode = PRIMARY_KEY_CODES_FOR_STRINGS.get(key);
             if (keyCode == null) return;
@@ -61,16 +69,17 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             if (shiftDown) metaState |= KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
             if (fnDown) metaState |= KeyEvent.META_FUNCTION_ON;
 
-            KeyEvent keyEvent = new KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, metaState);
-            mTerminalView.onKeyDown(keyCode, keyEvent);
+            KeyEvent keyEvent = new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, metaState);
+            terminalView.onKeyDown(keyCode, keyEvent);
         } else {
             // not a control char
+            terminalView.flushComposingText(true);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 key.codePoints().forEach(codePoint -> {
-                    mTerminalView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, codePoint, ctrlDown, altDown);
+                    terminalView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, codePoint, ctrlDown, altDown);
                 });
             } else {
-                TerminalSession session = mTerminalView.getCurrentSession();
+                TerminalSession session = terminalView.getCurrentSession();
                 if (session != null && key.length() > 0)
                     session.write(key);
             }

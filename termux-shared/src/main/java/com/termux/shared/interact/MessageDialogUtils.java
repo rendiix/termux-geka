@@ -1,24 +1,21 @@
 package com.termux.shared.interact;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
+
 import com.termux.shared.R;
-import com.termux.shared.logger.Logger;
 
 public class MessageDialogUtils {
 
     /**
      * Show a message in a dialog
      *
-     * @param context The {@link Context} to use to start the dialog. An {@link Activity} {@link Context}
+     * @param context The {@link Context} to use to start the dialog. An {@link android.app.Activity} {@link Context}
      *                must be passed, otherwise exceptions will be thrown.
      * @param titleText The title text of the dialog.
      * @param messageText The message text of the dialog.
@@ -31,7 +28,7 @@ public class MessageDialogUtils {
     /**
      * Show a message in a dialog
      *
-     * @param context The {@link Context} to use to start the dialog. An {@link Activity} {@link Context}
+     * @param context The {@link Context} to use to start the dialog. An {@link android.app.Activity} {@link Context}
      *                must be passed, otherwise exceptions will be thrown.
      * @param titleText The title text of the dialog.
      * @param messageText The message text of the dialog.
@@ -51,20 +48,31 @@ public class MessageDialogUtils {
                                    final DialogInterface.OnClickListener onNegativeButton,
                                    final DialogInterface.OnDismissListener onDismiss) {
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context, androidx.appcompat.R.style.Theme_AppCompat_Light_Dialog);
+        AlertDialog.Builder builder = new AlertDialog.Builder(
+            context, ExpressiveDialogStyler.dialogThemeResId(context));
 
-        LayoutInflater inflater = (LayoutInflater) context.getSystemService( Context.LAYOUT_INFLATER_SERVICE );
-        View view = inflater.inflate(R.layout.dialog_show_message, null);
+        LayoutInflater inflater = (LayoutInflater) context.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
+        View view = inflater != null ? inflater.inflate(R.layout.dialog_show_message, null) : null;
         if (view != null) {
             builder.setView(view);
 
             TextView titleView = view.findViewById(R.id.dialog_title);
-            if (titleView != null)
+            if (titleView != null) {
                 titleView.setText(titleText);
+                titleView.setTextColor(ExpressiveDialogStyler.surfaceTextColor(context));
+                if (titleView.getParent() instanceof View) {
+                    ((View) titleView.getParent()).setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                }
+            }
 
             TextView messageView = view.findViewById(R.id.dialog_message);
-            if (messageView != null)
+            if (messageView != null) {
                 messageView.setText(messageText);
+                messageView.setTextColor(ExpressiveDialogStyler.secondaryTextColor(context));
+                messageView.setLinkTextColor(ExpressiveDialogStyler.primaryAccentColor(context));
+            }
+        } else {
+            builder.setTitle(titleText).setMessage(messageText);
         }
 
         if (positiveText == null)
@@ -78,16 +86,8 @@ public class MessageDialogUtils {
             builder.setOnDismissListener(onDismiss);
 
         AlertDialog dialog = builder.create();
-
-        dialog.setOnShowListener(dialogInterface -> {
-            Logger.logError("dialog");
-            Button button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (button != null)
-                button.setTextColor(Color.BLACK);
-            button = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            if (button != null)
-                button.setTextColor(Color.BLACK);
-        });
+        dialog.setOnShowListener(dialogInterface ->
+            ExpressiveDialogStyler.applySurfaceAndButtons(context, dialog));
 
         dialog.show();
     }

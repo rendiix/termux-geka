@@ -49,6 +49,24 @@ public class KeyboardUtils {
     }
 
     /**
+     * Toggle soft keyboard using IME {@link WindowInsetsCompat} visibility on API 30+, falling back
+     * to legacy {@link #toggleSoftKeyboard(Context)} on older Android versions.
+     */
+    public static void toggleSoftKeyboard(final Activity activity, final View view) {
+        if (activity == null || view == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (isSoftKeyboardVisible(activity)) {
+                hideSoftKeyboard(activity, view);
+            } else {
+                view.requestFocus();
+                showSoftKeyboard(activity, view);
+            }
+        } else {
+            toggleSoftKeyboard(activity);
+        }
+    }
+
+    /**
      * Show the soft keyboard. The {@code 0} value is passed as {@code flags} so that keyboard is
      * forcefully shown.
      *
