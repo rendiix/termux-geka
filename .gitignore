@@ -37,3 +37,9 @@ local.properties
 .swp
 ehthumbs.db
 Thumbs.db
+
+# Rust native build artifacts
+termux-core/target/
+
+# Local code index
+.codegraph/

@@ -1,10 +1,44 @@
 buildscript {
+    ext {
+        kotlinVersion = "2.4.21"
+        termuxActiveAbis = {
+            def requested = System.getenv("TERMUX_ABIS") ?: (project.findProperty("termuxAbis")?.toString())
+            if (requested) {
+                return requested.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+            }
+            def rustTargetToAbi = [
+                "aarch64-linux-android"  : "arm64-v8a",
+                "armv7-linux-androideabi": "armeabi-v7a",
+                "i686-linux-android"     : "x86",
+                "x86_64-linux-android"   : "x86_64"
+            ]
+            def rustupExe = new File(System.getProperty("user.home"), ".cargo/bin/rustup")
+            def rustupCmd = rustupExe.exists() ? rustupExe.absolutePath : "rustup"
+            def detected = []
+            try {
+                def proc = [rustupCmd, "target", "list", "--installed"].execute()
+                proc.waitFor()
+                if (proc.exitValue() == 0) {
+                    proc.in.text.readLines().each { line ->
+                        def t = line.trim()
+                        if (rustTargetToAbi.containsKey(t)) {
+                            detected << rustTargetToAbi[t]
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return detected.isEmpty() ? ["arm64-v8a"] : detected
+        }()
+    }
     repositories {
         mavenCentral()
         google()
     }
     dependencies {
         classpath "com.android.tools.build:gradle:8.13.2"
+        classpath "com.android.tools:r8:9.5.34"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlinVersion"
     }
 }
 
