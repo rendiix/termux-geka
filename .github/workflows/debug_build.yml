@@ -17,6 +17,14 @@ on:
         options:
           - debug
           - release
+      release_tag:
+        description: 'Custom GitHub Release tag (leave empty for auto v<version>+<sha>)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -82,13 +90,27 @@ jobs:
           echo "APK_DIR_PATH=$APK_DIR_PATH" >> $GITHUB_ENV
           echo "APK_VERSION_TAG=$APK_VERSION_TAG" >> $GITHUB_ENV
           echo "APK_BASENAME_PREFIX=$APK_BASENAME_PREFIX" >> $GITHUB_ENV
+          echo "RELEASE_VERSION_NAME=$RELEASE_VERSION_NAME" >> $GITHUB_ENV
+          echo "BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
 
           echo "Building APKs for '$APK_VERSION_TAG' across all 4 ABIs..."
           export TERMUX_ABIS="arm64-v8a,armeabi-v7a,x86_64,x86"
           export TERMUX_PACKAGE_VARIANT="apt-android-7"
           export TERMUX_APP_VERSION_NAME="${RELEASE_VERSION_NAME/v/}"
           export TERMUX_APK_VERSION_TAG="$APK_VERSION_TAG"
-          if ! ./gradlew "$GRADLE_TASK"; then
+
+          build_ok=false
+          for attempt in 1 2; do
+            if ./gradlew "$GRADLE_TASK"; then
+              build_ok=true
+              break
+            fi
+            if [ "$attempt" -lt 2 ]; then
+              echo "Gradle build attempt $attempt failed, retrying in 15s..."
+              sleep 15
+            fi
+          done
+          if [ "$build_ok" != "true" ]; then
             exit_on_error "Build failed for '$APK_VERSION_TAG' build."
           fi
 
@@ -149,3 +171,30 @@ jobs:
           path: |
             ${{ env.APK_DIR_PATH }}/${{ env.APK_BASENAME_PREFIX }}_sha256sums
             ${{ env.APK_DIR_PATH }}/output-metadata.json
+
+      - name: Publish APKs to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${RELEASE_VERSION_NAME}-${BUILD_TYPE}"
+          fi
+
+          FILES=(
+            "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_arm64-v8a.apk"
+            "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_armeabi-v7a.apk"
+            "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_x86_64.apk"
+            "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_x86.apk"
+            "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_sha256sums"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${FILES[@]}"
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "Termux Geka $TAG" \
+              --notes "Automated $BUILD_TYPE build for commit ${GITHUB_SHA:0:7} (all 4 ABIs: arm64-v8a, armeabi-v7a, x86_64, x86)."
+          fi

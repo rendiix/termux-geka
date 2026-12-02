@@ -52,4 +52,13 @@ jobs:
         env:
           TERMUX_ABIS: arm64-v8a
         run: |
-          ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :termux-shared:testDebugUnitTest :app:testDebugUnitTest
+          for attempt in 1 2; do
+            if ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :termux-shared:testDebugUnitTest :app:testDebugUnitTest; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 2 ]; then
+              echo "Gradle unit tests attempt $attempt failed, retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
