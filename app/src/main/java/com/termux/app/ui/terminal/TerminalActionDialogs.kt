@@ -1,0 +1,455 @@
+package com.termux.app.ui.terminal
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.app.ui.components.ExpressiveDialogHeader
+import com.termux.app.ui.components.ExpressiveDialogSurface
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun UrlSelectionDialog(
+    urls: List<String>,
+    onCopyUrl: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onShareUrl: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ExpressiveDialogSurface(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = Icons.Default.Link,
+                iconTint = MaterialTheme.colorScheme.primary,
+                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                title = "URL di Terminal",
+                subtitle = if (urls.isEmpty()) "Tidak ditemukan tautan pada transkrip" else "Ketuk untuk salin, tahan atau pilih ikon untuk buka",
+                badgeText = if (urls.isNotEmpty()) "${urls.size}" else null
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (urls.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Tidak ada URL terdeteksi pada transkrip sesi terminal saat ini.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        itemsIndexed(urls) { index, url ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                    thickness = 0.6.dp,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = { onCopyUrl(url) },
+                                        onLongClick = { onOpenUrl(url) }
+                                    )
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = url,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onOpenUrl(url) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = "Buka URL",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onShareUrl(url) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Bagikan URL",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
+                    Text(text = "Tutup", fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KillProcessConfirmDialog(
+    pid: Int,
+    sessionTitle: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ExpressiveDialogSurface(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = Icons.Default.Warning,
+                iconTint = MaterialTheme.colorScheme.error,
+                iconContainer = MaterialTheme.colorScheme.errorContainer,
+                title = "Hentikan Proses Sesi?",
+                subtitle = if (pid > 0) "$sessionTitle • PID $pid" else sessionTitle
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Sesi terminal aktif akan dihentikan paksa beserta proses yang sedang berjalan di dalamnya.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
+                    Text(text = "Batal")
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        onConfirm()
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(text = "Hentikan", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CreateNamedSessionDialog(
+    onConfirmNormal: (String?) -> Unit,
+    onConfirmFailsafe: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by rememberSaveable { mutableStateOf("") }
+
+    ExpressiveDialogSurface(onDismiss = onDismiss, imeAware = true) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = Icons.Default.AddCircleOutline,
+                iconTint = MaterialTheme.colorScheme.primary,
+                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                title = "Buat Sesi Bernama",
+                subtitle = "Beri label opsional atau jalankan mode Failsafe"
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Contoh: Build Server, SSH Prod") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        val cleaned = text.trim().ifEmpty { null }
+                        onConfirmNormal(cleaned)
+                        onDismiss()
+                    }
+                ),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                ),
+                trailingIcon = {
+                    if (text.isNotEmpty()) {
+                        IconButton(onClick = { text = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Hapus",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(text = "Batal")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val cleaned = text.trim().ifEmpty { null }
+                        onConfirmFailsafe(cleaned)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(text = "Failsafe", fontWeight = FontWeight.Medium)
+                }
+                Button(
+                    onClick = {
+                        val cleaned = text.trim().ifEmpty { null }
+                        onConfirmNormal(cleaned)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(text = "Buat", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReportIssueConfirmDialog(
+    onIncludeDebugInfo: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ExpressiveDialogSurface(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = Icons.Default.BugReport,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                title = "Laporkan Masalah",
+                subtitle = "Siapkan laporan transkrip & info diagnostik"
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Sertakan info debug Termux dan status paket/plugin agar analisis masalah lebih lengkap?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(text = "Batal")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        onIncludeDebugInfo(false)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(text = "Tanpa Debug")
+                }
+                Button(
+                    onClick = {
+                        onIncludeDebugInfo(true)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(text = "Sertakan", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MaxSessionsReachedDialog(
+    maxSessions: Int,
+    onDismiss: () -> Unit
+) {
+    ExpressiveDialogSurface(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = Icons.Default.Warning,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                title = "Batas Sesi Tercapai",
+                subtitle = "Maksimum $maxSessions sesi aktif"
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Tutup sesi yang sudah selesai atau tidak digunakan di laci sesi terlebih dahulu sebelum membuat sesi baru.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
+                    Text(text = "Mengerti", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}

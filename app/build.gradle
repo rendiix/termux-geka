@@ -1,5 +1,7 @@
 plugins {
     id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "org.jetbrains.kotlin.plugin.compose"
 }
 
 ext {
@@ -23,12 +25,11 @@ android {
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0" // F-Droid does not support split APKs #1904
 
     dependencies {
-        implementation "androidx.annotation:annotation:1.9.0"
-        implementation "androidx.core:core:1.13.1"
+        implementation "androidx.annotation:annotation:1.11.0"
+        implementation "androidx.core:core:1.18.0"
         implementation "androidx.drawerlayout:drawerlayout:1.2.0"
-        implementation "androidx.preference:preference:1.2.1"
         implementation "androidx.viewpager:viewpager:1.0.0"
-        implementation "com.google.android.material:material:1.12.0"
+        implementation "com.google.android.material:material:1.14.0"
         implementation "com.google.guava:guava:24.1-jre"
         implementation "io.noties.markwon:core:$markwonVersion"
         implementation "io.noties.markwon:ext-strikethrough:$markwonVersion"
@@ -38,6 +39,23 @@ android {
 
         implementation project(":terminal-view")
         implementation project(":termux-shared")
+
+        // Jetpack Compose & Material 3
+        def composeBom = platform("androidx.compose:compose-bom:2026.06.01")
+        implementation composeBom
+        implementation "androidx.compose.ui:ui"
+        implementation "androidx.compose.ui:ui-graphics"
+        implementation "androidx.compose.ui:ui-tooling-preview"
+        implementation "androidx.compose.material3:material3"
+        implementation "androidx.compose.material:material-icons-extended"
+        implementation "androidx.activity:activity-compose:1.13.0"
+        implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0"
+        implementation "androidx.lifecycle:lifecycle-runtime-compose:2.10.0"
+        debugImplementation "androidx.compose.ui:ui-tooling"
+        debugImplementation "androidx.compose.ui:ui-test-manifest"
+
+        // Kotlin Coroutines
+        implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
     }
 
     defaultConfig {
@@ -63,16 +81,16 @@ android {
         externalNativeBuild {
             ndkBuild {
                 cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
+                abiFilters(*rootProject.ext.termuxActiveAbis)
             }
         }
 
         splits {
             abi {
-                enable ((gradle.startParameter.taskNames.any { it.contains("Debug") } && splitAPKsForDebugBuilds == "1") ||
-                    (gradle.startParameter.taskNames.any { it.contains("Release") } && splitAPKsForReleaseBuilds == "1"))
+                enable true
                 reset ()
-                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
-                universalApk true
+                include(*rootProject.ext.termuxActiveAbis)
+                universalApk false
             }
         }
     }
@@ -89,8 +107,9 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources false // Reproducible builds
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.debug
         }
 
         debug {
@@ -102,8 +121,8 @@ android {
         // Flag to enable support for the new language APIs
         coreLibraryDesugaringEnabled true
 
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     externalNativeBuild {
@@ -120,6 +139,11 @@ android {
         unitTests {
             includeAndroidResources = true
         }
+    }
+
+    tasks.withType(Test).configureEach {
+        dependsOn(":terminal-emulator:buildRustHost")
+        systemProperty "java.library.path", file("../termux-core/target/debug").absolutePath
     }
 
     packagingOptions {
@@ -142,13 +166,21 @@ android {
 
     buildFeatures {
         buildConfig true
+        compose true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
 dependencies {
     testImplementation "junit:junit:4.13.2"
-    testImplementation "org.robolectric:robolectric:4.10"
-    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:1.1.5"
+    testImplementation "org.robolectric:robolectric:4.18.1"
+    testImplementation "androidx.compose.ui:ui-test-junit4"
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
 }
 
 task versionName {

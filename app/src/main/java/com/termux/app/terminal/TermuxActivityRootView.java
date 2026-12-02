@@ -3,6 +3,7 @@ package com.termux.app.terminal;
 import android.content.Context;
 import android.graphics.Rect;
 import android.inputmethodservice.InputMethodService;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
@@ -74,7 +75,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
 
     private static final String LOG_TAG = "TermuxActivityRootView";
 
+    private static final long MIN_MARGIN_UPDATE_INTERVAL_MS = 40L;
     private static int mStatusBarHeight;
+    private Runnable mPendingMarginRunnable;
 
     public TermuxActivityRootView(Context context) {
         super(context);
@@ -92,6 +95,10 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         mActivity = activity;
     }
 
+    public static void setStatusBarHeight(int statusBarHeight) {
+        mStatusBarHeight = statusBarHeight;
+    }
+
     /**
      * Sets whether root view logging is enabled or not.
      *
@@ -102,18 +109,32 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     }
 
     @Override
-    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-
-        if (marginBottom != null) {
-            if (ROOT_VIEW_LOGGING_ENABLED)
-                Logger.logVerbose(LOG_TAG, "onMeasure: Setting bottom margin to " + marginBottom);
-            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) getLayoutParams();
-            params.setMargins(0, 0, 0, marginBottom);
-            setLayoutParams(params);
-            marginBottom = null;
-            requestLayout();
+    protected void onDetachedFromWindow() {
+        if (mPendingMarginRunnable != null) {
+            removeCallbacks(mPendingMarginRunnable);
+            mPendingMarginRunnable = null;
         }
+        super.onDetachedFromWindow();
+    }
+
+    private void postApplyMarginBottom(final int targetMargin) {
+        if (mPendingMarginRunnable != null) {
+            removeCallbacks(mPendingMarginRunnable);
+        }
+        mPendingMarginRunnable = () -> {
+            mPendingMarginRunnable = null;
+            ViewGroup.LayoutParams rawParams = getLayoutParams();
+            if (rawParams instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
+                if (params.bottomMargin != targetMargin) {
+                    if (ROOT_VIEW_LOGGING_ENABLED)
+                        Logger.logVerbose(LOG_TAG, "postApplyMarginBottom: Setting bottom margin to " + targetMargin);
+                    params.setMargins(0, 0, 0, targetMargin);
+                    setLayoutParams(params);
+                }
+            }
+        };
+        post(mPendingMarginRunnable);
     }
 
     @Override
@@ -128,7 +149,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         if (root_view_logging_enabled)
             Logger.logVerbose(LOG_TAG, ":\nonGlobalLayout:");
 
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) getLayoutParams();
+        ViewGroup.LayoutParams rawParams = getLayoutParams();
+        if (!(rawParams instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
 
         // Skip in multi/floating window mode as the soft keyboard is detached from
         // the app window and wrong calculations may cause flicker.
@@ -137,6 +160,18 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             if (params.bottomMargin != 0) {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Resetting bottom margin in multi-window mode");
+                params.setMargins(0, 0, 0, 0);
+                setLayoutParams(params);
+            }
+            marginBottom = null;
+            lastMarginBottom = null;
+            return;
+        }
+
+        // Fullscreen mode handles IME insets directly via WindowInsetsCompat.Type.ime()
+        // without bottomMargin adjustments, preventing 40ms layout oscillation/flashing.
+        if (mActivity.getProperties() != null && mActivity.getProperties().isUsingFullScreen()) {
+            if (params.bottomMargin != 0) {
                 params.setMargins(0, 0, 0, 0);
                 setLayoutParams(params);
             }
@@ -168,32 +203,18 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
                 ", isVisibleBecauseMargin " + isVisibleBecauseMargin + ", isVisibleBecauseExtraMargin " + isVisibleBecauseExtraMargin);
         }
 
+        final long nowUptime = SystemClock.uptimeMillis();
+
         // If the bottomSpaceViewRect is visible, then remove the margin if needed
         if (isVisible) {
-            // If visible because of margin, i.e the bottom of bottomSpaceViewRect equals that of windowAvailableRect
-            // and a margin has been added
-            // Necessary so that we don't get stuck in an infinite loop since setting margin
-            // will call OnGlobalLayoutListener again and next time bottom space view
-            // will be visible and margin will be set to 0, which again will call
-            // OnGlobalLayoutListener...
-            // Calling addTermuxActivityRootViewGlobalLayoutListener with a delay fails to
-            // set appropriate margins when views are changed quickly since some changes
-            // may be missed.
             if (isVisibleBecauseMargin) {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Visible due to margin");
 
-                // Once the view has been redrawn with new margin, we set margin back to 0 so that
-                // when next time onMeasure() is called, margin 0 is used. This is necessary for
-                // cases when view has been redrawn with new margin because bottom space view was
-                // hidden by keyboard and then view was redrawn again due to layout change (like
-                // keyboard symbol view is switched to), android will add margin below its new position
-                // if its greater than 0, which was already above the keyboard creating x2x margin.
-                // Adding time check since moving split screen divider in landscape causes jitter
-                // and prevents some infinite loops
-                if ((System.currentTimeMillis() - lastMarginBottomTime) > 40) {
-                    lastMarginBottomTime = System.currentTimeMillis();
+                if ((nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
+                    lastMarginBottomTime = nowUptime;
                     marginBottom = 0;
+                    postApplyMarginBottom(0);
                 } else {
                     if (root_view_logging_enabled)
                         Logger.logVerbose(LOG_TAG, "Ignoring restoring marginBottom to 0 since called to quickly");
@@ -204,15 +225,12 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
 
             boolean setMargin = params.bottomMargin != 0;
 
-            // If visible because of extra margin, i.e the bottom of bottomSpaceViewRect is above that of windowAvailableRect
-            // onGlobalLayout: windowAvailableRect 1408, bottomSpaceViewRect 1232, diff -176, bottom 0, isVisible true, isVisibleBecauseMargin false, isVisibleBecauseExtraMargin false
-            // onGlobalLayout: Bottom margin already equals 0
             if (isVisibleBecauseExtraMargin) {
                 // Adding time check since prevents infinite loops, like in landscape mode in freeform mode in Taskbar
-                if ((System.currentTimeMillis() - lastMarginBottomExtraTime) > 40) {
+                if ((nowUptime - lastMarginBottomExtraTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
                     if (root_view_logging_enabled)
                         Logger.logVerbose(LOG_TAG, "Resetting margin since visible due to extra margin");
-                    lastMarginBottomExtraTime = System.currentTimeMillis();
+                    lastMarginBottomExtraTime = nowUptime;
                     // lastMarginBottom must be invalid. May also happen when keyboards are changed.
                     lastMarginBottom = null;
                     setMargin = true;
@@ -230,16 +248,14 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             } else {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Bottom margin already equals 0");
-                // This is done so that when next time onMeasure() is called, lastMarginBottom is used.
-                // This is done since we **expect** the keyboard to have same dimensions next time layout
-                // changes, so best set margin while view is drawn the first time, otherwise it will
-                // cause a jitter when OnGlobalLayoutListener is called with margin 0 and it sets the
-                // likely same lastMarginBottom again and requesting a redraw. Hopefully, this logic
-                // works fine for all cases.
                 marginBottom = lastMarginBottom;
+                if (lastMarginBottom != null && (nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
+                    lastMarginBottomTime = nowUptime;
+                    postApplyMarginBottom(lastMarginBottom);
+                }
             }
         }
-        // ELse find the part of the extra keys/terminal that is hidden and add a margin accordingly
+        // Else find the part of the extra keys/terminal that is hidden and add a margin accordingly
         else {
             int pxHidden = bottomSpaceViewRect.bottom - windowAvailableRect.bottom;
 
@@ -248,39 +264,35 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
 
             boolean setMargin = params.bottomMargin != pxHidden;
 
-            // If invisible despite margin, i.e a margin was added, but the bottom of bottomSpaceViewRect
-            // is still below that of windowAvailableRect, this will trigger OnGlobalLayoutListener
-            // again, so that margins are set properly. May happen when toolbar/extra keys is disabled
-            // and enabled from left drawer, just like case for isVisibleBecauseExtraMargin.
-            // onMeasure: Setting bottom margin to 176
-            // onGlobalLayout: windowAvailableRect 1232, bottomSpaceViewRect 1408, diff 176, bottom 176, isVisible false, isVisibleBecauseMargin false, isVisibleBecauseExtraMargin false
-            // onGlobalLayout: Bottom margin already equals 176
             if (pxHidden > 0 && params.bottomMargin > 0) {
                 if (pxHidden != params.bottomMargin) {
                     if (root_view_logging_enabled)
                         Logger.logVerbose(LOG_TAG, "Force setting margin to 0 since not visible due to wrong margin");
                     pxHidden = 0;
+                    setMargin = true;
                 } else {
+                    // Already at exact pxHidden margin; do not re-apply on every frame to avoid a layout loop.
                     if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Force setting margin since not visible despite required margin");
+                        Logger.logVerbose(LOG_TAG, "Bottom margin already matches pxHidden (" + pxHidden + "); skipping relayout");
+                    setMargin = false;
                 }
-                setMargin = true;
             }
 
-            if (pxHidden  < 0) {
+            if (pxHidden < 0) {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Force setting margin to 0 since new margin is negative");
                 pxHidden = 0;
+                setMargin = params.bottomMargin != 0;
             }
 
-
-            if (setMargin) {
+            if (setMargin && (nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
+                lastMarginBottomTime = nowUptime;
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Setting bottom margin to " + pxHidden);
                 params.setMargins(0, 0, 0, pxHidden);
                 setLayoutParams(params);
                 lastMarginBottom = pxHidden;
-            } else {
+            } else if (!setMargin) {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Bottom margin already equals " + pxHidden);
             }
@@ -290,7 +302,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     public static class WindowInsetsListener implements View.OnApplyWindowInsetsListener {
         @Override
         public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-            mStatusBarHeight =  WindowInsetsCompat.toWindowInsetsCompat(insets).getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            setStatusBarHeight(WindowInsetsCompat.toWindowInsetsCompat(insets).getInsets(WindowInsetsCompat.Type.statusBars()).top);
             // Let view window handle insets however it wants
             return v.onApplyWindowInsets(insets);
         }

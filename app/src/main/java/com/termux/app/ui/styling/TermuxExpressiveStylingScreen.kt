@@ -1,0 +1,314 @@
+package com.termux.app.ui.styling
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.termux.app.styling.STYLING_CUSTOM_ID
+import com.termux.app.styling.StylingTab
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TermuxExpressiveStylingScreen(
+    viewModel: TermuxStylingViewModel,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.statusMessage) {
+        val message = state.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeStatusMessage()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "Tema & Font",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${state.totalColorCount} tema • ${state.allFonts.size} font",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showResetDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = "Reset default"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+                .padding(horizontal = 14.dp)
+        ) {
+            val isUltraCompactHeight = maxHeight < 280.dp
+            val isCompactHeight = maxHeight < 460.dp
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                if (!isUltraCompactHeight) {
+                    if (isCompactHeight) {
+                        CompactTerminalPreviewBar(
+                            palette = state.previewPalette,
+                            fontFamily = state.previewFontFamily,
+                            colorLabel = state.previewColorLabel,
+                            fontLabel = state.previewFontLabel,
+                            isCustomColor = state.activeColorId == STYLING_CUSTOM_ID,
+                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID
+                        )
+                    } else {
+                        TerminalLivePreviewCard(
+                            palette = state.previewPalette,
+                            fontFamily = state.previewFontFamily,
+                            colorLabel = state.previewColorLabel,
+                            fontLabel = state.previewFontLabel,
+                            isCustomColor = state.activeColorId == STYLING_CUSTOM_ID,
+                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                StylingTabSwitcher(
+                    selectedTab = state.selectedTab,
+                    colorCount = state.totalColorCount,
+                    fontCount = state.allFonts.size,
+                    onSelectTab = viewModel::selectTab
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                StylingSearchField(
+                    query = state.searchQuery,
+                    placeholder = if (state.selectedTab == StylingTab.COLORS) {
+                        "Cari tema warna (dracula, nord, catppuccin...)"
+                    } else {
+                        "Cari font terminal (jetbrains...)"
+                    },
+                    onQueryChange = viewModel::updateSearch
+                )
+
+                if (state.selectedTab == StylingTab.COLORS) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ColorFilterRow(
+                        selectedFilter = state.colorFilter,
+                        onSelectFilter = viewModel::selectColorFilter
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                StylingItemsList(
+                    state = state,
+                    onSelectColor = viewModel::selectColor,
+                    onOpenColorLicense = viewModel::openColorLicense,
+                    onSelectFont = viewModel::selectFont,
+                    onOpenFontLicense = viewModel::openFontLicense,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    if (showResetDialog) {
+        ResetStylingDialog(
+            onDismiss = { showResetDialog = false },
+            onResetColors = {
+                showResetDialog = false
+                viewModel.resetColorsToDefault()
+            },
+            onResetFont = {
+                showResetDialog = false
+                viewModel.resetFontToDefault()
+            },
+            onResetAll = {
+                showResetDialog = false
+                viewModel.resetAllToDefault()
+            }
+        )
+    }
+
+    val licenseTitle = state.licenseDialogTitle
+    val licenseContent = state.licenseDialogContent
+    if (licenseTitle != null && licenseContent != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissLicense,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = licenseTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = licenseContent,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissLicense) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StylingItemsList(
+    state: StylingUiState,
+    onSelectColor: (com.termux.app.styling.ColorThemeItem) -> Unit,
+    onOpenColorLicense: (com.termux.app.styling.ColorThemeItem) -> Unit,
+    onSelectFont: (com.termux.app.styling.FontItem) -> Unit,
+    onOpenFontLicense: (com.termux.app.styling.FontItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when {
+        state.isLoading -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = modifier.fillMaxWidth()
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+            }
+        }
+        state.selectedTab == StylingTab.COLORS -> {
+            if (state.filteredColors.isEmpty()) {
+                EmptyStylingResult(
+                    message = "Tidak ada tema warna yang cocok",
+                    modifier = modifier
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = modifier.fillMaxWidth()
+                ) {
+                    items(
+                        items = state.filteredColors,
+                        key = { it.id },
+                        contentType = { "color" }
+                    ) { item ->
+                        ColorThemeRow(
+                            item = item,
+                            isSelected = item.id == state.activeColorId,
+                            onClick = { onSelectColor(item) },
+                            onLicenseClick = { onOpenColorLicense(item) }
+                        )
+                    }
+                }
+            }
+        }
+        else -> {
+            if (state.filteredFonts.isEmpty()) {
+                EmptyStylingResult(
+                    message = "Tidak ada font yang cocok",
+                    modifier = modifier
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = modifier.fillMaxWidth()
+                ) {
+                    items(
+                        items = state.filteredFonts,
+                        key = { it.id },
+                        contentType = { "font" }
+                    ) { item ->
+                        FontItemRow(
+                            item = item,
+                            isSelected = item.id == state.activeFontId,
+                            onClick = { onSelectFont(item) },
+                            onLicenseClick = { onOpenFontLicense(item) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

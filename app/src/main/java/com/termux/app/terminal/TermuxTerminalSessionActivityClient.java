@@ -3,15 +3,16 @@ package com.termux.app.terminal;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
-import android.widget.ListView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,15 +28,21 @@ import com.termux.app.TermuxService;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.termux.terminal.io.BellHandler;
 import com.termux.shared.logger.Logger;
+import com.termux.terminal.NativeStyling;
 import com.termux.terminal.TerminalColors;
+import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalFontMetrics;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.terminal.TextStyle;
+import com.termux.view.TerminalView;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.InputStream;
-import java.util.Properties;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** The {@link TerminalSessionClient} implementation that may require an {@link Activity} for its interface methods. */
 public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionClientBase {
@@ -48,10 +55,56 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     private int mBellSoundId;
 
+    private boolean mBellSoundLoaded = false;
+
+    private boolean mPendingBellPlay = false;
+
+    private long mLastBellBeepTimeMs = 0L;
+
+    private static final long MIN_BEEP_INTERVAL_MS = 150L;
+
     private static final String LOG_TAG = "TermuxTerminalSessionActivityClient";
+
+    private long mLastBackgroundTitleToastTime = 0L;
+    private long mLastBackgroundTitleEventTime = 0L;
+
+    private static Typeface sAssetRegular = null;
+    private static Typeface sAssetBold = null;
+    private static Typeface sAssetItalic = null;
+    private static Typeface sAssetBoldItalic = null;
+    private static Typeface sAssetThin = null;
+    private static boolean sAssetFontsLoaded = false;
+
+    private static final long DEFAULT_ASSET_FONT_SIGNATURE = 0x4A424D6F6E6F4E46L;
+    private static final String DEFAULT_ASSET_FONT_PATH = "fonts/JetBrainsMonoNerdFont-Regular.ttf";
+
+    private static final ExecutorService sFontLoadExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TermuxFontLoader");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger mFontLoadGeneration = new AtomicInteger(0);
+    private volatile long mLastFontSignature = 0L;
+    private volatile boolean mHasAppliedFont = false;
+    private volatile Typeface mLastRegular = null;
+    private volatile Typeface mLastBold = null;
+    private volatile Typeface mLastItalic = null;
+    private volatile Typeface mLastBoldItalic = null;
+    private volatile Typeface mLastThin = null;
 
     public TermuxTerminalSessionActivityClient(TermuxActivity activity) {
         this.mActivity = activity;
+    }
+
+    /** Returns true while the hosting {@link TermuxActivity} has not started finishing/destroying. */
+    public boolean isActivityActive() {
+        return mActivity != null && !mActivity.isFinishing() && !mActivity.isDestroyed();
+    }
+
+    public TermuxActivity getActivity() {
+        return mActivity;
     }
 
     /**
@@ -67,32 +120,38 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     public void onStart() {
         // The service has connected, but data may have changed since we were last in the foreground.
-        // Get the session stored in shared preferences stored by {@link #onStop} if its valid,
-        // otherwise get the last session currently running.
-        if (mActivity.getTermuxService() != null) {
+        // Re-claim client ownership first in case a previous activity's onDestroy() raced with creation.
+        TermuxService service = mActivity.getTermuxService();
+        if (service != null) {
+            service.setTermuxTerminalSessionClient(this);
             setCurrentSession(getCurrentStoredSessionOrLast());
+            updateSessionsForegroundState(true);
             termuxSessionListNotifyUpdated();
         }
 
         // The current terminal session may have changed while being away, force
-        // a refresh of the displayed terminal.
-        mActivity.getTerminalView().onScreenUpdated();
+        // a refresh of all displayed terminal panes.
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            terminalView.onScreenUpdated();
+        }
     }
 
     /**
      * Should be called when mActivity.onResume() is called
      */
     public void onResume() {
-        // Just initialize the mBellSoundPool and load the sound, otherwise bell might not run
-        // the first time bell key is pressed and play() is called, since sound may not be loaded
-        // quickly enough before the call to play(). https://stackoverflow.com/questions/35435625
-        loadBellSoundPool();
+        syncBellBehaviour();
     }
 
     /**
      * Should be called when mActivity.onStop() is called
      */
     public void onStop() {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null || service.getTermuxTerminalSessionClient() == this) {
+            updateSessionsForegroundState(false);
+        }
+
         // Store current session in shared preferences so that it can be restored later in
         // {@link #onStart} if needed.
         setCurrentStoredSession();
@@ -110,28 +169,70 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onReloadActivityStyling() {
         // Set terminal fonts and colors
         checkForFontAndColors();
+        syncBellBehaviour();
     }
 
 
 
     @Override
     public void onTextChanged(@NonNull TerminalSession changedSession) {
-        if (!mActivity.isVisible()) return;
+        String scrollMode = changedSession.consumePendingScrollMode();
+        if (!mActivity.isVisible()) {
+            applyDetachedScrollMode(changedSession, scrollMode);
+            return;
+        }
 
-        if (mActivity.getCurrentSession() == changedSession) mActivity.getTerminalView().onScreenUpdated();
+        TerminalView terminalView = mActivity.findTerminalViewForSession(changedSession);
+        if (terminalView != null) {
+            if ("top".equals(scrollMode) && terminalView.mEmulator != null) {
+                int topRow = -terminalView.mEmulator.getActiveTranscriptRows();
+                terminalView.setTopRow(topRow);
+                terminalView.onScreenUpdated(true);
+            } else if ("keep".equals(scrollMode)) {
+                terminalView.onScreenUpdated(true);
+            } else if ("bottom".equals(scrollMode)) {
+                terminalView.setTopRow(0);
+                terminalView.onScreenUpdated(false);
+            } else {
+                terminalView.onScreenUpdated();
+            }
+        } else {
+            applyDetachedScrollMode(changedSession, scrollMode);
+        }
+    }
+
+    private void applyDetachedScrollMode(@NonNull TerminalSession session, @Nullable String scrollMode) {
+        if (scrollMode == null) return;
+        TerminalEmulator emu = session.getEmulator();
+        if (emu == null) return;
+        if ("top".equals(scrollMode)) {
+            emu.setTopRow(-emu.getActiveTranscriptRows());
+        } else if ("bottom".equals(scrollMode)) {
+            emu.setTopRow(0);
+        }
     }
 
     @Override
     public void onTitleChanged(@NonNull TerminalSession updatedSession) {
         if (!mActivity.isVisible()) return;
 
-        if (updatedSession != mActivity.getCurrentSession()) {
-            // Only show toast for other sessions than the current one, since the user
-            // probably consciously caused the title change to change in the current session
+        if (!mActivity.isSessionVisibleInAnyPane(updatedSession)) {
+            // Only show toast for sessions not currently visible in any pane, since the user
+            // probably consciously caused the title change in a visible pane
             // and don't want an annoying toast for that.
-            mActivity.showToast(toToastTitle(updatedSession), true);
+            // Suppress toast when background sessions emit rapid title spinner updates.
+            long now = SystemClock.uptimeMillis();
+            boolean rapidChurn = (now - mLastBackgroundTitleEventTime) < 2000L;
+            mLastBackgroundTitleEventTime = now;
+            if (!rapidChurn
+                    && !mActivity.getProperties().areTerminalSessionChangeToastsDisabled()
+                    && (now - mLastBackgroundTitleToastTime) >= 15000L) {
+                mLastBackgroundTitleToastTime = now;
+                mActivity.showToast(toToastTitle(updatedSession), false);
+            }
         }
 
+        mActivity.refreshSplitPaneHeaders();
         termuxSessionListNotifyUpdated();
     }
 
@@ -145,23 +246,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
-        int index = service.getIndexOfSession(finishedSession);
-
-        // For plugin commands that expect the result back, we should immediately close the session
-        // and send the result back instead of waiting fo the user to press enter.
-        // The plugin can handle/show errors itself.
+        TermuxSession termuxSession = service.getTermuxSessionForTerminalSession(finishedSession);
+        if (finishedSession.isRemainOnExit()) {
+            termuxSessionListNotifyUpdated();
+            return;
+        }
         boolean isPluginExecutionCommandWithPendingResult = false;
-        TermuxSession termuxSession = service.getTermuxSession(index);
-        if (termuxSession != null) {
+        if (termuxSession != null && termuxSession.getExecutionCommand() != null) {
             isPluginExecutionCommandWithPendingResult = termuxSession.getExecutionCommand().isPluginExecutionCommandWithPendingResult();
             if (isPluginExecutionCommandWithPendingResult)
                 Logger.logVerbose(LOG_TAG, "The \"" + finishedSession.mSessionName + "\" session will be force finished automatically since result in pending.");
         }
 
-        if (mActivity.isVisible() && finishedSession != mActivity.getCurrentSession()) {
-            // Show toast for non-current sessions that exit.
+        if (mActivity.isVisible() && !mActivity.isSessionVisibleInAnyPane(finishedSession)) {
+            // Show toast for non-visible sessions that exit.
             // Verify that session was not removed before we got told about it finishing:
-            if (index >= 0)
+            if (termuxSession != null)
                 mActivity.showToast(toToastTitle(finishedSession) + " - exited", true);
         }
 
@@ -170,12 +270,16 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // not be able to have multiple launcher icons.
             if (service.getTermuxSessionsSize() > 1 || isPluginExecutionCommandWithPendingResult) {
                 removeFinishedSession(finishedSession);
+            } else {
+                termuxSessionListNotifyUpdated();
             }
         } else {
             // Once we have a separate launcher icon for the failsafe session, it
             // should be safe to auto-close session on exit code '0' or '130'.
             if (finishedSession.getExitStatus() == 0 || finishedSession.getExitStatus() == 130 || isPluginExecutionCommandWithPendingResult) {
                 removeFinishedSession(finishedSession);
+            } else {
+                termuxSessionListNotifyUpdated();
             }
         }
     }
@@ -191,9 +295,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
         if (!mActivity.isVisible()) return;
 
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (terminalView == null || terminalView.mEmulator == null) return;
+
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)
-            mActivity.getTerminalView().mEmulator.paste(text);
+            terminalView.mEmulator.paste(text);
     }
 
     @Override
@@ -205,9 +312,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 BellHandler.getInstance(mActivity).doBell();
                 break;
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_BEEP:
-                loadBellSoundPool();
-                if (mBellSoundPool != null)
-                    mBellSoundPool.play(mBellSoundId, 1.f, 1.f, 1, 0, 1.f);
+                playBellSound();
                 break;
             case TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_IGNORE:
                 // Ignore the bell character.
@@ -217,8 +322,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     @Override
     public void onColorsChanged(@NonNull TerminalSession changedSession) {
+        TerminalView targetView = mActivity.findTerminalViewForSession(changedSession);
+        if (targetView != null) {
+            targetView.invalidate();
+        }
         if (mActivity.getCurrentSession() == changedSession)
             updateBackgroundColor();
+    }
+
+    @Override
+    public void onTerminalCursorStateChange(@NonNull TerminalSession session, boolean enabled) {
+        if (session != mActivity.getCurrentSession()) return;
+        onTerminalCursorStateChange(enabled);
     }
 
     @Override
@@ -231,7 +346,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         // If cursor is to enabled now, then start cursor blinking if blinking is enabled
         // otherwise stop cursor blinking
-        mActivity.getTerminalView().setTerminalCursorBlinkerState(enabled, false);
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (terminalView != null) {
+            terminalView.setTerminalCursorBlinkerState(enabled, false);
+        }
     }
 
     @Override
@@ -251,7 +369,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onResetTerminalSession() {
         // Ensure blinker starts again after reset if cursor blinking was disabled before reset like
         // with "tput civis" which would have called onTerminalCursorStateChange()
-        mActivity.getTerminalView().setTerminalCursorBlinkerState(true, true);
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (terminalView != null) {
+            terminalView.setTerminalCursorBlinkerState(true, true);
+        }
     }
 
 
@@ -263,27 +384,79 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
 
 
+    public synchronized void syncBellBehaviour() {
+        if (mActivity.getProperties() != null
+            && mActivity.getProperties().getBellBehaviour() == TermuxPropertyConstants.IVALUE_BELL_BEHAVIOUR_BEEP) {
+            loadBellSoundPool();
+        } else {
+            releaseBellSoundPool();
+        }
+    }
+
     /** Load mBellSoundPool */
     private synchronized void loadBellSoundPool() {
         if (mBellSoundPool == null) {
-            mBellSoundPool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
+            SoundPool pool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
                 new AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build()).build();
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).build()).build();
+
+            mBellSoundLoaded = false;
+            mPendingBellPlay = false;
+            pool.setOnLoadCompleteListener((soundPool, sampleId, status) -> {
+                synchronized (TermuxTerminalSessionActivityClient.this) {
+                    if (soundPool == mBellSoundPool && sampleId == mBellSoundId && status == 0) {
+                        mBellSoundLoaded = true;
+                        if (mPendingBellPlay) {
+                            mPendingBellPlay = false;
+                            mLastBellBeepTimeMs = SystemClock.uptimeMillis();
+                            soundPool.play(mBellSoundId, 1.f, 1.f, 1, 0, 1.f);
+                        }
+                    }
+                }
+            });
 
             try {
-                mBellSoundId = mBellSoundPool.load(mActivity, com.termux.shared.R.raw.bell, 1);
-            } catch (Exception e){
+                mBellSoundId = pool.load(mActivity, com.termux.shared.R.raw.bell, 1);
+                mBellSoundPool = pool;
+            } catch (Exception e) {
                 // Catch java.lang.RuntimeException: Unable to resume activity {com.termux/com.termux.app.TermuxActivity}: android.content.res.Resources$NotFoundException: File res/raw/bell.ogg from drawable resource ID
                 Logger.logStackTraceWithMessage(LOG_TAG, "Failed to load bell sound pool", e);
+                try {
+                    pool.release();
+                } catch (Exception ignored) {
+                }
+                mBellSoundPool = null;
+                mBellSoundId = 0;
+                mBellSoundLoaded = false;
+                mPendingBellPlay = false;
+            }
+        }
+    }
+
+    private synchronized void playBellSound() {
+        long now = SystemClock.uptimeMillis();
+        if (now - mLastBellBeepTimeMs < MIN_BEEP_INTERVAL_MS) {
+            return;
+        }
+        loadBellSoundPool();
+        if (mBellSoundPool != null && mBellSoundId != 0) {
+            if (mBellSoundLoaded) {
+                mLastBellBeepTimeMs = now;
+                mBellSoundPool.play(mBellSoundId, 1.f, 1.f, 1, 0, 1.f);
+            } else {
+                mPendingBellPlay = true;
             }
         }
     }
 
     /** Release mBellSoundPool resources */
     private synchronized void releaseBellSoundPool() {
+        mBellSoundLoaded = false;
+        mPendingBellPlay = false;
         if (mBellSoundPool != null) {
             mBellSoundPool.release();
             mBellSoundPool = null;
+            mBellSoundId = 0;
         }
     }
 
@@ -293,21 +466,50 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void setCurrentSession(TerminalSession session) {
         if (session == null) return;
 
-        if (mActivity.getTerminalView().attachSession(session)) {
-            // notify about switched session if not already displaying the session
+        TerminalSession previousSession = mActivity.getCurrentSession();
+        session.updateTerminalSessionClient(this);
+        mActivity.onSessionSelected(session);
+        TerminalSession afterSession = mActivity.getCurrentSession();
+        if (afterSession != previousSession) {
+            notifyOfSessionChange();
+            termuxSessionListNotifyUpdated();
+        }
+        updateSessionsForegroundState(mActivity.isVisible());
+        updateBackgroundColor();
+    }
+
+    /** Called by TermuxActivity after applying a multi-pane split layout. */
+    public void afterSplitLayoutApplied(@NonNull TerminalSession activeSession) {
+        afterSplitLayoutApplied(activeSession, true);
+    }
+
+    /** Called by TermuxActivity after applying a multi-pane split layout. */
+    public void afterSplitLayoutApplied(@NonNull TerminalSession activeSession, boolean notifyChange) {
+        if (notifyChange) {
             notifyOfSessionChange();
         }
-
-        // We call the following even when the session is already being displayed since config may
-        // be stale, like current session not selected or scrolled to.
-        checkAndScrollToSession(session);
+        termuxSessionListNotifyUpdated();
+        updateSessionsForegroundState(mActivity.isVisible());
         updateBackgroundColor();
+    }
+
+    private void updateSessionsForegroundState(boolean activityVisible) {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return;
+
+        List<TermuxSession> sessions = service.getTermuxSessions();
+        for (int i = 0; i < sessions.size(); i++) {
+            TerminalSession ts = sessions.get(i).getTerminalSession();
+            if (ts != null) {
+                ts.setForeground(activityVisible && mActivity.isSessionVisibleInAnyPane(ts));
+            }
+        }
     }
 
     void notifyOfSessionChange() {
         if (!mActivity.isVisible()) return;
 
-        if (!mActivity.getProperties().areTerminalSessionChangeToastsDisabled()) {
+        if (mActivity.getProperties() != null && !mActivity.getProperties().areTerminalSessionChangeToastsDisabled()) {
             TerminalSession session = mActivity.getCurrentSession();
             mActivity.showToast(toToastTitle(session), false);
         }
@@ -344,13 +546,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void renameSession(final TerminalSession sessionToRename) {
         if (sessionToRename == null) return;
 
+        com.termux.app.ui.terminal.TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null) {
+            bridge.showRenameSessionDialog(sessionToRename);
+            return;
+        }
+
         TextInputDialogUtils.textInput(mActivity, R.string.title_rename_session, sessionToRename.mSessionName, R.string.action_rename_session_confirm, text -> {
-            renameSession(sessionToRename, text);
-            termuxSessionListNotifyUpdated();
+            setSessionName(sessionToRename, text);
         }, -1, null, -1, null, null);
     }
 
-    private void renameSession(TerminalSession sessionToRename, String text) {
+    public void setSessionName(TerminalSession sessionToRename, String text) {
         if (sessionToRename == null) return;
         sessionToRename.mSessionName = text;
         TermuxService service = mActivity.getTermuxService();
@@ -359,6 +566,82 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (termuxSession != null)
                 termuxSession.getExecutionCommand().shellName = text;
         }
+        mActivity.refreshSplitPaneHeaders();
+        termuxSessionListNotifyUpdated();
+    }
+
+    /**
+     * Creates a new {@link TerminalSession} for filling an empty split pane without
+     * altering the currently focused single-pane session or closing the drawer prematurely.
+     */
+    @Nullable
+    public TerminalSession createAdditionalSessionForSplit() {
+        return createSessionWithOptions(
+            TerminalSession.SessionMode.SHELL,
+            true,
+            false,
+            null,
+            null,
+            null,
+            false
+        );
+    }
+
+    /**
+     * Creates a new {@link TerminalSession} with explicit mode/input/remainOnExit options
+     * without altering the currently focused session.
+     */
+    @Nullable
+    public TerminalSession createSessionWithOptions(@NonNull TerminalSession.SessionMode mode,
+                                                    boolean inputEnabled,
+                                                    boolean remainOnExit,
+                                                    @Nullable String sessionName,
+                                                    @Nullable String explicitTitle,
+                                                    @Nullable String execCommand,
+                                                    boolean showMaxDialog) {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return null;
+
+        if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
+            if (showMaxDialog && !mActivity.isFinishing() && !mActivity.isDestroyed()) {
+                com.termux.app.ui.terminal.TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+                if (bridge != null) {
+                    bridge.showMaxSessionsDialog(MAX_SESSIONS);
+                }
+            }
+            return null;
+        }
+
+        TermuxSession newTermuxSession;
+        if (mode == TerminalSession.SessionMode.VIEWER) {
+            newTermuxSession = service.createViewerTermuxSession(sessionName, inputEnabled);
+        } else {
+            TerminalSession currentSession = mActivity.getCurrentSession();
+            String workingDirectory = (currentSession == null)
+                ? mActivity.getProperties().getDefaultWorkingDirectory()
+                : currentSession.getCwd();
+            if (mode == TerminalSession.SessionMode.EXEC) {
+                newTermuxSession = service.createExecTermuxSession(execCommand, workingDirectory, sessionName, inputEnabled, remainOnExit);
+            } else {
+                newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, false, sessionName);
+            }
+        }
+        if (newTermuxSession == null) return null;
+
+        TerminalSession created = newTermuxSession.getTerminalSession();
+        if (created != null) {
+            created.setSessionMode(mode);
+            created.setInputEnabled(inputEnabled);
+            created.setRemainOnExit(remainOnExit);
+            if (explicitTitle != null && !explicitTitle.trim().isEmpty()) {
+                created.setExplicitTitle(explicitTitle.trim());
+            }
+        }
+        return created;
+    }
+
+    private void renameSession(TerminalSession sessionToRename, String text) {
+        setSessionName(sessionToRename, text);
     }
 
     public void addNewSession(boolean isFailSafe, String sessionName) {
@@ -366,8 +649,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (service == null) return;
 
         if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
-            new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
-                .setPositiveButton(android.R.string.ok, null).show();
+            if (!mActivity.isFinishing() && !mActivity.isDestroyed()) {
+                com.termux.app.ui.terminal.TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+                if (bridge != null) {
+                    bridge.showMaxSessionsDialog(MAX_SESSIONS);
+                } else {
+                    new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
+                        .setPositiveButton(android.R.string.ok, null).show();
+                }
+            }
         } else {
             TerminalSession currentSession = mActivity.getCurrentSession();
 
@@ -384,11 +674,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
             setCurrentSession(newTerminalSession);
 
-            mActivity.getDrawer().closeDrawers();
+            androidx.drawerlayout.widget.DrawerLayout drawer = mActivity.getDrawer();
+            if (drawer != null) drawer.closeDrawers();
         }
     }
 
     public void setCurrentStoredSession() {
+        if (mActivity.getPreferences() == null) return;
         TerminalSession currentSession = mActivity.getCurrentSession();
         if (currentSession != null)
             mActivity.getPreferences().setCurrentSession(currentSession.mHandle);
@@ -417,6 +709,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private TerminalSession getCurrentStoredSession() {
+        if (mActivity.getPreferences() == null) return null;
         String sessionHandle = mActivity.getPreferences().getCurrentSession();
 
         // If no session is stored in shared preferences
@@ -433,41 +726,53 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void removeFinishedSession(TerminalSession finishedSession) {
         // Return pressed with finished session - remove it.
         TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
+        if (service == null || finishedSession == null) return;
 
-        int index = service.removeTermuxSession(finishedSession);
+        int index = service.getIndexOfSession(finishedSession);
+        if (index < 0) return;
 
-        int size = service.getTermuxSessionsSize();
-        if (size == 0) {
+        int sizeBeforeRemove = service.getTermuxSessionsSize();
+        TerminalSession fallbackSession = null;
+        if (sizeBeforeRemove > 1) {
+            int fallbackIndex = (index + 1 < sizeBeforeRemove) ? (index + 1) : (index - 1);
+            TermuxSession nextTermux = service.getTermuxSession(fallbackIndex);
+            if (nextTermux != null) {
+                fallbackSession = nextTermux.getTerminalSession();
+            }
+        }
+
+        if (mActivity.isSessionVisibleInAnyPane(finishedSession)) {
+            mActivity.onSessionRemovedFromService(finishedSession, fallbackSession);
+        } else if (finishedSession == mActivity.getCurrentSession()) {
+            if (fallbackSession != null && fallbackSession != finishedSession) {
+                setCurrentSession(fallbackSession);
+            } else {
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null && terminalView.getCurrentSession() == finishedSession) {
+                    terminalView.attachSession(null);
+                }
+            }
+        }
+
+        int removedIndex = service.removeTermuxSession(finishedSession);
+        if (removedIndex < 0) return;
+
+        int sizeAfterRemove = service.getTermuxSessionsSize();
+        if (sizeAfterRemove == 0) {
             // There are no sessions to show, so finish the activity.
             mActivity.finishActivityIfNotFinishing();
         } else {
-            if (index >= size) {
-                index = size - 1;
-            }
-            TermuxSession termuxSession = service.getTermuxSession(index);
-            if (termuxSession != null)
-                setCurrentSession(termuxSession.getTerminalSession());
+            mActivity.refreshSplitPaneHeaders();
+            termuxSessionListNotifyUpdated();
         }
+    }
+
+    public void removeSession(TerminalSession session) {
+        removeFinishedSession(session);
     }
 
     public void termuxSessionListNotifyUpdated() {
         mActivity.termuxSessionListNotifyUpdated();
-    }
-
-    public void checkAndScrollToSession(TerminalSession session) {
-        if (!mActivity.isVisible()) return;
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) return;
-
-        final int indexOfSession = service.getIndexOfSession(session);
-        if (indexOfSession < 0) return;
-        final ListView termuxSessionsListView = mActivity.findViewById(R.id.terminal_sessions_list);
-        if (termuxSessionsListView == null) return;
-
-        termuxSessionsListView.setItemChecked(indexOfSession, true);
-        // Delay is necessary otherwise sometimes scroll to newly added session does not happen
-        termuxSessionsListView.postDelayed(() -> termuxSessionsListView.smoothScrollToPosition(indexOfSession), 1000);
     }
 
 
@@ -491,30 +796,213 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
 
-    public void checkForFontAndColors() {
+    private static Typeface buildVariableVariant(File fontFile, String variationSettings) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null;
         try {
-            File colorsFile = TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE;
-            File fontFile = TermuxConstants.TERMUX_FONT_FILE;
+            return new Typeface.Builder(fontFile).setFontVariationSettings(variationSettings).build();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
 
-            final Properties props = new Properties();
-            if (colorsFile.isFile()) {
-                try (InputStream in = new FileInputStream(colorsFile)) {
-                    props.load(in);
+    private static void ensureDefaultAssetFontsLoaded(Context context) {
+        if (sAssetFontsLoaded) return;
+        try {
+            sAssetRegular = Typeface.createFromAsset(context.getAssets(), "fonts/JetBrainsMonoNerdFont-Regular.ttf");
+        } catch (Exception e) {
+            sAssetRegular = Typeface.MONOSPACE;
+        }
+        sAssetBold = null;
+        sAssetItalic = null;
+        sAssetBoldItalic = null;
+        sAssetThin = null;
+        sAssetFontsLoaded = true;
+    }
+
+    public void checkForFontAndColors() {
+        reloadColors();
+        reloadFont(false);
+    }
+
+    public void reloadColors() {
+        try {
+            NativeStyling.loadActivePalette(
+                TermuxConstants.TERMUX_DATA_HOME_DIR_PATH,
+                TerminalColors.COLOR_SCHEME.mDefaultColors
+            );
+
+            TerminalSession currentSession = mActivity.getCurrentSession();
+            boolean resetCurrent = false;
+            TermuxService service = mActivity.getTermuxService();
+            if (service != null) {
+                List<TermuxSession> sessions = service.getTermuxSessions();
+                if (sessions != null) {
+                    for (int i = 0; i < sessions.size(); i++) {
+                        TerminalSession ts = sessions.get(i).getTerminalSession();
+                        if (ts != null && ts.getEmulator() != null) {
+                            ts.getEmulator().mColors.reset();
+                            if (ts == currentSession) {
+                                resetCurrent = true;
+                            }
+                        }
+                    }
                 }
             }
-
-            TerminalColors.COLOR_SCHEME.updateWith(props);
-            TerminalSession session = mActivity.getCurrentSession();
-            if (session != null && session.getEmulator() != null) {
-                session.getEmulator().mColors.reset();
+            if (!resetCurrent && currentSession != null && currentSession.getEmulator() != null) {
+                currentSession.getEmulator().mColors.reset();
             }
-            updateBackgroundColor();
 
-            final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
-            mActivity.getTerminalView().setTypeface(newTypeface);
+            updateBackgroundColor();
+            for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                terminalView.invalidate();
+            }
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
+            Logger.logStackTraceWithMessage(LOG_TAG, "Error in reloadColors()", e);
         }
+    }
+
+    public void reloadFont(boolean force) {
+        final int generation = mFontLoadGeneration.incrementAndGet();
+        final boolean prevApplied = mHasAppliedFont;
+        final long prevSignature = mLastFontSignature;
+        final Context appContext = mActivity.getApplicationContext();
+
+        sFontLoadExecutor.execute(() -> {
+            try {
+                long[] meta = new long[3];
+                String[] paths = NativeStyling.inspectFontState(TermuxConstants.TERMUX_DATA_HOME_DIR_PATH, meta);
+                long signature = meta[0];
+                boolean hasCustomFont = meta[1] == 1L;
+                boolean isVariableFont = meta[2] == 1L;
+
+                if (!force && prevApplied && signature == prevSignature) {
+                    return;
+                }
+
+                Typeface regularTypeface = null;
+                Typeface boldTypeface = null;
+                Typeface italicTypeface = null;
+                Typeface boldItalicTypeface = null;
+                Typeface thinTypeface = null;
+                File customRegularFile = null;
+
+                if (hasCustomFont && paths != null && paths.length >= 5 && paths[0] != null) {
+                    try {
+                        File fontFile = new File(paths[0]);
+                        regularTypeface = Typeface.createFromFile(fontFile);
+                        customRegularFile = fontFile;
+                        boldTypeface = paths[1] != null ? Typeface.createFromFile(paths[1]) : null;
+                        italicTypeface = paths[2] != null ? Typeface.createFromFile(paths[2]) : null;
+                        boldItalicTypeface = paths[3] != null ? Typeface.createFromFile(paths[3]) : null;
+                        thinTypeface = paths[4] != null ? Typeface.createFromFile(paths[4]) : null;
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isVariableFont) {
+                            if (thinTypeface == null) {
+                                thinTypeface = buildVariableVariant(fontFile, "'wght' 300");
+                            }
+                            if (boldTypeface == null) {
+                                boldTypeface = buildVariableVariant(fontFile, "'wght' 700");
+                            }
+                            if (italicTypeface == null) {
+                                italicTypeface = buildVariableVariant(fontFile, "'wght' 400, 'ital' 1");
+                                if (italicTypeface == null) {
+                                    italicTypeface = buildVariableVariant(fontFile, "'wght' 400, 'slnt' -10");
+                                }
+                            }
+                            if (boldItalicTypeface == null) {
+                                boldItalicTypeface = buildVariableVariant(fontFile, "'wght' 700, 'ital' 1");
+                                if (boldItalicTypeface == null) {
+                                    boldItalicTypeface = buildVariableVariant(fontFile, "'wght' 700, 'slnt' -10");
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        Logger.logStackTraceWithMessage(LOG_TAG, "Failed loading custom font, falling back to default", e);
+                        regularTypeface = null;
+                        customRegularFile = null;
+                    }
+                }
+
+                if (regularTypeface == null) {
+                    ensureDefaultAssetFontsLoaded(appContext);
+                    regularTypeface = sAssetRegular;
+                    boldTypeface = sAssetBold;
+                    italicTypeface = sAssetItalic;
+                    boldItalicTypeface = sAssetBoldItalic;
+                    thinTypeface = sAssetThin;
+                }
+
+                byte[] loadedAssetFontBytes = null;
+                boolean shouldSetDefaultAssetBytes = false;
+                if (customRegularFile == null && regularTypeface == sAssetRegular && regularTypeface != Typeface.MONOSPACE) {
+                    if (TerminalFontMetrics.getActiveSignature() != DEFAULT_ASSET_FONT_SIGNATURE) {
+                        try (InputStream is = appContext.getAssets().open(DEFAULT_ASSET_FONT_PATH)) {
+                            byte[] fontBytes = new byte[is.available() > 0 ? is.available() : 65536];
+                            int total = 0;
+                            int n;
+                            while ((n = is.read(fontBytes, total, fontBytes.length - total)) != -1) {
+                                total += n;
+                                if (total == fontBytes.length) {
+                                    fontBytes = java.util.Arrays.copyOf(fontBytes, fontBytes.length * 2);
+                                }
+                            }
+                            if (total > 0) {
+                                loadedAssetFontBytes = total == fontBytes.length ? fontBytes : java.util.Arrays.copyOf(fontBytes, total);
+                                shouldSetDefaultAssetBytes = true;
+                            }
+                        } catch (Exception e) {
+                            Logger.logStackTraceWithMessage(LOG_TAG, "Failed loading default font metrics", e);
+                        }
+                    }
+                }
+
+                final Typeface finalRegular = regularTypeface;
+                final Typeface finalBold = boldTypeface;
+                final Typeface finalItalic = italicTypeface;
+                final Typeface finalBoldItalic = boldItalicTypeface;
+                final Typeface finalThin = thinTypeface;
+                final File finalCustomRegularFile = customRegularFile;
+                final byte[] finalAssetFontBytes = loadedAssetFontBytes;
+                final boolean finalShouldSetDefaultAssetBytes = shouldSetDefaultAssetBytes;
+                final boolean finalUseAssetRegular = (customRegularFile == null && regularTypeface == sAssetRegular && regularTypeface != Typeface.MONOSPACE);
+
+                mMainHandler.post(() -> {
+                    if (mFontLoadGeneration.get() != generation || !isActivityActive()) {
+                        return;
+                    }
+                    if (finalCustomRegularFile != null) {
+                        TerminalFontMetrics.setActiveFontFile(
+                            finalCustomRegularFile.getAbsolutePath(),
+                            signature == 0L ? 1L : signature
+                        );
+                    } else if (finalUseAssetRegular) {
+                        if (finalShouldSetDefaultAssetBytes && finalAssetFontBytes != null) {
+                            TerminalFontMetrics.setActiveFontBytes(finalAssetFontBytes, DEFAULT_ASSET_FONT_SIGNATURE);
+                        }
+                    } else {
+                        TerminalFontMetrics.clearActiveFont();
+                    }
+
+                    mLastFontSignature = signature;
+                    mHasAppliedFont = true;
+                    mLastRegular = finalRegular;
+                    mLastBold = finalBold;
+                    mLastItalic = finalItalic;
+                    mLastBoldItalic = finalBoldItalic;
+                    mLastThin = finalThin;
+                    for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                        terminalView.setTypefaces(finalRegular, finalBold, finalItalic, finalBoldItalic, finalThin);
+                    }
+                });
+            } catch (Exception e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Error in reloadFont()", e);
+            }
+        });
+    }
+
+    public void applyCurrentTypefacesTo(@Nullable TerminalView view) {
+        if (view == null || !mHasAppliedFont || mLastRegular == null) return;
+        view.setTypefaces(mLastRegular, mLastBold, mLastItalic, mLastBoldItalic, mLastThin);
     }
 
     public void updateBackgroundColor() {
@@ -523,6 +1011,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (session != null && session.getEmulator() != null) {
             mActivity.getWindow().getDecorView().setBackgroundColor(session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
         }
+        mActivity.syncToolbarWithTerminalColors();
     }
 
 }

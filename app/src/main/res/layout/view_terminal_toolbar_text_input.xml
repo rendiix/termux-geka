@@ -1,16 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
-<EditText xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/terminal_toolbar_text_input"
+    android:id="@+id/terminal_toolbar_composer_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:imeOptions="actionSend|flagNoFullscreen"
-    android:maxLines="1"
-    android:inputType="text"
-    android:importantForAutofill="no"
-    android:textColor="@android:color/white"
-    android:textColorHighlight="@android:color/darker_gray"
-    android:paddingTop="0dp"
-    android:textCursorDrawable="@null"
-    android:paddingBottom="0dp"
-    tools:ignore="LabelFor" />
+    android:clipChildren="true"
+    android:gravity="bottom"
+    android:orientation="horizontal"
+    android:paddingHorizontal="6dp"
+    android:paddingVertical="3dp">
+
+    <LinearLayout
+        android:id="@+id/terminal_toolbar_composer_pill"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="38dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
+
+        <View
+            android:id="@+id/terminal_toolbar_composer_accent"
+            android:layout_width="3dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginEnd="8dp" />
+
+        <EditText
+            android:id="@+id/terminal_toolbar_text_input"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@null"
+            android:fadeScrollbars="false"
+            android:gravity="center_vertical|start"
+            android:hint="Ketik prompt / teks…"
+            android:imeOptions="flagNoFullscreen"
+            android:importantForAutofill="no"
+            android:includeFontPadding="false"
+            android:inputType="text|textMultiLine|textAutoCorrect|textCapSentences"
+            android:maxLines="8"
+            android:minLines="1"
+            android:paddingEnd="6dp"
+            android:paddingVertical="3dp"
+            android:scrollHorizontally="false"
+            android:scrollbarStyle="insideInset"
+            android:scrollbarThumbVertical="@drawable/terminal_scroll_shape"
+            android:scrollbars="vertical"
+            android:textColor="@android:color/white"
+            android:textColorHighlight="@android:color/darker_gray"
+            android:textCursorDrawable="@null"
+            android:textSize="14sp"
+            tools:ignore="LabelFor" />
+
+        <TextView
+            android:id="@+id/terminal_toolbar_insert_button"
+            android:layout_width="30dp"
+            android:layout_height="28dp"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="4dp"
+            android:clickable="true"
+            android:contentDescription="Insert without Enter"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="+"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/terminal_toolbar_send_button"
+            android:layout_width="34dp"
+            android:layout_height="28dp"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="4dp"
+            android:clickable="true"
+            android:contentDescription="Send with Enter"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="⏎"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+    </LinearLayout>
+
+</LinearLayout>

@@ -47,6 +47,9 @@
     <string name="title_max_terminals_reached">Max terminals reached</string>
     <string name="msg_max_terminals_reached">Close down existing ones before creating new.</string>
 
+    <string name="action_rename_session">Rename session</string>
+    <string name="action_close_session">Close session</string>
+    <string name="title_confirm_close_session">Really close this session?</string>
     <string name="title_rename_session">Set session name</string>
     <string name="action_rename_session_confirm">Set</string>
     <string name="title_create_named_session">New named session</string>
@@ -83,6 +86,7 @@
     <string name="title_confirm_kill_process">Really kill this session?</string>
 
     <string name="action_style_terminal">Style</string>
+    <string name="action_extra_keys_editor">Extra keys</string>
     <string name="action_toggle_keep_screen_on">Keep screen on</string>
     <string name="action_open_help">Help</string>
     <string name="action_open_settings">Settings</string>
@@ -137,6 +141,45 @@
 
     <!-- Termux Settings -->
     <string name="title_activity_termux_settings">&TERMUX_APP_NAME; Settings</string>
+    <string name="title_activity_termux_styling">&TERMUX_APP_NAME; Styling</string>
+    <string name="title_activity_extra_keys_editor">Extra Keys Editor</string>
+
+    <!-- Extra Keys Editor -->
+    <string name="extra_keys_settings_title">Editor Extra Keys</string>
+    <string name="extra_keys_settings_subtitle">Atur layout tombol, F1–F12, &amp; makro kombinasi</string>
+    <string name="extra_keys_editor_subtitle">Tahan untuk geser • Tap untuk edit</string>
+    <string name="extra_keys_editor_save">Simpan</string>
+    <string name="extra_keys_editor_saving">Menyimpan…</string>
+    <string name="extra_keys_editor_reset_default">Reset Default</string>
+    <string name="extra_keys_editor_add_row">Baris</string>
+    <string name="extra_keys_editor_presets">Preset</string>
+    <string name="extra_keys_editor_style_label">Gaya:</string>
+    <string name="extra_keys_editor_trash_drop">Lepas di sini untuk hapus tombol</string>
+    <string name="extra_keys_editor_empty_row">Baris kosong — drag atau pilih tombol di bawah</string>
+    <string name="extra_keys_editor_saved_message">Extra keys disimpan ke termux.properties</string>
+    <string name="extra_keys_editor_catalog_title">Tambah Tombol</string>
+    <string name="extra_keys_editor_catalog_hint">Tap untuk tambah • Tahan &amp; seret ke slot</string>
+    <string name="extra_keys_editor_macro_title">Edit Tombol &amp; Makro</string>
+    <string name="extra_keys_editor_tap_section">Aksi Tap</string>
+    <string name="extra_keys_editor_swipe_section">Aksi Swipe-Up (Popup)</string>
+    <string name="extra_keys_editor_swipe_enable">Aktifkan makro swipe-up</string>
+    <string name="extra_keys_editor_mode_single">1 Tombol</string>
+    <string name="extra_keys_editor_mode_macro">Macro Multi-Tombol</string>
+    <string name="extra_keys_editor_key_or_macro">Nilai Key / Macro</string>
+    <string name="extra_keys_editor_display_label">Label Tombol (Opsional)</string>
+    <string name="extra_keys_editor_shell_command">Perintah Shell (ke macro)</string>
+    <string name="extra_keys_editor_convert_command">Ubah</string>
+    <string name="extra_keys_editor_swipe_presets">Preset Kombinasi</string>
+    <string name="extra_keys_editor_custom_button">Custom</string>
+    <string name="extra_keys_editor_apply">Terapkan</string>
+    <string name="extra_keys_editor_cancel">Batal</string>
+    <string name="extra_keys_editor_duplicate">Duplikat</string>
+    <string name="extra_keys_editor_delete">Hapus</string>
+    <string name="extra_keys_editor_warning_dismiss">Tutup</string>
+    <string name="extra_keys_editor_inspector_hint">Tap tombol di grid untuk inspeksi &amp; atur makro</string>
+    <string name="extra_keys_editor_custom_key_title">Tambah Tombol / Makro Custom</string>
+    <string name="extra_keys_editor_row_label">Baris %1$d</string>
+    <string name="extra_keys_editor_remove_row">Hapus Baris</string>
 
     <!-- Termux App Preferences -->
     <string name="termux_preferences_title">&TERMUX_APP_NAME;</string>

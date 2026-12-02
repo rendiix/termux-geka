@@ -1,0 +1,299 @@
+package com.termux.app.ui.styling
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.app.styling.ColorPalettePreview
+
+@Composable
+internal fun CompactTerminalPreviewBar(
+    palette: ColorPalettePreview,
+    fontFamily: FontFamily,
+    colorLabel: String,
+    fontLabel: String,
+    isCustomColor: Boolean,
+    isCustomFont: Boolean
+) {
+    val bgColor = Color(palette.background)
+    val fgColor = Color(palette.foreground)
+    val borderColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.14f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(0.8.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "$ ls -la",
+                fontFamily = fontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(palette.color2),
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isCustomColor) "Kustom" else colorLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = fgColor.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Text(
+                text = " • ",
+                style = MaterialTheme.typography.labelSmall,
+                color = fgColor.copy(alpha = 0.45f)
+            )
+            Text(
+                text = if (isCustomFont) "Font Kustom" else fontLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(palette.color6),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TerminalLivePreviewCard(
+    palette: ColorPalettePreview,
+    fontFamily: FontFamily,
+    colorLabel: String,
+    fontLabel: String,
+    isCustomColor: Boolean,
+    isCustomFont: Boolean
+) {
+    val bgColor = Color(palette.background)
+    val fgColor = Color(palette.foreground)
+    val borderColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.14f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = bgColor,
+        border = BorderStroke(0.8.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            // Header bar with terminal dots and active pills
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(palette.color1))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(palette.color3))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(palette.color2))
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Text(
+                    text = if (isCustomColor) "Kustom" else colorLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+
+                Text(
+                    text = " • ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.45f)
+                )
+
+                Text(
+                    text = if (isCustomFont) "Font Kustom" else fontLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(palette.color6),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Simulated terminal lines using active font & ANSI colors
+            val line1 = remember(palette) {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color(palette.color2), fontWeight = FontWeight.Bold)) {
+                        append("u0_a12@termux ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color4), fontWeight = FontWeight.Bold)) {
+                        append("~/projects ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color6))) {
+                        append("git:(main) ")
+                    }
+                    withStyle(SpanStyle(color = fgColor)) {
+                        append("ls -la")
+                    }
+                }
+            }
+            val line2 = remember(palette) {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color(palette.color8))) {
+                        append("drwxr-xr-x ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color4), fontWeight = FontWeight.SemiBold)) {
+                        append("src/ ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color2))) {
+                        append("build.sh* ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color3))) {
+                        append("config.yml")
+                    }
+                }
+            }
+            val line3 = remember(palette) {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color(palette.color5), fontWeight = FontWeight.Bold)) {
+                        append("const ")
+                    }
+                    withStyle(SpanStyle(color = fgColor)) {
+                        append("fps = ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color11))) {
+                        append("120")
+                    }
+                    withStyle(SpanStyle(color = fgColor)) {
+                        append("; ")
+                    }
+                    withStyle(SpanStyle(color = Color(palette.color1))) {
+                        append("// zero-jank 0123456789")
+                    }
+                }
+            }
+
+            Text(
+                text = line1,
+                fontFamily = fontFamily,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = line2,
+                fontFamily = fontFamily,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = line3,
+                    fontFamily = fontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Box(
+                    modifier = Modifier
+                        .width(6.dp)
+                        .height(13.dp)
+                        .background(Color(palette.cursor))
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 16-color compact ANSI strip
+            val ansiColors = remember(palette) {
+                listOf(
+                    palette.color0, palette.color1, palette.color2, palette.color3,
+                    palette.color4, palette.color5, palette.color6, palette.color7,
+                    palette.color8, palette.color9, palette.color10, palette.color11,
+                    palette.color12, palette.color13, palette.color14, palette.color15
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ansiColors.forEach { argb ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(argb))
+                    )
+                }
+            }
+        }
+    }
+}

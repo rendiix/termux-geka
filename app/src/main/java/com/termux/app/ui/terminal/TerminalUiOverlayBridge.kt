@@ -1,0 +1,542 @@
+package com.termux.app.ui.terminal
+
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.termux.R
+import com.termux.app.TermuxActivity
+import com.termux.app.activities.SettingsActivity
+import com.termux.app.terminal.split.SplitLayoutPreset
+import com.termux.app.ui.drawer.SessionRenameDialog
+import com.termux.app.ui.theme.TermuxTheme
+import com.termux.shared.interact.ShareUtils
+import com.termux.terminal.TerminalSession
+
+/**
+ * Coordinates Material 3 Expressive floating pills, bottom sheets, and dialogs
+ * on top of TermuxActivity without coupling `:terminal-view` to Compose.
+ */
+class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
+
+    fun interface ReportIssueCallback {
+        fun onConfirm(includeDebugInfo: Boolean)
+    }
+
+    sealed interface OverlayDialog {
+        data class UrlSelection(val urls: List<String>) : OverlayDialog
+        data class KillProcess(val session: TerminalSession, val pid: Int, val sessionTitle: String) : OverlayDialog
+        data object CreateNamedSession : OverlayDialog
+        data class RenameSession(val session: TerminalSession, val initialName: String) : OverlayDialog
+        data class ReportIssue(val callback: ReportIssueCallback) : OverlayDialog
+        data class MaxSessions(val maxSessions: Int) : OverlayDialog
+        data class SplitLayoutPicker(
+            val sessionHandle: String,
+            val sessionIndex: Int,
+            val sessionTitle: String,
+            val currentPreset: SplitLayoutPreset,
+            val activeSlotIndex: Int,
+            val enabledPresets: List<SplitLayoutPreset>
+        ) : OverlayDialog
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var attachedComposeView: ComposeView? = null
+
+    private var selectionPillState by mutableStateOf(SelectionPillUiState())
+    private var linkPillState by mutableStateOf<LinkPillUiState?>(null)
+    private var onLinkSelectTextAction: Runnable? = null
+
+    private var showContextSheet by mutableStateOf(false)
+    private var contextSheetState by mutableStateOf(
+        TerminalContextSheetState(
+            sessionTitle = "Termux",
+            pid = 0,
+            isRunning = false,
+            hasSelectedText = false,
+            selectedTextPreview = "",
+            autoFillEnabled = false,
+            keepScreenOn = false
+        )
+    )
+    private var capturedSelectedTextForSheet by mutableStateOf<String?>(null)
+    private var capturedSessionForSheet by mutableStateOf<TerminalSession?>(null)
+
+    private var activeDialog by mutableStateOf<OverlayDialog?>(null)
+
+    private fun openUrlSafely(target: String) {
+        if (target.startsWith("file://", ignoreCase = true)) {
+            ShareUtils.copyTextToClipboard(activity, target, "Link file:// disalin ke clipboard")
+        } else {
+            ShareUtils.openUrl(activity, target)
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    block()
+                }
+            }
+        }
+    }
+
+    fun attach(composeView: ComposeView) {
+        if (attachedComposeView === composeView) return
+        attachedComposeView = composeView
+        composeView.setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+        )
+        composeView.setContent {
+            TermuxTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    SelectionPillHost()
+                    LinkPillHost()
+                    ContextSheetHost()
+                }
+                DialogHost()
+            }
+        }
+    }
+
+    @Composable
+    private fun SelectionPillHost() {
+        TextSelectionFloatingPill(
+            state = selectionPillState,
+            onCopy = { activity.selectingTerminalView?.selectionCopy() },
+            onCopyJoined = { activity.selectingTerminalView?.selectionCopyJoined() },
+            onPaste = { activity.selectingTerminalView?.takeIf { it.isInputEnabled }?.selectionPaste() },
+            onSelectLine = { activity.selectingTerminalView?.selectionSelectLine() },
+            onToggleBlock = { activity.selectingTerminalView?.selectionToggleBlock() },
+            onMore = { activity.selectingTerminalView?.selectionMore() }
+        )
+    }
+
+    @Composable
+    private fun LinkPillHost() {
+        LinkTargetFloatingPill(
+            state = linkPillState,
+            onOpenUrl = { target ->
+                dismissLinkTargetPill()
+                openUrlSafely(target)
+            },
+            onCopyTarget = { target ->
+                dismissLinkTargetPill()
+                ShareUtils.copyTextToClipboard(
+                    activity,
+                    target,
+                    activity.getString(R.string.msg_select_url_copied_to_clipboard)
+                )
+            },
+            onInsertPath = { target ->
+                dismissLinkTargetPill()
+                val session = activity.currentSession
+                if (session != null && session.isRunning && session.emulator != null) {
+                    session.emulator.paste(target)
+                }
+            },
+            onSelectText = {
+                val action = onLinkSelectTextAction
+                dismissLinkTargetPill()
+                action?.run()
+            },
+            onShareTarget = { target, isUrl ->
+                dismissLinkTargetPill()
+                ShareUtils.shareText(
+                    activity,
+                    if (isUrl) "Link" else "Path",
+                    target,
+                    if (isUrl) "Share Link" else "Share Path"
+                )
+            },
+            onDismiss = { dismissLinkTargetPill() }
+        )
+    }
+
+    @Composable
+    private fun ContextSheetHost() {
+        val sheetSession = capturedSessionForSheet ?: activity.currentSession
+        TerminalContextBottomSheet(
+            visible = showContextSheet,
+            state = contextSheetState,
+            onDismiss = { closeContextSheet() },
+            onSelectUrl = {
+                closeContextSheet()
+                activity.termuxTerminalViewClient?.showUrlSelection()
+            },
+            onShareTranscript = {
+                closeContextSheet()
+                activity.termuxTerminalViewClient?.shareSessionTranscript()
+            },
+            onShareSelectedText = {
+                val selectedText = capturedSelectedTextForSheet
+                closeContextSheet()
+                if (!selectedText.isNullOrEmpty()) {
+                    ShareUtils.shareText(
+                        activity,
+                        activity.getString(R.string.title_share_selected_text),
+                        selectedText,
+                        activity.getString(R.string.title_share_selected_text_with)
+                    )
+                }
+            },
+            onAutofillUsername = {
+                closeContextSheet()
+                activity.terminalView?.requestAutoFillUsername()
+            },
+            onAutofillPassword = {
+                closeContextSheet()
+                activity.terminalView?.requestAutoFillPassword()
+            },
+            onToggleKeepScreenOn = { enabled ->
+                activity.setKeepScreenOnEnabled(enabled)
+                contextSheetState = contextSheetState.copy(keepScreenOn = enabled)
+            },
+            onResetTerminal = {
+                closeContextSheet()
+                activity.resetTerminalSession(sheetSession)
+            },
+            onKillProcess = {
+                closeContextSheet()
+                if (sheetSession != null) {
+                    showKillProcessDialog(sheetSession)
+                }
+            }
+        )
+    }
+
+    @Composable
+    private fun DialogHost() {
+        when (val dialog = activeDialog) {
+            is OverlayDialog.UrlSelection -> {
+                UrlSelectionDialog(
+                    urls = dialog.urls,
+                    onCopyUrl = { url ->
+                        if (activeDialog === dialog) activeDialog = null
+                        ShareUtils.copyTextToClipboard(
+                            activity,
+                            url,
+                            activity.getString(R.string.msg_select_url_copied_to_clipboard)
+                        )
+                    },
+                    onOpenUrl = { url ->
+                        if (activeDialog === dialog) activeDialog = null
+                        openUrlSafely(url)
+                    },
+                    onShareUrl = { url ->
+                        if (activeDialog === dialog) activeDialog = null
+                        ShareUtils.shareText(activity, "Link", url, "Share Link")
+                    },
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null }
+                )
+            }
+            is OverlayDialog.KillProcess -> {
+                KillProcessConfirmDialog(
+                    pid = dialog.pid,
+                    sessionTitle = dialog.sessionTitle,
+                    onConfirm = { dialog.session.finishIfRunning() },
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null }
+                )
+            }
+            OverlayDialog.CreateNamedSession -> {
+                CreateNamedSessionDialog(
+                    onConfirmNormal = { name ->
+                        activity.termuxTerminalSessionClient?.addNewSession(false, name)
+                    },
+                    onConfirmFailsafe = { name ->
+                        activity.termuxTerminalSessionClient?.addNewSession(true, name)
+                    },
+                    onDismiss = { if (activeDialog === OverlayDialog.CreateNamedSession) activeDialog = null }
+                )
+            }
+            is OverlayDialog.RenameSession -> {
+                SessionRenameDialog(
+                    sessionHandle = dialog.session.mHandle,
+                    initialName = dialog.initialName,
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null },
+                    onConfirm = { newName ->
+                        activity.termuxTerminalSessionClient?.setSessionName(dialog.session, newName)
+                    }
+                )
+            }
+            is OverlayDialog.ReportIssue -> {
+                ReportIssueConfirmDialog(
+                    onIncludeDebugInfo = { includeDebug -> dialog.callback.onConfirm(includeDebug) },
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null }
+                )
+            }
+            is OverlayDialog.MaxSessions -> {
+                MaxSessionsReachedDialog(
+                    maxSessions = dialog.maxSessions,
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null }
+                )
+            }
+            is OverlayDialog.SplitLayoutPicker -> {
+                SplitLayoutPickerDialog(
+                    sessionIndex = dialog.sessionIndex,
+                    sessionTitle = dialog.sessionTitle,
+                    currentPreset = dialog.currentPreset,
+                    activeSlotIndex = dialog.activeSlotIndex,
+                    isTargetSessionActiveInSplit = true,
+                    onSelectZone = { preset, slotIndex ->
+                        activity.applySplitLayout(dialog.sessionHandle, preset, slotIndex)
+                    },
+                    enabledPresets = dialog.enabledPresets,
+                    onCloseActivePane = if (dialog.currentPreset != SplitLayoutPreset.SINGLE) {
+                        { activity.closeSplitPane(dialog.activeSlotIndex) }
+                    } else null,
+                    onCyclePane = if (dialog.currentPreset != SplitLayoutPreset.SINGLE) {
+                        { activity.cycleSplitPane(true) }
+                    } else null,
+                    onExitSplit = if (dialog.currentPreset != SplitLayoutPreset.SINGLE) {
+                        { activity.exitSplitMode() }
+                    } else null,
+                    onOpenPaneSettings = {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            activity.startActivity(SettingsActivity.newIntentForSplitPane(activity))
+                        }
+                    },
+                    onDismiss = { if (activeDialog === dialog) activeDialog = null }
+                )
+            }
+            null -> Unit
+        }
+    }
+
+    fun showSelectionPill(
+        leftPx: Int,
+        topPx: Int,
+        rightPx: Int,
+        bottomPx: Int,
+        isMultiLine: Boolean,
+        isBlockMode: Boolean
+    ) {
+        runOnMain {
+            dismissLinkTargetPillInternal()
+            selectionPillState = SelectionPillUiState(
+                visible = true,
+                hiddenForDrag = false,
+                leftPx = leftPx,
+                topPx = topPx,
+                rightPx = rightPx,
+                bottomPx = bottomPx,
+                isMultiLine = isMultiLine,
+                isBlockMode = isBlockMode
+            )
+        }
+    }
+
+    fun updateSelectionPill(
+        leftPx: Int,
+        topPx: Int,
+        rightPx: Int,
+        bottomPx: Int,
+        isMultiLine: Boolean,
+        isBlockMode: Boolean,
+        hidden: Boolean
+    ) {
+        runOnMain {
+            if (!selectionPillState.visible) return@runOnMain
+            if (hidden && selectionPillState.hiddenForDrag) return@runOnMain
+            selectionPillState = SelectionPillUiState(
+                visible = true,
+                hiddenForDrag = hidden,
+                leftPx = leftPx,
+                topPx = topPx,
+                rightPx = rightPx,
+                bottomPx = bottomPx,
+                isMultiLine = isMultiLine,
+                isBlockMode = isBlockMode
+            )
+        }
+    }
+
+    fun hideSelectionPill() {
+        runOnMain {
+            if (selectionPillState.visible) {
+                selectionPillState = selectionPillState.copy(visible = false, hiddenForDrag = false)
+            }
+        }
+    }
+
+    fun showLinkTargetPill(
+        target: String,
+        isUrl: Boolean,
+        includeSelectText: Boolean,
+        anchorX: Int,
+        anchorY: Int,
+        onSelectText: Runnable?
+    ) {
+        runOnMain {
+            onLinkSelectTextAction = onSelectText
+            linkPillState = LinkPillUiState(
+                target = target,
+                isUrl = isUrl,
+                includeSelectText = includeSelectText,
+                anchorX = anchorX,
+                anchorY = anchorY
+            )
+        }
+    }
+
+    fun hasLinkTargetPill(): Boolean = linkPillState != null
+
+    fun dismissLinkTargetPill() {
+        runOnMain {
+            dismissLinkTargetPillInternal()
+        }
+    }
+
+    private fun dismissLinkTargetPillInternal() {
+        linkPillState = null
+        onLinkSelectTextAction = null
+    }
+
+    fun showContextSheet() {
+        runOnMain {
+            val session = activity.currentSession ?: return@runOnMain
+            val terminalView = activity.terminalView ?: return@runOnMain
+            dismissLinkTargetPillInternal()
+            capturedSessionForSheet = session
+            val storedSelected = terminalView.storedSelectedText
+            capturedSelectedTextForSheet = storedSelected
+            val preview = storedSelected
+                ?.trim()
+                ?.replace('\n', ' ')
+                ?.take(72)
+                .orEmpty()
+            val title = session.mSessionName?.takeIf { it.isNotBlank() }
+                ?: session.title?.takeIf { it.isNotBlank() }
+                ?: "Termux Session"
+            val keepOn = activity.preferences?.shouldKeepScreenOn() ?: terminalView.keepScreenOn
+            contextSheetState = TerminalContextSheetState(
+                sessionTitle = title,
+                pid = session.pid,
+                isRunning = session.isRunning,
+                hasSelectedText = !storedSelected.isNullOrEmpty(),
+                selectedTextPreview = preview,
+                autoFillEnabled = terminalView.isAutoFillEnabled,
+                keepScreenOn = keepOn
+            )
+            showContextSheet = true
+        }
+    }
+
+    fun hasContextSheet(): Boolean = showContextSheet
+
+    fun dismissContextSheet() {
+        runOnMain {
+            if (showContextSheet) {
+                closeContextSheet()
+            }
+        }
+    }
+
+    private fun closeContextSheet() {
+        showContextSheet = false
+        capturedSelectedTextForSheet = null
+        capturedSessionForSheet = null
+        activity.terminalView?.onContextMenuClosed(null)
+    }
+
+    fun showUrlSelectionDialog(urls: List<String>) {
+        runOnMain {
+            activeDialog = OverlayDialog.UrlSelection(urls)
+        }
+    }
+
+    fun showKillProcessDialog(session: TerminalSession?) {
+        if (session == null) return
+        runOnMain {
+            val title = session.mSessionName?.takeIf { it.isNotBlank() }
+                ?: session.title?.takeIf { it.isNotBlank() }
+                ?: "Termux Session"
+            activeDialog = OverlayDialog.KillProcess(session, session.pid, title)
+        }
+    }
+
+    fun showCreateNamedSessionDialog() {
+        runOnMain {
+            activeDialog = OverlayDialog.CreateNamedSession
+        }
+    }
+
+    fun showRenameSessionDialog(session: TerminalSession?) {
+        if (session == null) return
+        runOnMain {
+            activeDialog = OverlayDialog.RenameSession(session, session.mSessionName ?: "")
+        }
+    }
+
+    fun showReportIssueDialog(callback: ReportIssueCallback) {
+        runOnMain {
+            activeDialog = OverlayDialog.ReportIssue(callback)
+        }
+    }
+
+    fun showMaxSessionsDialog(maxSessions: Int) {
+        runOnMain {
+            activeDialog = OverlayDialog.MaxSessions(maxSessions)
+        }
+    }
+
+    fun showSplitLayoutPicker(
+        sessionHandle: String,
+        sessionIndex: Int,
+        sessionTitle: String,
+        currentPreset: SplitLayoutPreset,
+        activeSlotIndex: Int,
+        enabledPresets: List<SplitLayoutPreset> = SplitLayoutPreset.DEFAULT_ENABLED_PRESETS
+    ) {
+        runOnMain {
+            activeDialog = OverlayDialog.SplitLayoutPicker(
+                sessionHandle = sessionHandle,
+                sessionIndex = sessionIndex,
+                sessionTitle = sessionTitle,
+                currentPreset = currentPreset,
+                activeSlotIndex = activeSlotIndex,
+                enabledPresets = enabledPresets
+            )
+        }
+    }
+
+    fun dismissTransientPopups() {
+        runOnMain {
+            selectionPillState = selectionPillState.copy(visible = false, hiddenForDrag = false)
+            dismissLinkTargetPillInternal()
+            if (showContextSheet) {
+                closeContextSheet()
+            }
+            activeDialog = null
+        }
+    }
+
+    fun detach() {
+        mainHandler.removeCallbacksAndMessages(null)
+        val clearState = {
+            dismissLinkTargetPillInternal()
+            selectionPillState = SelectionPillUiState()
+            showContextSheet = false
+            capturedSelectedTextForSheet = null
+            capturedSessionForSheet = null
+            activeDialog = null
+            attachedComposeView = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            clearState()
+        } else {
+            mainHandler.post(clearState)
+        }
+    }
+}

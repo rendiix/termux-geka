@@ -2,23 +2,27 @@ package com.termux.app.terminal;
 
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Environment;
-import android.text.TextUtils;
-import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ListView;
-import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.view.GravityCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxService;
+import com.termux.app.ui.terminal.TerminalUiOverlayBridge;
+import com.termux.view.TerminalView;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ShareUtils;
@@ -32,6 +36,8 @@ import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
 import com.termux.app.models.UserAction;
 import com.termux.app.terminal.io.KeyboardShortcut;
+import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.logger.Logger;
@@ -45,13 +51,10 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-
-import androidx.drawerlayout.widget.DrawerLayout;
 
 public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
@@ -63,6 +66,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     boolean mVirtualControlKeyDown, mVirtualFnKeyDown;
 
     private Runnable mShowSoftKeyboardRunnable;
+    private View.OnFocusChangeListener mTerminalViewFocusChangeListener;
 
     private boolean mShowSoftKeyboardIgnoreOnce;
     private boolean mShowSoftKeyboardWithDelayOnce;
@@ -70,6 +74,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private boolean mTerminalCursorBlinkerStateAlreadySet;
 
     private List<KeyboardShortcut> mSessionShortcuts;
+
+    private String mSingleTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION;
+    private String mDoubleTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_DOUBLE_TAP_ACTION;
+    private String mTripleTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_TRIPLE_TAP_ACTION;
+    private String mTwoFingerTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_TWO_FINGER_TAP_ACTION;
+    private boolean mTouchMouseEnabled = TERMUX_APP.DEFAULT_VALUE_GESTURE_TOUCH_MOUSE_ENABLED;
+    private String mMouseSingleTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_SINGLE_TAP_ACTION;
+    private String mMouseTwoFingerTapAction = TERMUX_APP.DEFAULT_VALUE_GESTURE_MOUSE_TWO_FINGER_TAP_ACTION;
 
     private static final String LOG_TAG = "TermuxTerminalViewClient";
 
@@ -82,27 +94,53 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         return mActivity;
     }
 
+    @Override
+    public boolean shouldSetSessionBackground() {
+        if (mActivity.isVisible() || !mTermuxTerminalSessionActivityClient.isActivityActive()) {
+            return false;
+        }
+        TermuxService service = mActivity.getTermuxService();
+        return service == null || service.getTermuxTerminalSessionClient() == mTermuxTerminalSessionActivityClient;
+    }
+
     /**
      * Should be called when mActivity.onCreate() is called
      */
     public void onCreate() {
         onReloadProperties();
 
-        mActivity.getTerminalView().setTextSize(mActivity.getPreferences().getFontSize());
-        mActivity.getTerminalView().setKeepScreenOn(mActivity.getPreferences().shouldKeepScreenOn());
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        if (prefs != null) {
+            int fontSize = prefs.getFontSize();
+            boolean keepScreenOn = prefs.shouldKeepScreenOn();
+            for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                terminalView.setTextSize(fontSize);
+                terminalView.setKeepScreenOn(keepScreenOn);
+            }
+        }
+        syncGesturePreferences();
     }
 
     /**
      * Should be called when mActivity.onStart() is called
      */
     public void onStart() {
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            terminalView.onActivityVisibilityChanged(true);
+        }
+        syncGesturePreferences();
         // Set {@link TerminalView#TERMINAL_VIEW_KEY_LOGGING_ENABLED} value
         // Also required if user changed the preference from {@link TermuxSettings} activity and returns
+        if (mActivity.getPreferences() == null) return;
         boolean isTerminalViewKeyLoggingEnabled = mActivity.getPreferences().isTerminalViewKeyLoggingEnabled();
-        mActivity.getTerminalView().setIsTerminalViewKeyLoggingEnabled(isTerminalViewKeyLoggingEnabled);
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            terminalView.setIsTerminalViewKeyLoggingEnabled(isTerminalViewKeyLoggingEnabled);
+        }
 
         // Piggyback on the terminal view key logging toggle for now, should add a separate toggle in future
-        mActivity.getTermuxActivityRootView().setIsRootViewLoggingEnabled(isTerminalViewKeyLoggingEnabled);
+        if (mActivity.getTermuxActivityRootView() != null) {
+            mActivity.getTermuxActivityRootView().setIsRootViewLoggingEnabled(isTerminalViewKeyLoggingEnabled);
+        }
         ViewUtils.setIsViewUtilsLoggingEnabled(isTerminalViewKeyLoggingEnabled);
     }
 
@@ -115,7 +153,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         mTerminalCursorBlinkerStateAlreadySet = false;
 
-        if (mActivity.getTerminalView().mEmulator != null) {
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (terminalView != null && terminalView.mEmulator != null) {
             // Start terminal cursor blinking if enabled
             // If emulator is already set, then start blinker now, otherwise wait for onEmulatorSet()
             // event to start it. This is needed since onEmulatorSet() may not be called after
@@ -131,6 +170,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public void onStop() {
         // Stop terminal cursor blinking if enabled
         setTerminalCursorBlinkerState(false);
+
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            terminalView.onActivityVisibilityChanged(false);
+            if (mShowSoftKeyboardRunnable != null) {
+                terminalView.removeCallbacks(mShowSoftKeyboardRunnable);
+            }
+        }
+        dismissLinkActionMode();
     }
 
     /**
@@ -140,10 +187,102 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         setSessionShortcuts();
     }
 
+    private static int mapMouseActionToCode(String action) {
+        if (action == null) return TerminalView.TOUCH_MOUSE_ACTION_NONE;
+        switch (action) {
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_LEFT_CLICK:
+                return TerminalEmulator.MOUSE_LEFT_BUTTON;
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_MIDDLE_CLICK:
+                return TerminalEmulator.MOUSE_MIDDLE_BUTTON;
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_RIGHT_CLICK:
+                return TerminalEmulator.MOUSE_RIGHT_BUTTON;
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE:
+                return TerminalView.TOUCH_MOUSE_ACTION_SHELL_GESTURE;
+            case TERMUX_APP.GESTURE_MOUSE_ACTION_NONE:
+            default:
+                return TerminalView.TOUCH_MOUSE_ACTION_NONE;
+        }
+    }
+
+    private static int mapTuiScrollModeToCode(String mode) {
+        if (mode == null) return TerminalView.TUI_SCROLL_MODE_AUTO;
+        switch (mode) {
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_ARROWS:
+                return TerminalView.TUI_SCROLL_MODE_ARROWS;
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_PAGE:
+                return TerminalView.TUI_SCROLL_MODE_PAGE;
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_HISTORY:
+                return TerminalView.TUI_SCROLL_MODE_HISTORY;
+            case TERMUX_APP.GESTURE_TUI_SCROLL_MODE_AUTO:
+            default:
+                return TerminalView.TUI_SCROLL_MODE_AUTO;
+        }
+    }
+
+    private static float mapTuiScrollSpeedToMultiplier(String speed) {
+        if (TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_SLOW.equals(speed)) {
+            return 0.6f;
+        }
+        if (TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_FAST.equals(speed)) {
+            return 1.65f;
+        }
+        return 1.0f;
+    }
+
+    public void syncGesturePreferences() {
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        if (prefs == null) return;
+
+        mSingleTapAction = prefs.getGestureSingleTapAction();
+        mDoubleTapAction = prefs.getGestureDoubleTapAction();
+        mTripleTapAction = prefs.getGestureTripleTapAction();
+        mTwoFingerTapAction = prefs.getGestureTwoFingerTapAction();
+        mTouchMouseEnabled = prefs.isGestureTouchMouseEnabled();
+        mMouseSingleTapAction = prefs.getGestureMouseSingleTapAction();
+        mMouseTwoFingerTapAction = prefs.getGestureMouseTwoFingerTapAction();
+
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            syncGesturePreferencesForView(terminalView);
+        }
+    }
+
+    public void syncGesturePreferencesForView(@Nullable TerminalView terminalView) {
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        if (prefs == null || terminalView == null) return;
+
+        boolean primaryAnchor = TERMUX_APP.GESTURE_MOUSE_ANCHOR_PRIMARY_FINGER.equals(prefs.getGestureMouseTwoFingerAnchor());
+        boolean instantTap = TERMUX_APP.GESTURE_TAP_RESPONSE_INSTANT.equals(prefs.getGestureTapResponseMode());
+        boolean twoFingerTapEnabled = !TERMUX_APP.GESTURE_ACTION_NONE.equals(mTwoFingerTapAction)
+            || (mTouchMouseEnabled && !TERMUX_APP.GESTURE_MOUSE_ACTION_NONE.equals(mMouseTwoFingerTapAction));
+        terminalView.configureGestures(
+            instantTap,
+            !TERMUX_APP.GESTURE_ACTION_NONE.equals(mDoubleTapAction),
+            !TERMUX_APP.GESTURE_ACTION_NONE.equals(mTripleTapAction),
+            prefs.isGesturePinchZoomEnabled(),
+            prefs.isGestureTwoFingerScrollEnabled(),
+            twoFingerTapEnabled,
+            prefs.isGestureHapticFeedbackEnabled()
+        );
+        terminalView.configureTouchMouseSimulation(
+            mTouchMouseEnabled,
+            mapMouseActionToCode(mMouseSingleTapAction),
+            mapMouseActionToCode(mMouseTwoFingerTapAction),
+            primaryAnchor
+        );
+        terminalView.configureTuiScroll(
+            mapTuiScrollModeToCode(prefs.getGestureTuiScrollMode()),
+            mapTuiScrollModeToCode(prefs.getGestureTuiTwoFingerScrollMode()),
+            mapTuiScrollSpeedToMultiplier(prefs.getGestureTuiScrollSpeed()),
+            prefs.isGestureTuiScrollInvert()
+        );
+    }
+
     /**
      * Should be called when mActivity.reloadActivityStyling() is called
      */
     public void onReloadActivityStyling() {
+        syncGesturePreferences();
+
         // Show the soft keyboard if required
         setSoftKeyboardState(false, true);
 
@@ -170,39 +309,283 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
 
 
+    private int mScalingFontSize = -1;
+
     @Override
     public float onScale(float scale) {
-        if (scale < 0.9f || scale > 1.1f) {
-            boolean increase = scale > 1.f;
-            changeFontSize(increase);
+        if (Float.isNaN(scale) || Float.isInfinite(scale) || scale <= 0f) {
+            return 1.0f;
+        }
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        if (prefs == null) return 1.0f;
+
+        int currentSize = (mScalingFontSize > 0) ? mScalingFontSize : prefs.getFontSize();
+        int desiredSize = Math.round(currentSize * scale);
+        if (desiredSize == currentSize) {
+            if (scale >= 1.045f) desiredSize = currentSize + 1;
+            else if (scale <= 0.955f) desiredSize = currentSize - 1;
+        }
+        int clampedSize = prefs.clampFontSize(desiredSize);
+        if (clampedSize != currentSize) {
+            mScalingFontSize = clampedSize;
+            for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                terminalView.setTextSize(clampedSize);
+            }
+            float residual = scale * ((float) currentSize / clampedSize);
+            return Math.max(0.85f, Math.min(1.15f, residual));
+        }
+        if (desiredSize != currentSize) {
+            // Hit min or max font size bound; avoid winding up scale factor.
             return 1.0f;
         }
         return scale;
     }
 
+    @Override
+    public void onScaleEnd() {
+        if (mScalingFontSize > 0) {
+            TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+            if (prefs != null) {
+                prefs.setFontSize(mScalingFontSize);
+            }
+            mScalingFontSize = -1;
+        }
+    }
+
 
 
     @Override
-    public void onSingleTapUp(MotionEvent e) {
-        TerminalEmulator term = mActivity.getCurrentSession().getEmulator();
+    public boolean onShowContextMenu() {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge == null) return false;
+        bridge.showContextSheet();
+        return true;
+    }
 
-        if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
-            int[] columnAndRow = mActivity.getTerminalView().getColumnAndRow(e, true);
-            String wordAtTap = term.getScreen().getWordAtLocation(columnAndRow[0], columnAndRow[1]);
-            LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);
-
-            if (!urlSet.isEmpty()) {
-                String url = (String) urlSet.iterator().next();
-                ShareUtils.openUrl(mActivity, url);
+    private void computeOverlayOffset(@NonNull TerminalView terminalView, @NonNull int[] outOffset) {
+        View overlayView = mActivity.findViewById(R.id.terminal_overlay_compose_view);
+        if (overlayView != null) {
+            int[] tvLoc = new int[2];
+            int[] ovLoc = new int[2];
+            terminalView.getLocationInWindow(tvLoc);
+            overlayView.getLocationInWindow(ovLoc);
+            if (tvLoc[0] != 0 || tvLoc[1] != 0 || ovLoc[0] != 0 || ovLoc[1] != 0) {
+                outOffset[0] = tvLoc[0] - ovLoc[0];
+                outOffset[1] = tvLoc[1] - ovLoc[1];
                 return;
             }
         }
+        outOffset[0] = terminalView.getLeft();
+        outOffset[1] = terminalView.getTop();
+    }
 
-        if (!term.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity))
-                KeyboardUtils.showSoftKeyboard(mActivity, mActivity.getTerminalView());
-            else
-                Logger.logVerbose(LOG_TAG, "Not showing soft keyboard onSingleTapUp since its disabled");
+    @Override
+    public boolean onShowTextSelectionMenu(int left, int top, int right, int bottom, boolean isMultiLine, boolean isBlockMode) {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        TerminalView terminalView = mActivity.getSelectingTerminalView();
+        if (bridge == null || terminalView == null) return false;
+        int[] offset = new int[2];
+        computeOverlayOffset(terminalView, offset);
+        bridge.showSelectionPill(left + offset[0], top + offset[1], right + offset[0], bottom + offset[1], isMultiLine, isBlockMode);
+        return true;
+    }
+
+    @Override
+    public void onUpdateTextSelectionMenu(int left, int top, int right, int bottom, boolean isMultiLine, boolean isBlockMode, boolean hidden) {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        TerminalView terminalView = mActivity.getSelectingTerminalView();
+        if (bridge == null || terminalView == null) return;
+        int[] offset = new int[2];
+        computeOverlayOffset(terminalView, offset);
+        bridge.updateSelectionPill(left + offset[0], top + offset[1], right + offset[0], bottom + offset[1], isMultiLine, isBlockMode, hidden);
+    }
+
+    @Override
+    public void onHideTextSelectionMenu() {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null) {
+            bridge.hideSelectionPill();
+        }
+    }
+
+    @Override
+    public boolean hasLinkTargetPill() {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        return bridge != null && bridge.hasLinkTargetPill();
+    }
+
+    @Override
+    public void dismissLinkActionMode() {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null) {
+            bridge.dismissLinkTargetPill();
+        }
+    }
+
+    private void showTargetFloatingMenu(MotionEvent e, TerminalEmulator.LinkTarget linkTarget, boolean includeSelectText) {
+        TerminalView terminalView = mActivity.getTerminalView();
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (terminalView == null || bridge == null) return;
+        terminalView.stopTextSelectionMode();
+
+        final String targetValue = linkTarget.target;
+        final boolean isUrl = linkTarget.kind == TerminalEmulator.LinkTarget.KIND_URL;
+        final float tapX = e.getX();
+        final float tapY = e.getY();
+        final long downTime = e.getDownTime();
+        final long eventTime = e.getEventTime();
+        int[] offset = new int[2];
+        computeOverlayOffset(terminalView, offset);
+        final int anchorX = Math.round(tapX) + offset[0];
+        final int anchorY = Math.round(tapY) + offset[1];
+
+        Runnable selectTextAction = includeSelectText ? () -> {
+            MotionEvent synthetic = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_UP, tapX, tapY, 0);
+            try {
+                terminalView.startTextSelectionMode(synthetic);
+            } finally {
+                synthetic.recycle();
+            }
+        } : null;
+
+        bridge.showLinkTargetPill(targetValue, isUrl, includeSelectText, anchorX, anchorY, selectTextAction);
+    }
+
+    @Override
+    public void onSingleTapUp(MotionEvent e) {
+        dismissLinkActionMode();
+
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession == null) return;
+        TerminalEmulator term = currentSession.getEmulator();
+        if (term == null) return;
+
+        boolean singleTapInterceptedByMouse = term.isMouseTrackingActive()
+            && mTouchMouseEnabled
+            && !TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE.equals(mMouseSingleTapAction);
+
+        if (!singleTapInterceptedByMouse) {
+            TerminalView terminalView = mActivity.getTerminalView();
+            if (terminalView != null) {
+                int[] columnAndRow = terminalView.getColumnAndRow(e, true);
+                TerminalEmulator.LinkTarget target = term.detectLinkOrPathAt(columnAndRow[0], columnAndRow[1]);
+                if (target != null) {
+                    if (target.kind == TerminalEmulator.LinkTarget.KIND_URL
+                        && mActivity.getProperties() != null
+                        && mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
+                        ShareUtils.openUrl(mActivity, target.target);
+                        return;
+                    }
+                    showTargetFloatingMenu(e, target, false);
+                    return;
+                }
+            }
+        }
+
+        if (!singleTapInterceptedByMouse && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            executeGestureAction(mSingleTapAction, e, false);
+        }
+    }
+
+    @Override
+    public boolean onDoubleTap(MotionEvent e) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession == null) return false;
+        TerminalEmulator term = currentSession.getEmulator();
+        boolean interceptedByMouse = term != null && term.isMouseTrackingActive()
+            && mTouchMouseEnabled
+            && !TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE.equals(mMouseSingleTapAction);
+        if (term == null || interceptedByMouse || e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return false;
+        }
+        return executeGestureAction(
+            mDoubleTapAction,
+            e,
+            TERMUX_APP.GESTURE_ACTION_SELECT_WORD.equals(mDoubleTapAction)
+        );
+    }
+
+    @Override
+    public boolean onTripleTap(MotionEvent e) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession == null) return false;
+        TerminalEmulator term = currentSession.getEmulator();
+        boolean interceptedByMouse = term != null && term.isMouseTrackingActive()
+            && mTouchMouseEnabled
+            && !TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE.equals(mMouseSingleTapAction);
+        if (term == null || interceptedByMouse || e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return false;
+        }
+        return executeGestureAction(mTripleTapAction, e, false);
+    }
+
+    @Override
+    public boolean onTwoFingerTap(MotionEvent e) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession == null) return false;
+        TerminalEmulator term = currentSession.getEmulator();
+        boolean interceptedByMouse = term != null && term.isMouseTrackingActive()
+            && mTouchMouseEnabled
+            && !TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE.equals(mMouseTwoFingerTapAction);
+        if (term == null || interceptedByMouse || e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return false;
+        }
+        return executeGestureAction(mTwoFingerTapAction, e, false);
+    }
+
+    private void showSoftKeyboardFromGesture() {
+        if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)) {
+            View targetView = mActivity.getActiveSoftInputTargetView();
+            if (targetView instanceof TerminalView && !((TerminalView) targetView).isInputEnabled()) {
+                return;
+            }
+            if (targetView != null) {
+                if (!targetView.hasFocus()) targetView.requestFocus();
+                KeyboardUtils.showSoftKeyboard(mActivity, targetView);
+            }
+        } else {
+            Logger.logVerbose(LOG_TAG, "Not showing soft keyboard from gesture since its disabled");
+        }
+    }
+
+    private boolean executeGestureAction(String action, MotionEvent e, boolean fallbackKeyboardOnBlankSelection) {
+        if (action == null) return false;
+        TerminalView terminalView = mActivity.getTerminalView();
+        switch (action) {
+            case TERMUX_APP.GESTURE_ACTION_SHOW_KEYBOARD:
+                showSoftKeyboardFromGesture();
+                return true;
+            case TERMUX_APP.GESTURE_ACTION_SELECT_WORD: {
+                boolean selected = terminalView != null && terminalView.selectWordAt(e);
+                if (!selected && fallbackKeyboardOnBlankSelection) {
+                    showSoftKeyboardFromGesture();
+                }
+                return selected || fallbackKeyboardOnBlankSelection;
+            }
+            case TERMUX_APP.GESTURE_ACTION_SELECT_LINE:
+                return terminalView != null && terminalView.selectLogicalLineAt(e);
+            case TERMUX_APP.GESTURE_ACTION_PASTE:
+                doPaste();
+                return true;
+            case TERMUX_APP.GESTURE_ACTION_CONTEXT_MENU:
+                return terminalView != null && terminalView.showContextMenu();
+            case TERMUX_APP.GESTURE_ACTION_TOGGLE_TOOLBAR:
+                mActivity.toggleTerminalToolbar();
+                return true;
+            case TERMUX_APP.GESTURE_ACTION_RESET_ZOOM: {
+                TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+                if (prefs != null && terminalView != null) {
+                    int defaultSize = prefs.getDefaultFontSize();
+                    if (defaultSize > 0) {
+                        prefs.setFontSize(defaultSize);
+                        terminalView.setTextSize(defaultSize);
+                    }
+                }
+                return true;
+            }
+            case TERMUX_APP.GESTURE_ACTION_NONE:
+            default:
+                return false;
         }
     }
 
@@ -223,7 +606,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean isTerminalViewSelected() {
-        return mActivity.getTerminalToolbarViewPager() == null || mActivity.isTerminalViewSelected() || mActivity.getTerminalView().hasFocus();
+        TerminalView terminalView = mActivity.getTerminalView();
+        return mActivity.getTerminalToolbarViewPager() == null || mActivity.isTerminalViewSelected() || (terminalView != null && terminalView.hasFocus());
     }
 
 
@@ -231,7 +615,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @Override
     public void copyModeChanged(boolean copyMode) {
         // Disable drawer while copying.
-        mActivity.getDrawer().setDrawerLockMode(copyMode ? DrawerLayout.LOCK_MODE_LOCKED_CLOSED : DrawerLayout.LOCK_MODE_UNLOCKED);
+        DrawerLayout drawer = mActivity.getDrawer();
+        if (drawer != null) {
+            drawer.setDrawerLockMode(copyMode ? DrawerLayout.LOCK_MODE_LOCKED_CLOSED : DrawerLayout.LOCK_MODE_UNLOCKED);
+        }
     }
 
 
@@ -239,9 +626,17 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @SuppressLint("RtlHardcoded")
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession currentSession) {
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null && bridge.hasLinkTargetPill()) {
+            bridge.dismissLinkTargetPill();
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                return true;
+            }
+        }
+
         if (handleVirtualKeys(keyCode, e, true)) return true;
 
-        if (keyCode == KeyEvent.KEYCODE_ENTER && !currentSession.isRunning()) {
+        if (keyCode == KeyEvent.KEYCODE_ENTER && currentSession != null && !currentSession.isRunning()) {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
             return true;
         } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
@@ -254,13 +649,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
                 mTermuxTerminalSessionActivityClient.switchToSession(false);
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                mActivity.getDrawer().openDrawer(Gravity.LEFT);
+                DrawerLayout drawer = mActivity.getDrawer();
+                if (drawer != null) drawer.openDrawer(GravityCompat.START);
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                mActivity.getDrawer().closeDrawers();
+                DrawerLayout drawer = mActivity.getDrawer();
+                if (drawer != null) drawer.closeDrawers();
             } else if (unicodeChar == 'k'/* keyboard */) {
                 onToggleSoftKeyboardRequest();
             } else if (unicodeChar == 'm'/* menu */) {
-                mActivity.getTerminalView().showContextMenu();
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null) terminalView.showContextMenu();
             } else if (unicodeChar == 'r'/* rename */) {
                 mTermuxTerminalSessionActivityClient.renameSession(currentSession);
             } else if (unicodeChar == 'c'/* create */) {
@@ -292,7 +690,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean onKeyUp(int keyCode, KeyEvent e) {
         // If emulator is not set, like if bootstrap installation failed and user dismissed the error
         // dialog, then just exit the activity, otherwise they will be stuck in a broken state.
-        if (keyCode == KeyEvent.KEYCODE_BACK && mActivity.getTerminalView().mEmulator == null) {
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (keyCode == KeyEvent.KEYCODE_BACK && (terminalView == null || terminalView.mEmulator == null)) {
             mActivity.finishActivityIfNotFinishing();
             return true;
         }
@@ -352,6 +751,21 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onLongPress(MotionEvent event) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (currentSession == null || terminalView == null) return false;
+        TerminalEmulator term = currentSession.getEmulator();
+        if (term != null && term.isMouseTrackingActive()) {
+            int[] colRow = terminalView.getColumnAndRow(event, true);
+            TerminalEmulator.LinkTarget target = term.detectLinkOrPathAt(colRow[0], colRow[1]);
+            if (target != null) {
+                if (terminalView.isGestureHapticEnabled()) {
+                    terminalView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                }
+                showTargetFloatingMenu(event, target, true);
+                return true;
+            }
+        }
         return false;
     }
 
@@ -441,7 +855,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 case 'v':
                     resultingCodePoint = -1;
                     AudioManager audio = (AudioManager) mActivity.getSystemService(Context.AUDIO_SERVICE);
-                    audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_SAME, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+                    if (audio != null) {
+                        audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_SAME, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+                    }
                     break;
 
                 // Writing mode:
@@ -454,13 +870,18 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
             if (resultingKeyCode != -1) {
                 TerminalEmulator term = session.getEmulator();
-                session.write(KeyHandler.getCode(resultingKeyCode, 0, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode()));
+                if (term != null) {
+                    String code = KeyHandler.getCode(resultingKeyCode, 0, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode());
+                    if (code != null) {
+                        session.write(code);
+                    }
+                }
             } else if (resultingCodePoint != -1) {
                 session.writeCodePoint(altDown, resultingCodePoint);
             }
             return true;
         } else if (ctrlDown) {
-            if (codePoint == 106 /* Ctrl+j or \n */ && !session.isRunning()) {
+            if ((codePoint == 106 /* Ctrl+j or \n */ || codePoint == 109 /* Ctrl+m or \r */) && !session.isRunning()) {
                 mTermuxTerminalSessionActivityClient.removeFinishedSession(session);
                 return true;
             }
@@ -517,8 +938,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
 
     public void changeFontSize(boolean increase) {
-        mActivity.getPreferences().changeFontSize(increase);
-        mActivity.getTerminalView().setTextSize(mActivity.getPreferences().getFontSize());
+        mScalingFontSize = -1;
+        TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+        if (prefs == null) return;
+        prefs.changeFontSize(increase);
+        int newSize = prefs.getFontSize();
+        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            terminalView.setTextSize(newSize);
+        }
     }
 
 
@@ -543,12 +970,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 Logger.logVerbose(LOG_TAG, "Enabling soft keyboard on toggle");
                 mActivity.getPreferences().setSoftKeyboardEnabled(true);
                 KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
-                if(mShowSoftKeyboardWithDelayOnce) {
+                if (mShowSoftKeyboardWithDelayOnce) {
                     mShowSoftKeyboardWithDelayOnce = false;
                     mActivity.getTerminalView().postDelayed(getShowSoftKeyboardRunnable(), 500);
-                    mActivity.getTerminalView().requestFocus();
-                } else
-                    KeyboardUtils.showSoftKeyboard(mActivity, mActivity.getTerminalView());
+                    View targetView = mActivity.getActiveSoftInputTargetView();
+                    if (targetView != null) targetView.requestFocus();
+                } else {
+                    KeyboardUtils.showSoftKeyboard(mActivity, mActivity.getActiveSoftInputTargetView());
+                }
             }
         }
         // If soft keyboard toggle behaviour is show/hide
@@ -560,7 +989,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             } else {
                 Logger.logVerbose(LOG_TAG, "Showing/Hiding soft keyboard on toggle");
                 KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
-                KeyboardUtils.toggleSoftKeyboard(mActivity);
+                KeyboardUtils.toggleSoftKeyboard(mActivity, mActivity.getActiveSoftInputTargetView());
             }
         }
     }
@@ -609,27 +1038,37 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             }
         }
 
-        mActivity.getTerminalView().setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View view, boolean hasFocus) {
-                // Force show soft keyboard if TerminalView or toolbar text input view has
-                // focus and close it if they don't
-                boolean textInputViewHasFocus = false;
-                final EditText textInputView =  mActivity.findViewById(R.id.terminal_toolbar_text_input);
-                if (textInputView != null) textInputViewHasFocus = textInputView.hasFocus();
+        if (mTerminalViewFocusChangeListener == null) {
+            mTerminalViewFocusChangeListener = new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View view, boolean hasFocus) {
+                    // Force show soft keyboard if TerminalView or toolbar text input view has
+                    // focus and close it if they don't
+                    boolean textInputViewHasFocus = false;
+                    final EditText textInputView =  mActivity.findViewById(R.id.terminal_toolbar_text_input);
+                    if (textInputView != null) textInputViewHasFocus = textInputView.hasFocus();
+                    boolean anyPaneHasFocus = hasFocus || mActivity.hasAnyTerminalPaneFocus();
 
-                if (hasFocus || textInputViewHasFocus) {
-                    if (mShowSoftKeyboardIgnoreOnce) {
-                        mShowSoftKeyboardIgnoreOnce = false; return;
+                    if (anyPaneHasFocus || textInputViewHasFocus) {
+                        TerminalView terminalView = mActivity.getTerminalView();
+                        if (terminalView != null && terminalView.isSelectingText()) {
+                            return;
+                        }
+                        if (mShowSoftKeyboardIgnoreOnce) {
+                            mShowSoftKeyboardIgnoreOnce = false; return;
+                        }
+                        Logger.logVerbose(LOG_TAG, "Showing soft keyboard on focus change");
+                    } else {
+                        Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
                     }
-                    Logger.logVerbose(LOG_TAG, "Showing soft keyboard on focus change");
-                } else {
-                    Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
-                }
 
-                KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), hasFocus || textInputViewHasFocus);
+                    KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), anyPaneHasFocus || textInputViewHasFocus);
+                }
+            };
+            for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                terminalView.setOnFocusChangeListener(mTerminalViewFocusChangeListener);
             }
-        });
+        }
 
         // Do not force show soft keyboard if termux-reload-settings command was run with hardware keyboard
         // or soft keyboard is to be hidden or is disabled
@@ -648,7 +1087,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private Runnable getShowSoftKeyboardRunnable() {
         if (mShowSoftKeyboardRunnable == null) {
             mShowSoftKeyboardRunnable = () -> {
-                KeyboardUtils.showSoftKeyboard(mActivity, mActivity.getTerminalView());
+                if (!mActivity.isVisible() || mActivity.isFinishing() || mActivity.isDestroyed()) return;
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null && terminalView.isSelectingText()) return;
+                View targetView = mActivity.getActiveSoftInputTargetView();
+                if (targetView instanceof TerminalView && !((TerminalView) targetView).isInputEnabled()) {
+                    return;
+                }
+                if (targetView != null) {
+                    KeyboardUtils.showSoftKeyboard(mActivity, targetView);
+                }
             };
         }
         return mShowSoftKeyboardRunnable;
@@ -656,16 +1104,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
 
 
+    @Nullable
+    public View.OnFocusChangeListener getTerminalViewFocusChangeListener() {
+        return mTerminalViewFocusChangeListener;
+    }
+
     public void setTerminalCursorBlinkerState(boolean start) {
-        if (start) {
+        TerminalView activeView = mActivity.getTerminalView();
+        for (TerminalView view : mActivity.getAllVisibleTerminalViews()) {
+            if (!start || view != activeView) {
+                view.setTerminalCursorBlinkerState(false, true);
+            }
+        }
+        if (start && activeView != null) {
             // If set/update the cursor blinking rate is successful, then enable cursor blinker
-            if (mActivity.getTerminalView().setTerminalCursorBlinkerRate(mActivity.getProperties().getTerminalCursorBlinkRate()))
-                mActivity.getTerminalView().setTerminalCursorBlinkerState(true, true);
+            if (mActivity.getProperties() != null && activeView.setTerminalCursorBlinkerRate(mActivity.getProperties().getTerminalCursorBlinkRate()))
+                activeView.setTerminalCursorBlinkerState(true, true);
             else
                 Logger.logError(LOG_TAG,"Failed to start cursor blinker");
-        } else {
-            // Disable cursor blinker
-            mActivity.getTerminalView().setTerminalCursorBlinkerState(false, true);
         }
     }
 
@@ -685,39 +1141,50 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     public void shareSelectedText() {
-        String selectedText = mActivity.getTerminalView().getStoredSelectedText();
+        TerminalView terminalView = mActivity.getTerminalView();
+        if (terminalView == null) return;
+        String selectedText = terminalView.getStoredSelectedText();
         if (DataUtils.isNullOrEmpty(selectedText)) return;
         ShareUtils.shareText(mActivity, mActivity.getString(R.string.title_share_selected_text),
             selectedText, mActivity.getString(R.string.title_share_selected_text_with));
     }
 
     public void showUrlSelection() {
+        if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
         TerminalSession session = mActivity.getCurrentSession();
         if (session == null) return;
 
         String text = ShellUtils.getTerminalSessionTranscriptText(session, true, true);
 
         LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(text);
-        if (urlSet.isEmpty()) {
+        List<String> urls = new ArrayList<>(urlSet.size());
+        for (CharSequence cs : urlSet) {
+            if (cs != null) urls.add(cs.toString());
+        }
+        Collections.reverse(urls); // Latest first.
+
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null) {
+            bridge.showUrlSelectionDialog(urls);
+            return;
+        }
+
+        if (urls.isEmpty()) {
             new AlertDialog.Builder(mActivity).setMessage(R.string.title_select_url_none_found).show();
             return;
         }
 
-        final CharSequence[] urls = urlSet.toArray(new CharSequence[0]);
-        Collections.reverse(Arrays.asList(urls)); // Latest first.
-
-        // Click to copy url to clipboard:
-        final AlertDialog dialog = new AlertDialog.Builder(mActivity).setItems(urls, (di, which) -> {
-            String url = (String) urls[which];
+        final CharSequence[] urlArray = urls.toArray(new CharSequence[0]);
+        final AlertDialog dialog = new AlertDialog.Builder(mActivity).setItems(urlArray, (di, which) -> {
+            String url = (String) urlArray[which];
             ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
         }).setTitle(R.string.title_select_url_dialog).create();
 
-        // Long press to open URL:
         dialog.setOnShowListener(di -> {
-            ListView lv = dialog.getListView(); // this is a ListView with your "buds" in it
+            ListView lv = dialog.getListView();
             lv.setOnItemLongClickListener((parent, view, position, id) -> {
                 dialog.dismiss();
-                String url = (String) urls[position];
+                String url = (String) urlArray[position];
                 ShareUtils.openUrl(mActivity, url);
                 return true;
             });
@@ -727,11 +1194,18 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     public void reportIssueFromTranscript() {
+        if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
         TerminalSession session = mActivity.getCurrentSession();
         if (session == null) return;
 
         final String transcriptText = ShellUtils.getTerminalSessionTranscriptText(session, false, true);
         if (transcriptText == null) return;
+
+        TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
+        if (bridge != null) {
+            bridge.showReportIssueDialog(includeDebugInfo -> reportIssueFromTranscript(transcriptText, includeDebugInfo));
+            return;
+        }
 
         MessageDialogUtils.showMessage(mActivity, TermuxConstants.TERMUX_APP_NAME + " Report Issue",
             mActivity.getString(R.string.msg_add_termux_debug_info),
@@ -784,15 +1258,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     Environment.getExternalStorageDirectory() + "/" +
                         FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
 
-                ReportActivity.startReportActivity(mActivity, reportInfo);
+                if (!mActivity.isFinishing() && !mActivity.isDestroyed()) {
+                    ReportActivity.startReportActivity(mActivity, reportInfo);
+                }
             }
         }.start();
     }
 
     public void doPaste() {
         TerminalSession session = mActivity.getCurrentSession();
-        if (session == null) return;
-        if (!session.isRunning()) return;
+        if (session == null || !session.isRunning() || session.getEmulator() == null) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)
