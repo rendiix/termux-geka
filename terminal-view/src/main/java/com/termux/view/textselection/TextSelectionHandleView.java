@@ -113,7 +113,7 @@ public class TextSelectionHandleView extends View {
     }
 
     public void show() {
-        if (!isPositionVisible()) {
+        if (!terminalView.isAttachedToWindow() || terminalView.getWindowToken() == null || !isPositionVisible()) {
             hide();
             return;
         }
@@ -130,8 +130,13 @@ public class TextSelectionHandleView extends View {
         coords[0] += mPointX;
         coords[1] += mPointY;
 
-        if (mHandle != null)
-            mHandle.showAtLocation(terminalView, 0, coords[0], coords[1]);
+        if (mHandle != null) {
+            try {
+                mHandle.showAtLocation(terminalView, 0, coords[0], coords[1]);
+            } catch (WindowManager.BadTokenException ignored) {
+                hide();
+            }
+        }
     }
 
     public void hide() {
@@ -173,8 +178,11 @@ public class TextSelectionHandleView extends View {
                 terminalView.getLocationInWindow(coords);
                 int x1 = coords[0] + mPointX;
                 int y1 = coords[1] + mPointY;
-                if (mHandle != null)
-                    mHandle.update(x1, y1, getWidth(), getHeight());
+                if (mHandle != null) {
+                    int w = getWidth() > 0 ? getWidth() : -1;
+                    int h = getHeight() > 0 ? getHeight() : -1;
+                    mHandle.update(x1, y1, w, h);
+                }
             } else {
                 show();
             }
@@ -206,7 +214,7 @@ public class TextSelectionHandleView extends View {
         if (!mIsDragging && !force) {
             return;
         }
-        long millis = SystemClock.currentThreadTimeMillis();
+        long millis = SystemClock.uptimeMillis();
         if (millis - mLastTime < 50 && !force) {
             return;
         }
@@ -316,6 +324,7 @@ public class TextSelectionHandleView extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 mIsDragging = false;
+                mCursorController.onHandleDragEnd(this);
         }
         return true;
     }
@@ -328,10 +337,6 @@ public class TextSelectionHandleView extends View {
 
     public int getHandleHeight() {
         return mHandleHeight;
-    }
-
-    public int getHandleWidth() {
-        return mHandleWidth;
     }
 
     public boolean isShowing() {

@@ -21,6 +21,11 @@ public interface TerminalViewClient {
      */
     float onScale(float scale);
 
+    /**
+     * Callback invoked when a pinch-scale gesture finishes or is cancelled.
+     */
+    default void onScaleEnd() {}
+
 
 
     /**
@@ -79,5 +84,56 @@ public interface TerminalViewClient {
     void logStackTraceWithMessage(String tag, String message, Exception e);
 
     void logStackTrace(String tag, Exception e);
+
+    default void dismissLinkActionMode() {}
+
+    default boolean hasLinkTargetPill() {
+        return false;
+    }
+
+    default boolean onDoubleTap(MotionEvent e) {
+        return false;
+    }
+
+    default boolean onTripleTap(MotionEvent e) {
+        return false;
+    }
+
+    default boolean onTwoFingerTap(MotionEvent e) {
+        return false;
+    }
+
+    /**
+     * Intercepts context menu presentation (e.g. selection "More", hardware menu, or secondary click).
+     * Return true if the client presents its own UI instead of Android's platform ContextMenu.
+     */
+    default boolean onShowContextMenu() {
+        return false;
+    }
+
+    /**
+     * Intercepts the floating text selection toolbar.
+     * Return true if the client presents its own floating selection UI instead of platform ActionMode.
+     */
+    default boolean onShowTextSelectionMenu(int left, int top, int right, int bottom, boolean isMultiLine, boolean isBlockMode) {
+        return false;
+    }
+
+    /**
+     * Notifies the client when the text selection bounds, mode, or drag-visibility changes.
+     */
+    default void onUpdateTextSelectionMenu(int left, int top, int right, int bottom, boolean isMultiLine, boolean isBlockMode, boolean hidden) {}
+
+    /**
+     * Notifies the client to dismiss its custom text selection UI.
+     */
+    default void onHideTextSelectionMenu() {}
+
+    /**
+     * Returns whether a view visibility callback may demote the attached session to background.
+     */
+    default boolean shouldSetSessionBackground() {
+        return true;
+    }
 
 }

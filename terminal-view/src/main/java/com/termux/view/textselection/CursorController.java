@@ -52,4 +52,6 @@ public interface CursorController extends ViewTreeObserver.OnTouchModeChangeList
      */
     boolean isActive();
 
+    default void onHandleDragEnd(TextSelectionHandleView handle) {}
+
 }

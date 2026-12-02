@@ -6,7 +6,7 @@ android {
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
 
     dependencies {
-        implementation "androidx.annotation:annotation:1.9.0"
+        implementation "androidx.annotation:annotation:1.11.0"
         api project(":terminal-emulator")
     }
 
@@ -24,8 +24,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     publishing {
@@ -39,6 +39,11 @@ android {
 
 dependencies {
     testImplementation "junit:junit:4.13.2"
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(":terminal-emulator:buildRustHost")
+    systemProperty "java.library.path", file("../termux-core/target/debug").absolutePath
 }
 
 task sourceJar(type: Jar) {

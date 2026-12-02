@@ -1,0 +1,168 @@
+package com.termux.view;
+
+/** Pure-JVM helpers for terminal input, IME deletion math, and fling bounds. */
+final class TerminalInputUtils {
+
+    private TerminalInputUtils() {}
+
+    /**
+     * Compute pixel clamp distance for alternate-buffer and mouse-tracking fling scrolling
+     * (2 viewports of {@code rows} lines at {@code fontLineSpacing} pixels per line).
+     */
+    static int computeAltBufferFlingMaxPixels(int rows, int fontLineSpacing) {
+        return Math.max(1, rows) * 2 * Math.max(1, fontLineSpacing);
+    }
+
+    /**
+     * Compute how many left/right delete key events must be sent to the terminal after consuming
+     * any characters/composing text inside the {@link android.text.Editable} buffer.
+     *
+     * @return 2-element array {@code [terminalLeftDeletes, terminalRightDeletes]}.
+     */
+    static int[] computeTerminalDeleteCounts(int editableLength, int selectionStart, int selectionEnd,
+                                             int leftLength, int rightLength) {
+        int len = Math.max(0, editableLength);
+        int start;
+        int end;
+        if (selectionStart < 0 || selectionEnd < 0) {
+            start = len;
+            end = len;
+        } else {
+            int rawStart = Math.min(selectionStart, selectionEnd);
+            int rawEnd = Math.max(selectionStart, selectionEnd);
+            start = Math.max(0, Math.min(len, rawStart));
+            end = Math.max(0, Math.min(len, rawEnd));
+        }
+
+        int reqLeft = Math.max(0, leftLength);
+        int reqRight = Math.max(0, rightLength);
+
+        int consumedLeft = Math.min(reqLeft, start);
+        int terminalLeft = reqLeft - consumedLeft;
+
+        int consumedRight = Math.min(reqRight, len - end);
+        int terminalRight = reqRight - consumedRight;
+
+        return new int[] { terminalLeft, terminalRight };
+    }
+
+    /**
+     * Code-point-aware variant of {@link #computeTerminalDeleteCounts} for
+     * {@code InputConnection#deleteSurroundingTextInCodePoints(int, int)}.
+     *
+     * @return 2-element array {@code [terminalLeftDeletes, terminalRightDeletes]}.
+     */
+    static int[] computeTerminalDeleteCountsForCodePoints(CharSequence editable, int selectionStart, int selectionEnd,
+                                                          int beforeLength, int afterLength) {
+        CharSequence seq = editable != null ? editable : "";
+        int len = seq.length();
+        int start;
+        int end;
+        if (selectionStart < 0 || selectionEnd < 0) {
+            start = len;
+            end = len;
+        } else {
+            int rawStart = Math.min(selectionStart, selectionEnd);
+            int rawEnd = Math.max(selectionStart, selectionEnd);
+            start = Math.max(0, Math.min(len, rawStart));
+            end = Math.max(0, Math.min(len, rawEnd));
+        }
+
+        int availBeforeCp = Character.codePointCount(seq, 0, start);
+        int availAfterCp = Character.codePointCount(seq, end, len);
+
+        int reqBefore = Math.max(0, beforeLength);
+        int reqAfter = Math.max(0, afterLength);
+
+        int terminalLeft = reqBefore - Math.min(reqBefore, availBeforeCp);
+        int terminalRight = reqAfter - Math.min(reqAfter, availAfterCp);
+
+        return new int[] { terminalLeft, terminalRight };
+    }
+
+    /** Minimal terminal backspace + append delta between two IME composing snapshots. */
+    public static final class ComposingDelta {
+        public final int deleteCount;
+        public final String textToAppend;
+
+        public ComposingDelta(int deleteCount, String textToAppend) {
+            this.deleteCount = deleteCount;
+            this.textToAppend = textToAppend;
+        }
+    }
+
+    /**
+     * Computes how many code points to backspace and what suffix to append so the terminal
+     * matches {@code currentEditable} given {@code previouslySynced} was already sent.
+     */
+    public static ComposingDelta computeComposingDelta(CharSequence previouslySynced, CharSequence currentEditable) {
+        String prev = previouslySynced == null ? "" : previouslySynced.toString();
+        String curr = currentEditable == null ? "" : currentEditable.toString();
+
+        int prevLen = prev.length();
+        int currLen = curr.length();
+        int prefixEnd = 0;
+
+        while (prefixEnd < prevLen && prefixEnd < currLen) {
+            int prevCp = Character.codePointAt(prev, prefixEnd);
+            int currCp = Character.codePointAt(curr, prefixEnd);
+            if (prevCp != currCp) break;
+            prefixEnd += Character.charCount(prevCp);
+        }
+
+        int deleteCount = Character.codePointCount(prev, prefixEnd, prevLen);
+        String textToAppend = curr.substring(prefixEnd);
+        return new ComposingDelta(deleteCount, textToAppend);
+    }
+
+    /**
+     * Returns true only when pointer movement while selecting text should temporarily hide the
+     * floating ActionMode toolbar (ignoring long-press tail jitter and tiny sub-slop movements).
+     */
+    public static boolean shouldHideFloatingToolbarOnMove(boolean ignoreUntilUp,
+                                                          boolean alreadyHidden,
+                                                          float rawDx,
+                                                          float rawDy,
+                                                          int touchSlop) {
+        if (ignoreUntilUp || alreadyHidden) return false;
+        return Math.hypot(rawDx, rawDy) > Math.max(1, touchSlop);
+    }
+
+    /**
+     * Compute terminal grid column/row counts and cell pixel dimensions from the view bounds,
+     * optional internal padding, and renderer font metrics.
+     *
+     * @return 4-element array {@code [columns, rows, cellWidthPx, cellHeightPx]}.
+     */
+    static int[] computeTerminalGridDimensions(int viewWidth, int viewHeight,
+                                             int padLeft, int padRight,
+                                             int padTop, int padBottom,
+                                             float fontWidth, int fontLineSpacing) {
+        int usableWidth = Math.max(0, viewWidth - padLeft - padRight);
+        int usableHeight = Math.max(0, viewHeight - padTop - padBottom);
+        float safeFontWidth = (Float.isNaN(fontWidth) || Float.isInfinite(fontWidth) || fontWidth < 1f)
+            ? 1f
+            : fontWidth;
+        int safeLineSpacing = Math.max(1, fontLineSpacing);
+        int newColumns = Math.max(4, (int) (usableWidth / safeFontWidth));
+        int newRows = Math.max(4, usableHeight / safeLineSpacing);
+        int cellWidthPx = Math.max(1, Math.round(safeFontWidth));
+        int cellHeightPx = safeLineSpacing;
+        return new int[] { newColumns, newRows, cellWidthPx, cellHeightPx };
+    }
+
+    /**
+     * Determine whether {@link TerminalSession#updateSize} must run for the current layout/zoom state.
+     */
+    static boolean shouldUpdateTerminalSize(boolean emulatorNull,
+                                            int newColumns, int oldColumns,
+                                            int newRows, int oldRows,
+                                            int newCellWidthPx, int oldCellWidthPx,
+                                            int newCellHeightPx, int oldCellHeightPx) {
+        boolean dimsChanged = emulatorNull || newColumns != oldColumns || newRows != oldRows;
+        boolean cellPxChanged = !emulatorNull
+            && (newCellWidthPx != oldCellWidthPx || newCellHeightPx != oldCellHeightPx);
+        return dimsChanged || cellPxChanged;
+    }
+
+}
