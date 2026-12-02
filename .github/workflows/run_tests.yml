@@ -3,24 +3,53 @@ name: Unit tests
 on:
   push:
     branches:
-      - master
-      - android-10
+      - main
   pull_request:
     branches:
-      - master
-      - android-10
+      - main
+  workflow_dispatch:
 
 jobs:
   testing:
     runs-on: ubuntu-latest
     steps:
-    - name: Clone repository
-      uses: actions/checkout@v6
-    - name: Setup java 17
-      uses: actions/setup-java@v5
-      with:
-        distribution: 'temurin'
-        java-version: '17'
-    - name: Execute tests
-      run: |
-        ./gradlew test
+      - name: Clone repository
+        uses: actions/checkout@v6
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: termux-core
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android NDK 28.2.13676358
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;28.2.13676358"
+
+      - name: Run Rust tests and clippy
+        run: |
+          cargo test --manifest-path termux-core/Cargo.toml
+          cargo clippy --manifest-path termux-core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Execute Gradle unit tests
+        env:
+          TERMUX_ABIS: arm64-v8a
+        run: |
+          ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :termux-shared:testDebugUnitTest :app:testDebugUnitTest
