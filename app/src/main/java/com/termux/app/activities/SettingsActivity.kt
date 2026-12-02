@@ -117,6 +117,15 @@ class SettingsActivity : ComponentActivity() {
                 val reportInfo = withContext(Dispatchers.IO) {
                     val title = "About"
                     val aboutString = buildString {
+                        append("## Termux Geka\n\n")
+                        append("Unofficial personal fork of `termux/termux-app` (modified 2026).\n\n")
+                        append("### Licenses & Third-Party Notices\n\n")
+                        append("- **Main License**: GNU GPLv3 only (`COPYING`, `LICENSE.md`)\n")
+                        append("- **Upstream Termux & Termux:Styling**: GPLv3 only; Android Terminal Emulator: Apache-2.0\n")
+                        append("- **Rust Core (`termux-core`)**: `alacritty_terminal` (Apache-2.0) and permissive Rust crates (MIT / Apache-2.0 / 0BSD / Zlib / Unlicense / Unicode-3.0)\n")
+                        append("- **Bundled Font**: JetBrains Mono (SIL OFL 1.1, `assets/fonts/OFL.txt`) patched with Nerd Fonts (MIT License)\n")
+                        append("- **Built-in Color Schemes**: `termux-styling` (GPLv3) and upstream theme authors (MIT / Apache-2.0)\n")
+                        append("- **Android / Kotlin Libraries**: AndroidX, Jetpack Compose, Material 3, Kotlin Coroutines, Guava, Markwon, Commons IO, HiddenApiBypass (Apache-2.0); `desugar_jdk_libs` (GPLv2 with Classpath Exception); see `THIRD_PARTY_LICENSES.md` for full list.\n\n")
                         append(TermuxUtils.getAppInfoMarkdownString(this@SettingsActivity, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGES))
                         append("\n\n").append(AndroidUtils.getDeviceInfoMarkdownString(this@SettingsActivity, true))
                         append("\n\n").append(TermuxUtils.getImportantLinksMarkdownString(this@SettingsActivity))

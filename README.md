@@ -1,3 +1,25 @@
+# Termux Geka (`termux-geka`)
+
+> [!NOTE]
+> **Termux Geka (`termux-geka`)** is an unofficial personal fork of [`termux/termux-app`](https://github.com/termux/termux-app) (modified 2026), licensed under [GNU GPLv3](COPYING).
+
+## Fork Highlights
+
+- **Native Rust Terminal Core (`termux-core`)**: Powered by [`alacritty_terminal`](https://github.com/alacritty/alacritty) (Apache-2.0) with JNI bridges, PTY/session management, font metrics, and selection/hyperlink detection.
+- **Terminal Graphics Protocols**: Native Kitty, Sixel (`DCS q`), and iTerm2 (`OSC 1337`) image support.
+- **Material 3 Compose UI**: Jetpack Compose settings, styling selector, Extra Keys editor, session drawer, floating status pills, and terminal context sheet.
+- **Split-Pane Terminal & Local IPC**: Multi-pane terminal layout engine with a local pane IPC server and CLI helper.
+- **Bundled Font & Themes**: Includes `JetBrainsMonoNerdFont-Regular.ttf` (SIL OFL 1.1 + Nerd Fonts MIT) and 114 built-in color schemes.
+
+## License & Attributions
+
+- **Main License**: **[GNU General Public License v3.0 only (GPLv3)](COPYING)** — see [`LICENSE.md`](LICENSE.md).
+- **Third-Party, Font & Color Scheme Licenses**: Full inventory of all Rust crates, Android/Kotlin libraries, JetBrains Mono ([`OFL.txt`](app/src/main/assets/fonts/OFL.txt)), Nerd Fonts, and color schemes is documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+
+---
+
+## Upstream Termux Documentation
+
 # Termux application
 
 [![Build status](https://github.com/termux/termux-app/workflows/Build/badge.svg)](https://github.com/termux/termux-app/actions)

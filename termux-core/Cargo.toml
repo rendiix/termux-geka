@@ -2,6 +2,8 @@
 name = "termux-core"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-only"
+description = "Native Rust terminal core for Termux Geka (unofficial personal fork of Termux)"
 
 [lib]
 name = "termux_core"
