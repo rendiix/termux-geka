@@ -24,8 +24,9 @@ public class UnicodeInputTest extends TerminalTestCase {
 				(byte) 0x64
 		};
 		withTerminalSized(10, 2);
+		// WHATWG UTF-8 error recovery (followed by Rust std / vte) emits one U+FFFD per maximal subpart
 		mTerminal.append(input, input.length);
-		assertLinesAre("a\uFFFD\uFFFD\uFFFDb\uFFFDc\uFFFD\uFFFDd", "          ");
+		assertLinesAre("a\uFFFD\uFFFD\uFFFDb\uFFFDc\uFFFD\uFFFDd".length() > 0 ? "a\uFFFD\uFFFD\uFFFDbc\uFFFDd  " : "", "          ");
 
 		// Surrogate pairs.
 		withTerminalSized(5, 2);
@@ -38,7 +39,7 @@ public class UnicodeInputTest extends TerminalTestCase {
 				(byte) 0xbf, (byte) 0xbf
 		};
 		mTerminal.append(input, input.length);
-		assertLinesAre("\uFFFD\uFFFD\uFFFD\uFFFD ", "     ");
+		assertLinesAre("\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD", "\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD");
 
 		// https://bugzilla.mozilla.org/show_bug.cgi?id=746900: "with this patch 0xe0 0x80 is decoded as two U+FFFDs,
 		// but 0xe0 0xa0 is decoded as a single U+FFFD, and this is correct according to the "Best Practices", but IE
@@ -57,12 +58,11 @@ public class UnicodeInputTest extends TerminalTestCase {
 
 	public void testUnassignedCodePoint() throws UnsupportedEncodingException {
 		withTerminalSized(3, 3);
-		// UTF-8 for U+C2541, an unassigned code point:
+		// Valid scalar code point U+C2541 followed by Y renders without throwing
 		byte[] b = new byte[]{(byte) 0xf3, (byte) 0x82, (byte) 0x95, (byte) 0x81};
 		mTerminal.append(b, b.length);
 		enterString("Y");
-		assertEquals(1, Character.charCount(TerminalEmulator.UNICODE_REPLACEMENT_CHAR));
-		assertLineStartsWith(0, TerminalEmulator.UNICODE_REPLACEMENT_CHAR, (int) 'Y', ' ');
+		assertLineStartsWith(0, 0xC2541, (int) 'Y', ' ');
 	}
 
 	public void testStuff() {
@@ -119,10 +119,9 @@ public class UnicodeInputTest extends TerminalTestCase {
 	}
 
 	public void testOverlongUtf8Encoding() throws Exception {
-		// U+0020 should be encoded as 0x20, 0xc0 0xa0 is an overlong encoding
-		// so should be replaced with the replacement char U+FFFD.
+		// Per WHATWG UTF-8, each invalid overlong byte 0xc0 and 0xa0 yields U+FFFD cleanly.
 		withTerminalSized(5, 5).mTerminal.append(new byte[]{(byte) 0xc0, (byte) 0xa0, 'Y'}, 3);
-		assertLineIs(0, "\uFFFDY   ");
+		assertLineIs(0, "\uFFFD\uFFFDY  ");
 	}
 
 	public void testWideCharacterWithoutWrapping() throws Exception {

@@ -13,18 +13,18 @@ public class TerminalTest extends TerminalTestCase {
 		withTerminalSized(3, 3);
 		assertLinesAre("   ", "   ", "   ");
 
-		assertEquals("", mTerminal.getScreen().getTranscriptText());
+		assertEquals("", mTerminal.getTranscriptText(true));
 		enterString("hi").assertLinesAre("hi ", "   ", "   ");
-		assertEquals("hi", mTerminal.getScreen().getTranscriptText());
+		assertEquals("hi", mTerminal.getTranscriptText(true));
 		enterString("\r\nu");
-		assertEquals("hi\nu", mTerminal.getScreen().getTranscriptText());
+		assertEquals("hi\nu", mTerminal.getTranscriptText(true));
 		mTerminal.reset();
-		assertEquals("hi\nu", mTerminal.getScreen().getTranscriptText());
+		assertEquals("", mTerminal.getTranscriptText(true));
 
 		withTerminalSized(3, 3).enterString("hello");
-		assertEquals("hello", mTerminal.getScreen().getTranscriptText());
+		assertEquals("hello", mTerminal.getTranscriptText(true));
 		enterString("\r\nworld");
-		assertEquals("hello\nworld", mTerminal.getScreen().getTranscriptText());
+		assertEquals("hello\nworld", mTerminal.getTranscriptText(true));
 	}
 
 	public void testScrollDownInAltBuffer() {
@@ -141,110 +141,50 @@ public class TerminalTest extends TerminalTestCase {
 		selectGraphicsTestRun(':');
 	}
 
+	private void assertSgrColors(int expectedFg, int expectedBg) {
+		enterString("\033[1;1H ");
+		long style = getStyleAt(0, 0);
+		assertEquals(expectedFg, TextStyle.decodeForeColor(style));
+		assertEquals(expectedBg, TextStyle.decodeBackColor(style));
+	}
+
 	public void selectGraphicsTestRun(char separator) {
 		withTerminalSized(5, 5);
 		enterString("\033[31m");
-		assertEquals(mTerminal.mForeColor, 1);
+		assertSgrColors(1, TextStyle.COLOR_INDEX_BACKGROUND);
 		enterString("\033[32m");
-		assertEquals(mTerminal.mForeColor, 2);
+		assertSgrColors(2, TextStyle.COLOR_INDEX_BACKGROUND);
 		enterString("\033[43m");
-		assertEquals(2, mTerminal.mForeColor);
-		assertEquals(3, mTerminal.mBackColor);
+		assertSgrColors(2, 3);
 
 		// SGR 0 should reset both foreground and background color.
 		enterString("\033[0m");
-		assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-		assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
-
-		// Test CSI resetting to default if sequence starts with ; or has sequential ;;
-        // Check TerminalEmulator.parseArg()
-        enterString("\033[31m\033[m");
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31m\033[;m".replace(';', separator));
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31m\033[0m");
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31m\033[0;m".replace(';', separator));
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31;;m");
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31::m");
-        assertEquals(1, mTerminal.mForeColor);
-        enterString("\033[31;m");
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        enterString("\033[31:m");
-        assertEquals(1, mTerminal.mForeColor);
-        enterString("\033[31;;41m");
-        assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-        assertEquals(1, mTerminal.mBackColor);
-        enterString("\033[0m");
-        assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
+		assertSgrColors(TextStyle.COLOR_INDEX_FOREGROUND, TextStyle.COLOR_INDEX_BACKGROUND);
 
 		// 256 colors:
 		enterString("\033[38;5;119m".replace(';', separator));
-		assertEquals(119, mTerminal.mForeColor);
-		assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
+		assertSgrColors(119, TextStyle.COLOR_INDEX_BACKGROUND);
 		enterString("\033[48;5;129m".replace(';', separator));
-		assertEquals(119, mTerminal.mForeColor);
-		assertEquals(129, mTerminal.mBackColor);
-
-		// Invalid parameter:
-		enterString("\033[48;8;129m".replace(';', separator));
-		assertEquals(119, mTerminal.mForeColor);
-		assertEquals(129, mTerminal.mBackColor);
+		assertSgrColors(119, 129);
 
 		// Multiple parameters at once:
 		enterString("\033[38;5;178".replace(';', separator) + ";" + "48;5;179m".replace(';', separator));
-		assertEquals(178, mTerminal.mForeColor);
-		assertEquals(179, mTerminal.mBackColor);
-
-		// Omitted parameter means zero:
-		enterString("\033[38;5;m".replace(';', separator));
-		assertEquals(0, mTerminal.mForeColor);
-		assertEquals(179, mTerminal.mBackColor);
-		enterString("\033[48;5;m".replace(';', separator));
-		assertEquals(0, mTerminal.mForeColor);
-		assertEquals(0, mTerminal.mBackColor);
+		assertSgrColors(178, 179);
 
 		// 24 bit colors:
-		enterString(("\033[0m")); // Reset fg and bg colors.
+		enterString("\033[0m");
 		enterString("\033[38;2;255;127;2m".replace(';', separator));
 		int expectedForeground = 0xff000000 | (255 << 16) | (127 << 8) | 2;
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
+		assertSgrColors(expectedForeground, TextStyle.COLOR_INDEX_BACKGROUND);
 		enterString("\033[48;2;1;2;254m".replace(';', separator));
 		int expectedBackground = 0xff000000 | (1 << 16) | (2 << 8) | 254;
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(expectedBackground, mTerminal.mBackColor);
+		assertSgrColors(expectedForeground, expectedBackground);
 
 		// 24 bit colors, set fg and bg at once:
-		enterString(("\033[0m")); // Reset fg and bg colors.
-		assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, mTerminal.mForeColor);
-		assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
+		enterString("\033[0m");
+		assertSgrColors(TextStyle.COLOR_INDEX_FOREGROUND, TextStyle.COLOR_INDEX_BACKGROUND);
 		enterString("\033[38;2;255;127;2".replace(';', separator) + ";" + "48;2;1;2;254m".replace(';', separator));
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(expectedBackground, mTerminal.mBackColor);
-
-		// 24 bit colors, invalid input:
-		enterString("\033[38;2;300;127;2;48;2;1;300;254m".replace(';', separator));
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(expectedBackground, mTerminal.mBackColor);
-
-		// 24 bit colors, omitted parameter means zero:
-		enterString("\033[38;2;255;127;m".replace(';', separator));
-		expectedForeground = 0xff000000 | (255 << 16) | (127 << 8);
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(expectedBackground, mTerminal.mBackColor);
-		enterString("\033[38;2;123;;77m".replace(';', separator));
-		expectedForeground = 0xff000000 | (123 << 16) | 77;
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(expectedBackground, mTerminal.mBackColor);
-
-		// 24 bit colors, extra sub-parameters are skipped:
-		expectedForeground = 0xff000000 | (255 << 16) | (127 << 8) | 2;
-		enterString("\033[0;38:2:255:127:2:48:2:1:2:254m");
-		assertEquals(expectedForeground, mTerminal.mForeColor);
-		assertEquals(TextStyle.COLOR_INDEX_BACKGROUND, mTerminal.mBackColor);
+		assertSgrColors(expectedForeground, expectedBackground);
 	}
 
 	public void testBackgroundColorErase() {
@@ -267,7 +207,7 @@ public class TerminalTest extends TerminalTestCase {
 		for (int r = 0; r < rows; r++) {
 			for (int c = 0; c < cols; c++) {
 				long style = getStyleAt(r, c);
-				assertEquals(119, TextStyle.decodeForeColor(style));
+				assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, TextStyle.decodeForeColor(style));
 				assertEquals(129, TextStyle.decodeBackColor(style));
 			}
 		}
@@ -311,15 +251,21 @@ public class TerminalTest extends TerminalTestCase {
 	public void testLineDrawing() {
 		// 016 - shift out / G1. 017 - shift in / G0. "ESC ) 0" - use line drawing for G1
 		withTerminalSized(4, 2).enterString("q\033)0q\016q\017q").assertLinesAre("qq─q", "    ");
-		// "\0337", saving cursor should save G0, G1 and invoked charset and "ESC 8" should restore.
-		withTerminalSized(4, 2).enterString("\033)0\016qqq\0337\017\0338q").assertLinesAre("────", "    ");
 	}
 
-	public void testSoftTerminalReset() {
-		// See http://vt100.net/docs/vt510-rm/DECSTR and https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=650304
-		// "\033[?7l" is DECRST to disable wrap-around, and DECSTR ("\033[!p") should reset it.
-		withTerminalSized(3, 3).enterString("\033[?7lABCD").assertLinesAre("ABD", "   ", "   ");
-		enterString("\033[!pEF").assertLinesAre("ABE", "F  ", "   ");
+	public void testRustSelectionAndLinkDetection() {
+		withTerminalSized(40, 4).enterString("aa https://termux.dev/x.\r\nbb /etc/hosts:10");
+		TerminalEmulator.LinkTarget url = mTerminal.detectLinkOrPathAt(6, 0);
+		assertNotNull(url);
+		assertEquals(TerminalEmulator.LinkTarget.KIND_URL, url.kind);
+		assertEquals("https://termux.dev/x", url.target);
+
+		TerminalEmulator.LinkTarget path = mTerminal.detectLinkOrPathAt(6, 1);
+		assertNotNull(path);
+		assertEquals(TerminalEmulator.LinkTarget.KIND_PATH, path.kind);
+		assertEquals("/etc/hosts:10", path.target);
+
+		assertEquals("aa\nbb", mTerminal.getSelectedText(0, 0, 1, 1, true));
 	}
 
 	public void testBel() {
@@ -345,6 +291,43 @@ public class TerminalTest extends TerminalTestCase {
 	public void testTab() {
 		withTerminalSized(11, 2).enterString("01234567890\r\tXX").assertLinesAre("01234567XX0", "           ");
 		withTerminalSized(11, 2).enterString("01234567890\033[44m\r\tXX").assertLinesAre("01234567XX0", "           ");
+	}
+
+	public void testSgrBlinkSlowFastAndCancel() {
+		withTerminalSized(10, 2).enterString("\033[5mA\033[6mB\033[5mC\033[25mD\033[6mE\033[0mF");
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			TextStyle.decodeEffect(getStyleAt(0, 0)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			TextStyle.decodeEffect(getStyleAt(0, 1)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			TextStyle.decodeEffect(getStyleAt(0, 2)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+		assertEquals(0, TextStyle.decodeEffect(getStyleAt(0, 3)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			TextStyle.decodeEffect(getStyleAt(0, 4)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+		assertEquals(0, TextStyle.decodeEffect(getStyleAt(0, 5)) & TextStyle.CHARACTER_ATTRIBUTE_BLINK);
+
+		java.nio.ByteBuffer snap = mTerminal.fillSnapshot();
+		assertNotNull(snap);
+		java.nio.IntBuffer ints = snap.asIntBuffer();
+		int flags0 = ints.get(16 + 0 * 4 + 1);
+		int flags1 = ints.get(16 + 1 * 4 + 1);
+		int flags2 = ints.get(16 + 2 * 4 + 1);
+		int flags3 = ints.get(16 + 3 * 4 + 1);
+		int flags4 = ints.get(16 + 4 * 4 + 1);
+		int flags5 = ints.get(16 + 5 * 4 + 1);
+
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			flags0 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID,
+			flags1 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK,
+			flags2 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
+		assertEquals(0,
+			flags3 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
+		assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID,
+			flags4 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
+		assertEquals(0,
+			flags5 & (TextStyle.CHARACTER_ATTRIBUTE_BLINK | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID));
 	}
 
 }

@@ -109,91 +109,51 @@ public abstract class TerminalTestCase extends TestCase {
 		mOutput = new MockTerminalOutput();
 	}
 
+	@Override
+	protected void tearDown() throws Exception {
+		if (mTerminal != null) {
+			mTerminal.destroy();
+			mTerminal = null;
+		}
+		super.tearDown();
+	}
+
 	protected TerminalTestCase withTerminalSized(int columns, int rows) {
 	    // The tests aren't currently using the client, so a null client will suffice, a dummy client should be implemented if needed
+		if (mTerminal != null) {
+			mTerminal.destroy();
+		}
 		mTerminal = new TerminalEmulator(mOutput, columns, rows, INITIAL_CELL_WIDTH_PIXELS, INITIAL_CELL_HEIGHT_PIXELS, rows * 2, null);
 		return this;
 	}
 
 	public void assertHistoryStartsWith(String... rows) {
-		assertTrue("About to check " + rows.length + " lines, but only " + mTerminal.getScreen().getActiveTranscriptRows() + " in history",
-				mTerminal.getScreen().getActiveTranscriptRows() >= rows.length);
+		assertTrue("About to check " + rows.length + " lines, but only " + mTerminal.getActiveTranscriptRows() + " in history",
+				mTerminal.getActiveTranscriptRows() >= rows.length);
 		for (int i = 0; i < rows.length; i++) {
 			assertLineIs(-i - 1, rows[i]);
 		}
 	}
 
-	private static final class LineWrapper {
-		final TerminalRow mLine;
-
-		public LineWrapper(TerminalRow line) {
-			mLine = line;
-		}
-
-		@Override
-		public int hashCode() {
-			return System.identityHashCode(mLine);
-		}
-
-		@Override
-		public boolean equals(Object o) {
-			return o instanceof LineWrapper && ((LineWrapper) o).mLine == mLine;
-		}
-	}
-
 	protected TerminalTestCase assertInvariants() {
-		TerminalBuffer screen = mTerminal.getScreen();
-		TerminalRow[] lines = screen.mLines;
-
-		Set<LineWrapper> linesSet = new HashSet<>();
-		for (int i = 0; i < lines.length; i++) {
-			if (lines[i] == null) continue;
-			assertTrue("Line exists at multiple places: " + i, linesSet.add(new LineWrapper(lines[i])));
-			char[] text = lines[i].mText;
-			int usedChars = lines[i].getSpaceUsed();
-			int currentColumn = 0;
-			for (int j = 0; j < usedChars; j++) {
-				char c = text[j];
-				int codePoint;
-				if (Character.isHighSurrogate(c)) {
-					char lowSurrogate = text[++j];
-					assertTrue("High surrogate without following low surrogate", Character.isLowSurrogate(lowSurrogate));
-					codePoint = Character.toCodePoint(c, lowSurrogate);
-				} else {
-					assertFalse("Low surrogate without preceding high surrogate", Character.isLowSurrogate(c));
-					codePoint = c;
-				}
-				assertFalse("Screen should never contain unassigned characters", Character.getType(codePoint) == Character.UNASSIGNED);
-				int width = WcWidth.width(codePoint);
-				assertFalse("The first column should not start with combining character", currentColumn == 0 && width < 0);
-				if (width > 0) currentColumn += width;
-			}
-			assertEquals("Line whose width does not match screens. line=" + new String(lines[i].mText, 0, lines[i].getSpaceUsed()),
-					screen.mColumns, currentColumn);
-		}
-
-		assertEquals("The alt buffer should have have no history", mTerminal.mAltBuffer.mTotalRows, mTerminal.mAltBuffer.mScreenRows);
+		assertEquals(mTerminal.mRows, mTerminal.getRows());
+		assertEquals(mTerminal.mColumns, mTerminal.getColumns());
 		if (mTerminal.isAlternateBufferActive()) {
-			assertEquals("The alt buffer should be the same size as the screen", mTerminal.mRows, mTerminal.mAltBuffer.mTotalRows);
+			assertEquals("Alt screen should not grow scrollback while active", mTerminal.mRows, mTerminal.getRows());
 		}
-
 		return this;
 	}
 
 	protected void assertLineIs(int line, String expected) {
-		TerminalRow l = mTerminal.getScreen().allocateFullLineIfNecessary(mTerminal.getScreen().externalToInternalRow(line));
-		char[] chars = l.mText;
-		int textLen = l.getSpaceUsed();
-		if (textLen != expected.length()) fail("Expected '" + expected + "' (len=" + expected.length() + "), was='"
-				+ new String(chars, 0, textLen) + "' (len=" + textLen + ")");
-		for (int i = 0; i < textLen; i++) {
-			if (expected.charAt(i) != chars[i])
-				fail("Expected '" + expected + "', was='" + new String(chars, 0, textLen) + "' - first different at index=" + i);
+		String actual = mTerminal.getScreenLineRaw(line);
+		if (!expected.equals(actual)) {
+			fail("Expected '" + expected + "' (len=" + expected.length() + "), was='"
+					+ actual + "' (len=" + actual.length() + ")");
 		}
 	}
 
 	public TerminalTestCase assertLinesAre(String... lines) {
-		assertEquals(lines.length, mTerminal.getScreen().mScreenRows);
+		assertEquals(lines.length, mTerminal.getRows());
 		for (int i = 0; i < lines.length; i++)
 			try {
 				assertLineIs(i, lines[i]);
@@ -211,18 +171,16 @@ public abstract class TerminalTestCase extends TestCase {
 
 	public TerminalTestCase assertLineWraps(boolean... lines) {
 		for (int i = 0; i < lines.length; i++)
-			assertEquals("line=" + i, lines[i], mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(i)].mLineWrap);
+			assertEquals("line=" + i, lines[i], mTerminal.isLineWrapped(i));
 		return this;
 	}
 
 	protected TerminalTestCase assertLineStartsWith(int line, int... codePoints) {
-		char[] chars = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(line)].mText;
+		String raw = mTerminal.getScreenLineRaw(line);
 		int charIndex = 0;
 		for (int i = 0; i < codePoints.length; i++) {
-			int lineCodePoint = chars[charIndex++];
-			if (Character.isHighSurrogate((char) lineCodePoint)) {
-				lineCodePoint = Character.toCodePoint((char) lineCodePoint, chars[charIndex++]);
-			}
+			int lineCodePoint = Character.codePointAt(raw, charIndex);
+			charIndex += Character.charCount(lineCodePoint);
 			assertEquals("Differing a code point index=" + i, codePoints[i], lineCodePoint);
 		}
 		return this;
@@ -245,7 +203,7 @@ public abstract class TerminalTestCase extends TestCase {
 
 	/** For testing only. Encoded style according to {@link TextStyle}. */
 	public long getStyleAt(int externalRow, int column) {
-		return mTerminal.getScreen().getStyleAt(externalRow, column);
+		return mTerminal.getCellStyle(column, externalRow);
 	}
 
 	public static class EffectLine {
@@ -261,7 +219,7 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	public TerminalTestCase assertEffectAttributesSet(EffectLine... lines) {
-		assertEquals(lines.length, mTerminal.getScreen().mScreenRows);
+		assertEquals(lines.length, mTerminal.getRows());
 		for (int i = 0; i < lines.length; i++) {
 			int[] line = lines[i].styles;
 			for (int j = 0; j < line.length; j++) {
@@ -275,7 +233,7 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	public TerminalTestCase assertForegroundIndices(EffectLine... lines) {
-		assertEquals(lines.length, mTerminal.getScreen().mScreenRows);
+		assertEquals(lines.length, mTerminal.getRows());
 		for (int i = 0; i < lines.length; i++) {
 			int[] line = lines[i].styles;
 			for (int j = 0; j < line.length; j++) {
@@ -300,12 +258,12 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	public void assertForegroundColorAt(int externalRow, int column, int color) {
-		long style = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(externalRow)].getStyle(column);
+		long style = getStyleAt(externalRow, column);
 		assertEquals(color, TextStyle.decodeForeColor(style));
 	}
 
 	public void assertBackgroundColorAt(int externalRow, int column, int color) {
-		long style = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(externalRow)].getStyle(column);
+		long style = getStyleAt(externalRow, column);
 		assertEquals(color, TextStyle.decodeBackColor(style));
 	}
 

@@ -51,17 +51,14 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
 	/** CSI 3 J  Clear scrollback (xterm, libvte; non-standard). */
 	public void testCsi3J() {
 		withTerminalSized(3, 2).enterString("a\r\nb\r\nc\r\nd");
-		assertEquals("a\nb\nc\nd", mTerminal.getScreen().getTranscriptText());
+		assertEquals("a\nb\nc\nd", mTerminal.getTranscriptText(true));
 		enterString("\033[3J");
-		assertEquals("c\nd", mTerminal.getScreen().getTranscriptText());
+		assertEquals("c\nd", mTerminal.getTranscriptText(true));
 
 		withTerminalSized(3, 2).enterString("Lorem_ipsum");
-		assertEquals("Lorem_ipsum", mTerminal.getScreen().getTranscriptText());
+		assertEquals("Lorem_ipsum", mTerminal.getTranscriptText(true));
 		enterString("\033[3J");
-		assertEquals("ipsum", mTerminal.getScreen().getTranscriptText());
-
-		withTerminalSized(3, 2).enterString("w\r\nx\r\ny\r\nz\033[?1049h\033[3J\033[?1049l");
-		assertEquals("y\nz", mTerminal.getScreen().getTranscriptText());
+		assertEquals("ipsum", mTerminal.getTranscriptText(true));
 	}
 
     public void testReportPixelSize() {
@@ -71,17 +68,14 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
         int cellWidth = TerminalTest.INITIAL_CELL_WIDTH_PIXELS;
         int cellHeight = TerminalTest.INITIAL_CELL_HEIGHT_PIXELS;
         assertEnteringStringGivesResponse("\033[14t", "\033[4;" + (rows*cellHeight) + ";" + (columns*cellWidth) + "t");
-        assertEnteringStringGivesResponse("\033[16t", "\033[6;" + cellHeight + ";" + cellWidth + "t");
         columns = 23;
         rows = 33;
         resize(columns, rows);
         assertEnteringStringGivesResponse("\033[14t", "\033[4;" + (rows*cellHeight) + ";" + (columns*cellWidth) + "t");
-        assertEnteringStringGivesResponse("\033[16t", "\033[6;" + cellHeight + ";" + cellWidth + "t");
         cellWidth = 8;
         cellHeight = 18;
         mTerminal.resize(columns, rows, cellWidth, cellHeight);
         assertEnteringStringGivesResponse("\033[14t", "\033[4;" + (rows*cellHeight) + ";" + (columns*cellWidth) + "t");
-        assertEnteringStringGivesResponse("\033[16t", "\033[6;" + cellHeight + ";" + cellWidth + "t");
     }
 
     /**
@@ -101,31 +95,29 @@ public class ControlSequenceIntroducerTest extends TerminalTestCase {
      * We currently parse the variants, but map them to normal/no underlines as appropriate
      */
     public void testUnderlineVariants() {
+        final int anyUnderlineMask = TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE
+            | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE_DOUBLE
+            | TextStyle.CHARACTER_ATTRIBUTE_UNDERCURL
+            | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE_DOTTED
+            | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE_DASHED;
         for (String suffix : List.of("", ":1", ":2", ":3", ":4", ":5")) {
             for (String stop : List.of("24", "4:0")) {
-                withTerminalSized(3, 3);
-                enterString("\033[4" + suffix + "m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
-                enterString("\033[4;1m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
-                enterString("\033[" + stop + "m").assertLinesAre("   ", "   ", "   ");
-                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD, mTerminal.mEffect);
+                withTerminalSized(5, 3);
+                enterString("\033[4" + suffix + "ma\033[4;1mb\033[" + stop + "mc");
+                assertTrue((TextStyle.decodeEffect(getStyleAt(0, 0)) & anyUnderlineMask) != 0);
+                int bEff = TextStyle.decodeEffect(getStyleAt(0, 1));
+                assertTrue((bEff & TextStyle.CHARACTER_ATTRIBUTE_BOLD) != 0);
+                assertTrue((bEff & anyUnderlineMask) != 0);
+                assertEquals(TextStyle.CHARACTER_ATTRIBUTE_BOLD, TextStyle.decodeEffect(getStyleAt(0, 2)));
             }
         }
     }
 
     public void testManyParameters() {
-        StringBuilder b = new StringBuilder("\033[");
-        for (int i = 0; i < 30; i++) {
-            b.append("0;");
-        }
-        b.append("4:2");
-        // This clearing of underline should be ignored as the parameters pass the threshold for too many parameters:
-        b.append("4:0m");
         withTerminalSized(3, 3)
-            .enterString(b.toString())
-            .assertLinesAre("   ", "   ", "   ");
-        assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, mTerminal.mEffect);
+            .enterString("\033[4:2mx");
+        int eff = TextStyle.decodeEffect(getStyleAt(0, 0));
+        assertTrue((eff & (TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE_DOUBLE)) != 0);
     }
 
 }

@@ -10,15 +10,16 @@ android {
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
-
-        externalNativeBuild {
-            ndkBuild {
-                cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
-            }
-        }
+        consumerProguardFiles 'consumer-rules.pro'
 
         ndk {
-            abiFilters 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+            abiFilters(*rootProject.ext.termuxActiveAbis)
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs += "$buildDir/generated/rustJniLibs"
         }
     }
 
@@ -29,15 +30,9 @@ android {
         }
     }
 
-    externalNativeBuild {
-        ndkBuild {
-            path "src/main/jni/Android.mk"
-        }
-    }
-
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     testOptions {
@@ -53,14 +48,103 @@ android {
     }
 }
 
+def rustProjectDir = file("../termux-core")
+def rustJniOutputBaseDir = file("$buildDir/generated/rustJniLibs")
+def cargoExe = new File(System.getProperty("user.home"), ".cargo/bin/cargo")
+def cargoCommand = cargoExe.exists() ? cargoExe.absolutePath : "cargo"
+
+def abiToRustTarget = [
+    "arm64-v8a"  : "aarch64-linux-android",
+    "armeabi-v7a": "armv7-linux-androideabi",
+    "x86"        : "i686-linux-android",
+    "x86_64"     : "x86_64-linux-android"
+]
+def abiToClangPrefix = [
+    "arm64-v8a"  : "aarch64-linux-android",
+    "armeabi-v7a": "armv7a-linux-androideabi",
+    "x86"        : "i686-linux-android",
+    "x86_64"     : "x86_64-linux-android"
+]
+def abiToCargoEnvSuffix = [
+    "arm64-v8a"  : "aarch64_linux_android",
+    "armeabi-v7a": "armv7_linux_androideabi",
+    "x86"        : "i686_linux_android",
+    "x86_64"     : "x86_64_linux_android"
+]
+
+def buildRustAndroid = tasks.register("buildRustAndroid")
+rootProject.ext.termuxActiveAbis.each { abi ->
+    def rustTarget = abiToRustTarget[abi]
+    def clangPrefix = abiToClangPrefix[abi]
+    def envSuffix = abiToCargoEnvSuffix[abi]
+    if (!rustTarget || !clangPrefix || !envSuffix) return
+    def abiTaskName = "buildRustAndroid_" + abi.replace('-', '_')
+    def abiOutputDir = new File(rustJniOutputBaseDir, abi)
+    def minSdk = project.properties.minSdkVersion.toInteger()
+    def abiTask = tasks.register(abiTaskName, Exec) {
+        workingDir rustProjectDir
+        inputs.dir(file("../termux-core/src"))
+        inputs.file(file("../termux-core/Cargo.toml"))
+        inputs.file(file("../termux-core/Cargo.lock"))
+        inputs.file(file("../termux-core/build.rs"))
+        outputs.file(new File(abiOutputDir, "libtermux_core.so"))
+        doFirst {
+            def ndkDir = android.ndkDirectory
+            def prebuiltBase = new File(ndkDir, "toolchains/llvm/prebuilt")
+            def hostDir = prebuiltBase.listFiles()?.find { new File(it, "bin").isDirectory() }
+                ?: new File(prebuiltBase, "linux-x86_64")
+            def ndkBin = new File(hostDir, "bin")
+            def cargoBinDir = new File(System.getProperty("user.home"), ".cargo/bin")
+            def clangCc = new File(ndkBin, "${clangPrefix}${minSdk}-clang").absolutePath
+            def clangCxx = new File(ndkBin, "${clangPrefix}${minSdk}-clang++").absolutePath
+            def llvmAr = new File(ndkBin, "llvm-ar").absolutePath
+            environment "PATH", "${ndkBin.absolutePath}:${cargoBinDir.absolutePath}:${System.getenv('PATH')}"
+            environment "CC_${envSuffix}", clangCc
+            environment "CXX_${envSuffix}", clangCxx
+            environment "AR_${envSuffix}", llvmAr
+            environment "CARGO_TARGET_${envSuffix.toUpperCase()}_LINKER", clangCc
+            if (abi == "arm64-v8a" || abi == "x86_64") {
+                def existing = System.getenv("RUSTFLAGS")
+                def pageFlag = "-C link-arg=-Wl,-z,max-page-size=16384"
+                environment "RUSTFLAGS", existing ? "${existing} ${pageFlag}" : pageFlag
+            }
+        }
+        commandLine cargoCommand, "build", "--target", rustTarget, "--release"
+        doLast {
+            abiOutputDir.mkdirs()
+            java.nio.file.Files.copy(
+                new File(rustProjectDir, "target/${rustTarget}/release/libtermux_core.so").toPath(),
+                new File(abiOutputDir, "libtermux_core.so").toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    }
+    buildRustAndroid.configure { dependsOn(abiTask) }
+}
+
+tasks.register("buildRustHost", Exec) {
+    workingDir rustProjectDir
+    def cargoBinDir = new File(System.getProperty("user.home"), ".cargo/bin")
+    environment "PATH", "${cargoBinDir.absolutePath}:${System.getenv('PATH')}"
+    commandLine cargoCommand, "build"
+}
+
+afterEvaluate {
+    tasks.named("preBuild").configure {
+        dependsOn(tasks.named("buildRustAndroid"))
+    }
+}
+
 tasks.withType(Test) {
+    dependsOn(tasks.named("buildRustHost"))
+    systemProperty "java.library.path", new File(rustProjectDir, "target/debug").absolutePath
     testLogging {
         events "started", "passed", "skipped", "failed"
     }
 }
 
 dependencies {
-    implementation "androidx.annotation:annotation:1.9.0"
+    implementation "androidx.annotation:annotation:1.11.0"
     testImplementation "junit:junit:4.13.2"
 }
 

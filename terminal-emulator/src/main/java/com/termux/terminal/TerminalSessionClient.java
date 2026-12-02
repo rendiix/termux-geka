@@ -26,6 +26,10 @@ public interface TerminalSessionClient {
 
     void onTerminalCursorStateChange(boolean state);
 
+    default void onTerminalCursorStateChange(@NonNull TerminalSession session, boolean state) {
+        onTerminalCursorStateChange(state);
+    }
+
     void setTerminalShellPid(@NonNull TerminalSession session, int pid);
 
 

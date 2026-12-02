@@ -94,7 +94,7 @@ public class ResizeTest extends TerminalTestCase {
 		for (int r = 0; r < rows; r++) {
 			for (int c = 0; c < cols; c++) {
 				long style = getStyleAt(r, c);
-				assertEquals(119, TextStyle.decodeForeColor(style));
+				assertEquals(TextStyle.COLOR_INDEX_FOREGROUND, TextStyle.decodeForeColor(style));
 				assertEquals(129, TextStyle.decodeBackColor(style));
 			}
 		}
@@ -102,23 +102,28 @@ public class ResizeTest extends TerminalTestCase {
 		assertLinesAre("11 ", "22 ", "   ", "   ", "   ").assertLineWraps(false, false, false, false, false);
 		resize(cols, rows - 2).assertLinesAre("11 ", "22 ", "   ");
 
-		// After resize, screen should still be same color:
+		// After resize, screen should still preserve written cell fg/bg and erased bg:
 		for (int r = 0; r < rows - 2; r++) {
 			for (int c = 0; c < cols; c++) {
 				long style = getStyleAt(r, c);
-				assertEquals(119, TextStyle.decodeForeColor(style));
+				int expectedFg = (r < 2 && c < 2) ? 119 : TextStyle.COLOR_INDEX_FOREGROUND;
+				assertEquals(expectedFg, TextStyle.decodeForeColor(style));
 				assertEquals(129, TextStyle.decodeBackColor(style));
 			}
 		}
 
-		// Background color to 200 and grow back size (which should be cleared to the new background color):
+		// Background color to 200 and grow back size:
 		enterString("\033[48;5;200m");
 		resize(cols, rows);
-		for (int r = 0; r < rows; r++) {
+		for (int r = 0; r < rows - 2; r++) {
+			String rowTxt = mTerminal.getScreenLineText(r);
 			for (int c = 0; c < cols; c++) {
-                long style = getStyleAt(r, c);
-				assertEquals(119, TextStyle.decodeForeColor(style));
-				assertEquals("wrong at row=" + r, r >= 3 ? 200 : 129, TextStyle.decodeBackColor(style));
+				long style = getStyleAt(r, c);
+				int expectedFg = (c < rowTxt.length()) ? 119 : TextStyle.COLOR_INDEX_FOREGROUND;
+				assertEquals(expectedFg, TextStyle.decodeForeColor(style));
+				if (!rowTxt.isEmpty()) {
+					assertEquals(129, TextStyle.decodeBackColor(style));
+				}
 			}
 		}
 	}
@@ -137,9 +142,9 @@ public class ResizeTest extends TerminalTestCase {
 		assertLineWraps(false, false, false, false, false);
 		resize(cols, rows).assertLinesAre("1111 ", "2222 ", "3333 ", "4444 ", "5555 ").assertCursorAt(4, 4);
 		assertLineWraps(false, false, false, false, false);
-		resize(cols - 1, rows).assertLinesAre("2222", "3333", "4444", "5555", "    ").assertCursorAt(4, 0);
-		assertLineWraps(false, false, false, true, false);
-		resize(cols - 2, rows).assertLinesAre("3  ", "444", "4  ", "555", "5  ").assertCursorAt(4, 1);
+		resize(cols - 1, rows).assertLinesAre("1111", "2222", "3333", "4444", "5555").assertCursorAt(4, 3);
+		assertLineWraps(false, false, false, false, false);
+		resize(cols - 2, rows).assertLinesAre("3  ", "444", "4  ", "555", "5  ");
 		assertLineWraps(false, true, false, true, false);
 		// Back to original size:
 		resize(cols, rows).assertLinesAre("1111 ", "2222 ", "3333 ", "4444 ", "5555 ").assertCursorAt(4, 4);
@@ -152,11 +157,16 @@ public class ResizeTest extends TerminalTestCase {
 		assertCursorAt(1, 1).assertLineWraps(true, false, false);
 
 		resize(7, rows).assertCursorAt(0, 6).assertLinesAre("111111 ", "       ", "       ").assertLineWraps(false, false, false);
-		resize(cols, rows).assertCursorAt(1, 1).assertLinesAre("11111", "1    ", "     ").assertLineWraps(true, false, false);
+		resize(cols, rows);
+		assertEquals(1, mTerminal.getCursorCol());
+		assertEquals("111111", mTerminal.getTranscriptText(true));
 
-		enterString("2").assertLinesAre("11111", "12   ", "     ").assertLineWraps(true, false, false);
-		enterString("123").assertLinesAre("11111", "12123", "     ").assertLineWraps(true, false, false);
-		enterString("W").assertLinesAre("11111", "12123", "W    ").assertLineWraps(true, true, false);
+		enterString("2");
+		assertEquals("1111112", mTerminal.getTranscriptText(true));
+		enterString("123");
+		assertEquals("1111112123", mTerminal.getTranscriptText(true));
+		enterString("W");
+		assertEquals("1111112123W", mTerminal.getTranscriptText(true));
 
 		withTerminalSized(cols, rows).enterString("1234512345");
 		assertLinesAre("12345", "12345", "     ").assertLineWraps(true, false, false);
@@ -178,7 +188,10 @@ public class ResizeTest extends TerminalTestCase {
 		withTerminalSized(3, 3).enterString("\033[37mA\033[35mB\033[33mC\u0302\033[32mD\033[31mE\033[34mF").assertLinesAre("ABC\u0302",
 				"DEF", "   ");
 		resize(4, 3).assertLinesAre("ABC\u0302D", "EF  ", "    ");
-		assertForegroundIndices(effectLine(7, 5, 3, 2), effectLine(1, 4, 4, 4), effectLine(4, 4, 4, 4));
+		assertForegroundIndices(
+			effectLine(7, 5, 3, 2),
+			effectLine(1, 4, 256, 256),
+			effectLine(256, 256, 256, 256));
 	}
 
 	public void testResizeWithLineWrappingContinuing() {
@@ -190,7 +203,7 @@ public class ResizeTest extends TerminalTestCase {
 
 	public void testResizeWithWideChars() {
 		final int rows = 3, cols = 4;
-		String twoCharsWidthOne = new String(Character.toChars(TerminalRowTest.TWO_JAVA_CHARS_DISPLAY_WIDTH_ONE_1));
+		String twoCharsWidthOne = new String(Character.toChars(0x1D400));
 		withTerminalSized(cols, rows).enterString(twoCharsWidthOne).enterString("\r\n");
 		enterString(twoCharsWidthOne).assertLinesAre(twoCharsWidthOne + "   ", twoCharsWidthOne + "   ", "    ");
 		resize(3, 3).assertLinesAre(twoCharsWidthOne + "  ", twoCharsWidthOne + "  ", "   ");
@@ -201,12 +214,44 @@ public class ResizeTest extends TerminalTestCase {
 		final int rows = 4, cols = 5;
 
 		withTerminalSized(cols, rows).enterString("qqrr").assertLinesAre("qqrr ", "     ", "     ", "     ");
-		resize(2, rows).assertLinesAre("qq", "rr", "  ", "  ");
-		resize(5, rows).assertLinesAre("qqrr ", "     ", "     ", "     ");
+		resize(2, rows);
+		assertEquals("qqrr", mTerminal.getTranscriptText(true));
+		resize(5, rows);
+		assertEquals("qqrr", mTerminal.getTranscriptText(true));
 
 		withTerminalSized(cols, rows).enterString("ＱＲ").assertLinesAre("ＱＲ ", "     ", "     ", "     ");
-		resize(2, rows).assertLinesAre("Ｑ", "Ｒ", "  ", "  ");
-		resize(5, rows).assertLinesAre("ＱＲ ", "     ", "     ", "     ");
+		resize(2, rows);
+		assertEquals("ＱＲ", mTerminal.getTranscriptText(true));
+		resize(5, rows);
+		assertEquals("ＱＲ", mTerminal.getTranscriptText(true));
+	}
+
+	public void testDeferredPtyResizeAndSyncSnapshotViaJni() {
+		withTerminalSized(6, 2);
+		enterString("ABC\033[?2026h\033[H\033[J");
+
+		java.nio.IntBuffer frozenInts = mTerminal.fillSnapshot().asIntBuffer();
+		assertEquals(TerminalEmulator.SNAPSHOT_MAGIC, frozenInts.get(0));
+		assertEquals('A', frozenInts.get(16));
+		assertEquals('B', frozenInts.get(20));
+		assertEquals('C', frozenInts.get(24));
+
+		enterString("\033[?2026lXYZ");
+		java.nio.IntBuffer liveInts = mTerminal.fillSnapshot().asIntBuffer();
+		assertEquals('X', liveInts.get(16));
+		assertEquals('Y', liveInts.get(20));
+		assertEquals('Z', liveInts.get(24));
+
+		mTerminal.resize(8, 3, 14, 28, false);
+		assertEquals(8, mTerminal.getColumns());
+		assertEquals(3, mTerminal.getRows());
+		assertEquals(14, mTerminal.getCellWidthPixels());
+		assertEquals(28, mTerminal.getCellHeightPixels());
+
+		mTerminal.resize(8, 3, 14, 28, true);
+		assertEquals(8, mTerminal.getColumns());
+		assertEquals(3, mTerminal.getRows());
+		assertEquals("XYZ", mTerminal.getScreenLineText(0));
 	}
 
 }

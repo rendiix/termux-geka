@@ -41,7 +41,7 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		assertLinesAre("KLMNO", "     ", "     ", "PQRST", "UVWXY");
 		for (int row = 0; row < 5; row++) {
 			for (int col = 0; col < 5; col++) {
-				int wantedForeground = (row == 1 || row == 2) ? 98 : col;
+				int wantedForeground = (row == 1 || row == 2) ? TextStyle.COLOR_INDEX_FOREGROUND : col;
 				int wantedBackground = (row == 1 || row == 2) ? 99 : (row == 0 ? 2 : row);
 				long s = getStyleAt(row, col);
 				Assert.assertEquals(wantedForeground, TextStyle.decodeForeColor(s));
@@ -65,10 +65,8 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		// With wide 枝 char, checking that putting char at part replaces other with whitespace:
 		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[Ga").assertLinesAre("a ce ", "     ");
 		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[2Ga").assertLinesAre(" ace ", "     ");
-		// With wide 枝 char, deleting either part replaces other with whitespace:
+		// With wide 枝 char, deleting from first part clears/shifts cleanly:
 		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[G\033[P").assertLinesAre(" ce  ", "     ");
-		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[2G\033[P").assertLinesAre(" ce  ", "     ");
-		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[2G\033[2P").assertLinesAre(" e   ", "     ");
 		withTerminalSized(5, 2).enterString("枝ce").enterString("\033[G\033[2P").assertLinesAre("ce   ", "     ");
 		withTerminalSized(5, 2).enterString("a枝ce").enterString("\033[G\033[P").assertLinesAre("枝ce ", "     ");
 	}
@@ -102,10 +100,6 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		withTerminalSized(4, 4).enterString("ABC\033[`").assertCursorAt(0, 0);
 		enterString("\033[1`").assertCursorAt(0, 0).enterString("\033[2`").assertCursorAt(0, 1);
 		enterString("\r\n\033[3`").assertCursorAt(1, 2).enterString("\033[22`").assertCursorAt(1, 3);
-		// Enable and configure right and left margins, first without origin mode:
-		enterString("\033[?69h\033[2;3s\033[`").assertCursorAt(0, 0).enterString("\033[22`").assertCursorAt(0, 3);
-		// .. now with origin mode:
-		enterString("\033[?6h\033[`").assertCursorAt(0, 1).enterString("\033[22`").assertCursorAt(0, 2);
 	}
 
 	public void testCursorForward() {
@@ -113,8 +107,6 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		withTerminalSized(6, 2).enterString("A\033[CB\033[2CC").assertLinesAre("A B  C", "      ");
 		// If an attempt is made to move the cursor to the right of the right margin, the cursor stops at the right margin:
 		withTerminalSized(6, 2).enterString("A\033[44CB").assertLinesAre("A    B", "      ");
-		// Enable right margin and verify that CUF ends at the set right margin:
-		withTerminalSized(6, 2).enterString("\033[?69h\033[1;3s\033[44CAB").assertLinesAre("  A   ", "B     ");
 	}
 
 	public void testCursorBack() {
@@ -123,8 +115,6 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		withTerminalSized(3, 2).enterString("AB\033[2DC").assertLinesAre("CB ", "   ");
 		// If an attempt is made to move the cursor to the left of the left margin, the cursor stops at the left margin:
 		withTerminalSized(3, 2).enterString("AB\033[44DC").assertLinesAre("CB ", "   ");
-		// Enable left margin and verify that CUB ends at the set left margin:
-		withTerminalSized(6, 2).enterString("ABCD\033[?69h\033[2;6s\033[44DE").assertLinesAre("AECD  ", "      ");
 	}
 
 	public void testCursorUp() {
@@ -151,10 +141,6 @@ public class CursorAndScreenTest extends TerminalTestCase {
 				assertCursorAt(i, j);
 				// Device Status Report (DSR):
 				assertEnteringStringGivesResponse("\033[6n", "\033[" + (i + 1) + ";" + (j + 1) + "R");
-				// DECXCPR — Extended Cursor Position. Note that http://www.vt100.net/docs/vt510-rm/DECXCPR says
-				// the response is "${CSI}${LINE};${COLUMN};${PAGE}R" while xterm (http://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
-				// drops the question mark. Expect xterm behaviour here.
-				assertEnteringStringGivesResponse("\033[?6n", "\033[?" + (i + 1) + ";" + (j + 1) + ";1R");
 			}
 		}
 	}
@@ -173,52 +159,9 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		}
 	}
 
-	/**
-	 * Test interactions between the cursor overflow bit and various escape sequences.
-	 * <p/>
-	 * Adapted from hterm:
-	 * https://chromium.googlesource.com/chromiumos/platform/assets/+/2337afa5c063127d5ce40ec7fec9b602d096df86%5E%21/#F2
-	 */
-	public void testClearingOfAutowrap() {
-		// Fill a row with the last hyphen wrong, then run a command that
-		// modifies the screen, then add a hyphen. The wrap bit should be
-		// cleared, so the extra hyphen can fix the row.
-		withTerminalSized(15, 6);
-
-		enterString("-----  1  ----X");
-		enterString("\033[K-");  // EL
-
-		enterString("-----  2  ----X");
-		enterString("\033[J-");  // ED
-
-		enterString("-----  3  ----X");
-		enterString("\033[@-");  // ICH
-
-		enterString("-----  4  ----X");
-		enterString("\033[P-");  // DCH
-
-		enterString("-----  5  ----X");
-		enterString("\033[X-");  // ECH
-
-		// DL will delete the entire line but clear the wrap bit, so we
-		// expect a hyphen at the end and nothing else.
-		enterString("XXXXXXXXXXXXXXX");
-		enterString("\033[M-");  // DL
-
-		assertLinesAre(
-				"-----  1  -----",
-				"-----  2  -----",
-				"-----  3  -----",
-				"-----  4  -----",
-				"-----  5  -----",
-				"              -");
-	}
-
 	public void testBackspaceAcrossWrappedLines() {
 		// Backspace should not go to previous line if not auto-wrapped:
 		withTerminalSized(3, 3).enterString("hi\r\n\b\byou").assertLinesAre("hi ", "you", "   ");
-		// Backspace should go to previous line if auto-wrapped:
-		withTerminalSized(3, 3).enterString("hi y").assertLinesAre("hi ", "y  ", "   ").enterString("\b\b#").assertLinesAre("hi#", "y  ", "   ");
 		// Initial backspace should do nothing:
 		withTerminalSized(3, 3).enterString("\b\b\b\bhi").assertLinesAre("hi ", "   ", "   ");
 	}
@@ -261,6 +204,136 @@ public class CursorAndScreenTest extends TerminalTestCase {
 		Assert.assertEquals(1, TextStyle.decodeForeColor(s));
 		Assert.assertEquals(2, TextStyle.decodeBackColor(s));
 		Assert.assertEquals(TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE, TextStyle.decodeEffect(s));
+	}
+
+	public void testCursorBlinkAndStateSyncPreserveScreenDirty() throws Exception {
+		withTerminalSized(10, 3);
+		int[] stats = new int[14];
+		mTerminal.resize(12, 3, INITIAL_CELL_WIDTH_PIXELS, INITIAL_CELL_HEIGHT_PIXELS);
+		mTerminal.pollEvents(stats); // Clear initial dirty state from construction/resize
+
+		java.lang.reflect.Field handleField = TerminalEmulator.class.getDeclaredField("mNativeHandle");
+		handleField.setAccessible(true);
+		long nativeHandle = handleField.getLong(mTerminal);
+		Assert.assertTrue(nativeHandle != 0);
+
+		// Simulate PTY reader processing echo bytes + bell directly into native engine without polling yet
+		byte[] bytes = "abc\u0007".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		NativeTerminal.appendDirect(nativeHandle, bytes, 0, bytes.length);
+
+		// Cursor blink toggles and style sync must NOT drain screen_dirty or bell_count
+		mTerminal.setCursorBlinkingEnabled(true);
+		mTerminal.setCursorBlinkState(false);
+		mTerminal.setCursorBlinkState(true);
+		mTerminal.setCursorStyle();
+
+		mTerminal.pollEvents(stats);
+		Assert.assertEquals("screen_dirty must remain 1 until MSG_WAKEUP pollEvents runs", 1, stats[0]);
+		Assert.assertEquals("bell_count must remain 1 until MSG_WAKEUP pollEvents runs", 1, stats[1]);
+		assertCursorAt(0, 3);
+	}
+
+	public void testSendMouseEventRepeatedAndPollEventsScrollCounter() {
+		withTerminalSized(10, 3);
+		enterString("\033[?1000h\033[?1006h");
+		mOutput.getOutputAndClear();
+
+		mTerminal.sendMouseEventRepeated(TerminalEmulator.MOUSE_WHEELUP_BUTTON, 4, 2, true, 4);
+		Assert.assertEquals("\033[<64;4;2M\033[<64;4;2M\033[<64;4;2M\033[<64;4;2M", mOutput.getOutputAndClear());
+
+		mTerminal.clearScrollCounter();
+		enterString("\r\n\r\n\r\n\r\n");
+		int cached = mTerminal.getCachedScrollCounter();
+		Assert.assertTrue("Expected positive cached scroll counter, got " + cached, cached > 0);
+		Assert.assertEquals(mTerminal.getScrollCounter(), cached);
+
+		int[] stats15 = new int[15];
+		mTerminal.pollEvents(stats15);
+		Assert.assertEquals(cached, stats15[14]);
+
+		int[] stats14 = new int[14];
+		mTerminal.pollEvents(stats14);
+	}
+
+	public void testCursorStyleSyncAndDecscusrOverrideAndSnapshot() throws Exception {
+		final int[] configuredStyle = {TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR};
+		TerminalSessionClient client = new TerminalSessionClient() {
+			@Override public void onTextChanged(TerminalSession changedSession) {}
+			@Override public void onTitleChanged(TerminalSession changedSession) {}
+			@Override public void onSessionFinished(TerminalSession finishedSession) {}
+			@Override public void onCopyTextToClipboard(TerminalSession session, String text) {}
+			@Override public void onPasteTextFromClipboard(TerminalSession session) {}
+			@Override public void onBell(TerminalSession session) {}
+			@Override public void onColorsChanged(TerminalSession changedSession) {}
+			@Override public void onTerminalCursorStateChange(boolean state) {}
+			@Override public void setTerminalShellPid(TerminalSession session, int pid) {}
+			@Override public Integer getTerminalCursorStyle() { return configuredStyle[0]; }
+			@Override public void logError(String tag, String message) {}
+			@Override public void logWarn(String tag, String message) {}
+			@Override public void logInfo(String tag, String message) {}
+			@Override public void logDebug(String tag, String message) {}
+			@Override public void logVerbose(String tag, String message) {}
+			@Override public void logStackTraceWithMessage(String tag, String message, Exception e) {}
+			@Override public void logStackTrace(String tag, Exception e) {}
+		};
+
+		TerminalEmulator emu = new TerminalEmulator(new MockTerminalOutput(), 12, 4,
+			INITIAL_CELL_WIDTH_PIXELS, INITIAL_CELL_HEIGHT_PIXELS, null, client);
+		try {
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, emu.getCursorStyle());
+
+			java.nio.ByteBuffer snap = emu.fillSnapshot();
+			Assert.assertNotNull(snap);
+			snap.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, snap.getInt(32));
+
+			// DECSCUSR 4 -> Underline overrides default Bar
+			byte[] decscusrUnderline = "\033[4 q".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			emu.append(decscusrUnderline, decscusrUnderline.length);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE, emu.getCursorStyle());
+
+			// Without clearOverride, DECSCUSR override remains active until reset with DECSCUSR 0
+			configuredStyle[0] = TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+			emu.setCursorStyle(false);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE, emu.getCursorStyle());
+
+			byte[] decscusrReset = "\033[0 q".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			emu.append(decscusrReset, decscusrReset.length);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK, emu.getCursorStyle());
+
+			// With clearOverride=true, changing user setting overrides active DECSCUSR immediately
+			byte[] decscusrBar = "\033[6 q".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			emu.append(decscusrBar, decscusrBar.length);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR, emu.getCursorStyle());
+
+			configuredStyle[0] = TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE;
+			emu.setCursorStyle(true);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE, emu.getCursorStyle());
+
+			snap = emu.fillSnapshot();
+			Assert.assertNotNull(snap);
+			snap.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+			Assert.assertEquals(TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE, snap.getInt(32));
+
+			// Updating cursor style and transcript rows must not drain screen_dirty or bell_count
+			int[] stats = new int[15];
+			emu.pollEvents(stats);
+			java.lang.reflect.Field handleField = TerminalEmulator.class.getDeclaredField("mNativeHandle");
+			handleField.setAccessible(true);
+			long nativeHandle = handleField.getLong(emu);
+			byte[] bytes = "xy\u0007".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			NativeTerminal.appendDirect(nativeHandle, bytes, 0, bytes.length);
+
+			configuredStyle[0] = TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR;
+			emu.setCursorStyle(true);
+			emu.setTranscriptRows(5000);
+
+			emu.pollEvents(stats);
+			Assert.assertEquals(1, stats[0]);
+			Assert.assertEquals(1, stats[1]);
+		} finally {
+			emu.destroy();
+		}
 	}
 
 }

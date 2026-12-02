@@ -14,19 +14,27 @@ public final class TerminalColors {
      */
     public final int[] mCurrentColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
+    private Runnable mOnPaletteResetListener;
+
     /** Create a new instance with default colors from the theme. */
     public TerminalColors() {
         reset();
     }
 
+    public void setOnPaletteResetListener(Runnable listener) {
+        mOnPaletteResetListener = listener;
+    }
+
     /** Reset a particular indexed color with the default color from the color theme. */
     public void reset(int index) {
         mCurrentColors[index] = COLOR_SCHEME.mDefaultColors[index];
+        if (mOnPaletteResetListener != null) mOnPaletteResetListener.run();
     }
 
     /** Reset all indexed colors with the default color from the color theme. */
     public void reset() {
         System.arraycopy(COLOR_SCHEME.mDefaultColors, 0, mCurrentColors, 0, TextStyle.NUM_INDEXED_COLORS);
+        if (mOnPaletteResetListener != null) mOnPaletteResetListener.run();
     }
 
     /**

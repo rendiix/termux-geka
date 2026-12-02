@@ -1,0 +1,1209 @@
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::io::RawFd;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use jni::objects::{GlobalRef, JMethodID};
+use jni::signature::{Primitive, ReturnType};
+use jni::JavaVM;
+use parking_lot::{Condvar, Mutex};
+
+use crate::engine::{default_xterm_palette, TerminalEngine, SYNC_UPDATE_TIMEOUT_MS};
+use crate::events::{AtomicEventFlags, PendingEvents, TermuxEventProxy};
+use crate::pty::{kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable};
+
+const FG_BURST_NOTIFY_INTERVAL_MS: u128 = 6;
+const INTERACTIVE_BATCH_MAX_BYTES: usize = 4096;
+const INTERACTIVE_INPUT_WINDOW_MS: u64 = 120;
+const BG_NOTIFY_INTERVAL_MS: u128 = 150;
+const WRITE_QUEUE_INITIAL_CAP: usize = 4096;
+const WRITE_QUEUE_SHRINK_THRESHOLD: usize = 65_536;
+const WRITE_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const PROCESS_CHUNK_BYTES: usize = 32_768;
+
+fn monotonic_approx_ms() -> u64 {
+    static MONOTONIC_START: OnceLock<Instant> = OnceLock::new();
+    // Add 1ms so initial last_user_write_ms differs from 0 sentinel.
+    MONOTONIC_START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+#[derive(Default)]
+struct WriteQueue {
+    buf: Vec<u8>,
+    closed: bool,
+}
+
+type SharedWriteQueue = Arc<(Mutex<WriteQueue>, Condvar)>;
+
+struct LifecycleHandles {
+    master_fd_owner: Option<Arc<OwnedFd>>,
+    wake_write_fd: RawFd,
+    write_queue: Option<SharedWriteQueue>,
+    reader_handle: Option<JoinHandle<()>>,
+    writer_handle: Option<JoinHandle<()>>,
+}
+
+pub struct NativeSession {
+    pub engine: Arc<Mutex<TerminalEngine>>,
+    pub events: Arc<Mutex<PendingEvents>>,
+    pub flags: Arc<AtomicEventFlags>,
+    _window_size: Arc<AtomicU64>,
+    last_pty_size: Mutex<(u16, u16, u16, u16)>,
+    master_fd_owner: Option<Arc<OwnedFd>>,
+    pub child_pid: libc::pid_t,
+    foreground: Arc<AtomicBool>,
+    destroyed: Arc<AtomicBool>,
+    eof_reached: Arc<AtomicBool>,
+    child_reaped: Arc<AtomicBool>,
+    pub ui_waiting: Arc<AtomicUsize>,
+    last_user_write_ms: Arc<AtomicU64>,
+    write_queue: Option<SharedWriteQueue>,
+    lifecycle: Mutex<LifecycleHandles>,
+}
+
+struct WakeupTarget {
+    jvm: JavaVM,
+    callback: GlobalRef,
+}
+
+struct AttachedWakeup<'a> {
+    env: jni::AttachGuard<'a>,
+    callback: &'a GlobalRef,
+    method_id: JMethodID,
+}
+
+impl WakeupTarget {
+    fn attach(&self, child_pid: libc::pid_t) -> Option<AttachedWakeup<'_>> {
+        let mut env = self.jvm.attach_current_thread().ok()?;
+        // ART overwrites pthread comm with "Thread-N" during attach; restore readable name.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let tname = format!("termux-pty-r-{child_pid}");
+            let mut buf = [0u8; 16];
+            let bytes = tname.as_bytes();
+            let n = bytes.len().min(15);
+            buf[..n].copy_from_slice(&bytes[..n]);
+            unsafe {
+                libc::prctl(libc::PR_SET_NAME, buf.as_ptr() as libc::c_ulong, 0, 0, 0);
+            }
+        }
+        let cls = env.get_object_class(self.callback.as_obj()).ok()?;
+        let method_id = env.get_method_id(&cls, "onNativeWakeup", "()V").ok()?;
+        let _ = env.delete_local_ref(cls);
+        Some(AttachedWakeup {
+            env,
+            callback: &self.callback,
+            method_id,
+        })
+    }
+}
+
+impl<'a> AttachedWakeup<'a> {
+    fn notify(&mut self) {
+        unsafe {
+            let _ = self.env.call_method_unchecked(
+                self.callback.as_obj(),
+                self.method_id,
+                ReturnType::Primitive(Primitive::Void),
+                &[],
+            );
+        }
+        if self.env.exception_check().unwrap_or(false) {
+            let _ = self.env.exception_clear();
+        }
+    }
+}
+
+impl NativeSession {
+    pub fn new_headless(
+        cols: usize,
+        rows: usize,
+        cell_w: u16,
+        cell_h: u16,
+        transcript_rows: usize,
+    ) -> Self {
+        let events = Arc::new(Mutex::new(PendingEvents::default()));
+        let flags = Arc::new(AtomicEventFlags::default());
+        let window_size = Arc::new(AtomicU64::new(TermuxEventProxy::pack_window_size(
+            cols.min(u16::MAX as usize) as u16,
+            rows.min(u16::MAX as usize) as u16,
+            cell_w,
+            cell_h,
+        )));
+        let palette = Arc::new(Mutex::new(default_xterm_palette()));
+        let proxy = TermuxEventProxy::new(
+            events.clone(),
+            flags.clone(),
+            window_size.clone(),
+            palette.clone(),
+        );
+        let engine = Arc::new(Mutex::new(TerminalEngine::new(
+            cols,
+            rows,
+            cell_w,
+            cell_h,
+            transcript_rows,
+            proxy,
+            palette.clone(),
+        )));
+
+        let rows_u16 = rows.max(1).min(u16::MAX as usize) as u16;
+        let cols_u16 = cols.max(2).min(u16::MAX as usize) as u16;
+
+        Self {
+            engine,
+            events,
+            flags,
+            _window_size: window_size,
+            last_pty_size: Mutex::new((rows_u16, cols_u16, cell_w, cell_h)),
+            master_fd_owner: None,
+            child_pid: -1,
+            foreground: Arc::new(AtomicBool::new(true)),
+            destroyed: Arc::new(AtomicBool::new(false)),
+            eof_reached: Arc::new(AtomicBool::new(false)),
+            child_reaped: Arc::new(AtomicBool::new(true)),
+            ui_waiting: Arc::new(AtomicUsize::new(0)),
+            last_user_write_ms: Arc::new(AtomicU64::new(0)),
+            write_queue: None,
+            lifecycle: Mutex::new(LifecycleHandles {
+                master_fd_owner: None,
+                wake_write_fd: -1,
+                write_queue: None,
+                reader_handle: None,
+                writer_handle: None,
+            }),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn(
+        cmd: &str,
+        cwd: &str,
+        args: &[String],
+        env_vars: &[String],
+        cols: usize,
+        rows: usize,
+        cell_w: u16,
+        cell_h: u16,
+        transcript_rows: usize,
+        jvm: Option<JavaVM>,
+        callback: Option<GlobalRef>,
+    ) -> Result<Self, String> {
+        let mut wake_fds = [-1 as RawFd; 2];
+        unsafe {
+            if libc::pipe2(wake_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) != 0 {
+                return Err("pipe2 failed".to_string());
+            }
+        }
+
+        let proc = match spawn_pty(
+            cmd,
+            cwd,
+            args,
+            env_vars,
+            rows.max(1).min(u16::MAX as usize) as u16,
+            cols.max(2).min(u16::MAX as usize) as u16,
+            cell_w,
+            cell_h,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                unsafe {
+                    libc::close(wake_fds[0]);
+                    libc::close(wake_fds[1]);
+                }
+                return Err(e);
+            },
+        };
+
+        let master_fd_owner = Arc::new(unsafe { OwnedFd::from_raw_fd(proc.master_fd) });
+        let master_raw = master_fd_owner.as_raw_fd();
+
+        // Set master_fd non-blocking so reader drain loop never blocks past available bytes.
+        unsafe {
+            let flags = libc::fcntl(master_raw, libc::F_GETFL);
+            if flags >= 0 {
+                libc::fcntl(master_raw, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+
+        let events = Arc::new(Mutex::new(PendingEvents::default()));
+        let flags = Arc::new(AtomicEventFlags::default());
+        let window_size = Arc::new(AtomicU64::new(TermuxEventProxy::pack_window_size(
+            cols.min(u16::MAX as usize) as u16,
+            rows.min(u16::MAX as usize) as u16,
+            cell_w,
+            cell_h,
+        )));
+        let palette = Arc::new(Mutex::new(default_xterm_palette()));
+        let proxy = TermuxEventProxy::new(
+            events.clone(),
+            flags.clone(),
+            window_size.clone(),
+            palette.clone(),
+        );
+        let engine = Arc::new(Mutex::new(TerminalEngine::new(
+            cols,
+            rows,
+            cell_w,
+            cell_h,
+            transcript_rows,
+            proxy,
+            palette.clone(),
+        )));
+
+        let foreground = Arc::new(AtomicBool::new(true));
+        let destroyed = Arc::new(AtomicBool::new(false));
+        let eof_reached = Arc::new(AtomicBool::new(false));
+        let child_reaped = Arc::new(AtomicBool::new(false));
+        let ui_waiting = Arc::new(AtomicUsize::new(0));
+        let last_user_write_ms = Arc::new(AtomicU64::new(monotonic_approx_ms()));
+        let write_queue: SharedWriteQueue = Arc::new((
+            Mutex::new(WriteQueue {
+                buf: Vec::with_capacity(WRITE_QUEUE_INITIAL_CAP),
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+
+        let child_pid = proc.child_pid;
+        let wake_read_fd = wake_fds[0];
+        let wake_write_fd = wake_fds[1];
+
+        let destroyed_w = destroyed.clone();
+        let eof_w = eof_reached.clone();
+        let master_w = Arc::clone(&master_fd_owner);
+        let wq_w = Arc::clone(&write_queue);
+        let writer_handle = match thread::Builder::new()
+            .name(format!("termux-pty-w-{child_pid}"))
+            .spawn(move || Self::writer_loop(master_w, wq_w, destroyed_w, eof_w))
+        {
+            Ok(h) => Some(h),
+            Err(e) => {
+                destroyed.store(true, Ordering::Release);
+                unsafe {
+                    libc::close(wake_read_fd);
+                    libc::close(wake_write_fd);
+                }
+                drop(master_fd_owner);
+                kill_child(child_pid, libc::SIGKILL);
+                let _ = wait_child(child_pid);
+                return Err(format!("failed to spawn pty writer thread: {e}"));
+            },
+        };
+
+        let wakeup_target = match (jvm, callback) {
+            (Some(jvm), Some(callback)) => Some(WakeupTarget { jvm, callback }),
+            _ => None,
+        };
+
+        let engine_r = engine.clone();
+        let events_r = events.clone();
+        let flags_r = flags.clone();
+        let fg_r = foreground.clone();
+        let destroyed_r = destroyed.clone();
+        let eof_r = eof_reached.clone();
+        let child_reaped_r = child_reaped.clone();
+        let ui_waiting_r = ui_waiting.clone();
+        let last_write_r = last_user_write_ms.clone();
+        let master_r = Arc::clone(&master_fd_owner);
+        let wq_r = Arc::clone(&write_queue);
+        let reader_handle = match thread::Builder::new()
+            .name(format!("termux-pty-r-{child_pid}"))
+            .spawn(move || {
+                Self::reader_loop(
+                    master_r,
+                    wake_read_fd,
+                    child_pid,
+                    engine_r,
+                    events_r,
+                    flags_r,
+                    fg_r,
+                    destroyed_r,
+                    eof_r,
+                    child_reaped_r,
+                    ui_waiting_r,
+                    last_write_r,
+                    wq_r,
+                    wakeup_target,
+                );
+                unsafe {
+                    libc::close(wake_read_fd);
+                }
+            }) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                destroyed.store(true, Ordering::Release);
+                {
+                    let (lock, cvar) = &*write_queue;
+                    lock.lock().closed = true;
+                    cvar.notify_all();
+                }
+                if let Some(h) = writer_handle {
+                    let _ = h.join();
+                }
+                unsafe {
+                    libc::close(wake_read_fd);
+                    libc::close(wake_write_fd);
+                }
+                drop(master_fd_owner);
+                kill_child(child_pid, libc::SIGKILL);
+                let _ = wait_child(child_pid);
+                return Err(format!("failed to spawn pty reader thread: {e}"));
+            },
+        };
+
+        let rows_u16 = rows.max(1).min(u16::MAX as usize) as u16;
+        let cols_u16 = cols.max(2).min(u16::MAX as usize) as u16;
+
+        Ok(Self {
+            engine,
+            events,
+            flags,
+            _window_size: window_size,
+            last_pty_size: Mutex::new((rows_u16, cols_u16, cell_w, cell_h)),
+            master_fd_owner: Some(Arc::clone(&master_fd_owner)),
+            child_pid,
+            foreground,
+            destroyed,
+            eof_reached,
+            child_reaped,
+            ui_waiting,
+            last_user_write_ms,
+            write_queue: Some(Arc::clone(&write_queue)),
+            lifecycle: Mutex::new(LifecycleHandles {
+                master_fd_owner: Some(master_fd_owner),
+                wake_write_fd,
+                write_queue: Some(write_queue),
+                reader_handle,
+                writer_handle,
+            }),
+        })
+    }
+
+    fn enqueue_write_slices(wq: &SharedWriteQueue, slices: &[Vec<u8>]) {
+        if slices.is_empty() {
+            return;
+        }
+        let (lock, cvar) = &**wq;
+        let mut q = lock.lock();
+        if q.closed {
+            return;
+        }
+        for s in slices {
+            let remaining = WRITE_QUEUE_MAX_BYTES.saturating_sub(q.buf.len());
+            if remaining == 0 {
+                break;
+            }
+            let take = s.len().min(remaining);
+            q.buf.extend_from_slice(&s[..take]);
+        }
+        cvar.notify_one();
+    }
+
+    fn flush_pending_pty_writes(events: &Arc<Mutex<PendingEvents>>, wq: &SharedWriteQueue) {
+        let replies: Vec<Vec<u8>> = {
+            let mut ev = events.lock();
+            if ev.pty_writes.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut ev.pty_writes)
+            }
+        };
+        if !replies.is_empty() {
+            Self::enqueue_write_slices(wq, &replies);
+        }
+    }
+
+    pub fn flush_pty_writes(&self) {
+        if let Some(ref wq) = self.write_queue {
+            if !self.destroyed.load(Ordering::Acquire) && !self.eof_reached.load(Ordering::Acquire) {
+                Self::flush_pending_pty_writes(&self.events, wq);
+            }
+        }
+    }
+
+    fn writer_loop(
+        master_fd: Arc<OwnedFd>,
+        wq: SharedWriteQueue,
+        destroyed: Arc<AtomicBool>,
+        eof_reached: Arc<AtomicBool>,
+    ) {
+        let fd = master_fd.as_raw_fd();
+        let (lock, cvar) = &*wq;
+        let mut local_buf = Vec::with_capacity(WRITE_QUEUE_INITIAL_CAP);
+        loop {
+            {
+                let mut q = lock.lock();
+                while q.buf.is_empty()
+                    && !q.closed
+                    && !destroyed.load(Ordering::Acquire)
+                    && !eof_reached.load(Ordering::Acquire)
+                {
+                    cvar.wait(&mut q);
+                }
+                if q.buf.is_empty()
+                    && (q.closed
+                        || destroyed.load(Ordering::Acquire)
+                        || eof_reached.load(Ordering::Acquire))
+                {
+                    break;
+                }
+                local_buf.clear();
+                std::mem::swap(&mut q.buf, &mut local_buf);
+            }
+            let mut written = 0usize;
+            while written < local_buf.len()
+                && !destroyed.load(Ordering::Acquire)
+                && !eof_reached.load(Ordering::Acquire)
+            {
+                let rc = unsafe {
+                    libc::write(
+                        fd,
+                        local_buf[written..].as_ptr().cast(),
+                        local_buf.len() - written,
+                    )
+                };
+                if rc > 0 {
+                    written += rc as usize;
+                } else if rc < 0 {
+                    let err = std::io::Error::last_os_error().raw_os_error();
+                    if err == Some(libc::EINTR) {
+                        continue;
+                    }
+                    if err == Some(libc::EAGAIN) {
+                        let mut pfd = libc::pollfd {
+                            fd,
+                            events: libc::POLLOUT,
+                            revents: 0,
+                        };
+                        unsafe {
+                            libc::poll(&mut pfd, 1, 50);
+                        }
+                        if (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                            return;
+                        }
+                        continue;
+                    }
+                    return;
+                } else {
+                    break;
+                }
+            }
+            local_buf.clear();
+            if local_buf.capacity() > WRITE_QUEUE_SHRINK_THRESHOLD {
+                local_buf.shrink_to(WRITE_QUEUE_INITIAL_CAP);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reader_loop(
+        master_fd: Arc<OwnedFd>,
+        wake_read_fd: RawFd,
+        child_pid: libc::pid_t,
+        engine: Arc<Mutex<TerminalEngine>>,
+        events: Arc<Mutex<PendingEvents>>,
+        flags: Arc<AtomicEventFlags>,
+        foreground: Arc<AtomicBool>,
+        destroyed: Arc<AtomicBool>,
+        eof_reached: Arc<AtomicBool>,
+        child_reaped: Arc<AtomicBool>,
+        ui_waiting: Arc<AtomicUsize>,
+        last_user_write_ms: Arc<AtomicU64>,
+        write_queue: SharedWriteQueue,
+        wakeup_target: Option<WakeupTarget>,
+    ) {
+        let fd = master_fd.as_raw_fd();
+        let mut parse_batch = vec![0u8; 262_144];
+        let mut last_notify = Instant::now() - std::time::Duration::from_secs(1);
+        let mut attached_wakeup = wakeup_target.as_ref().and_then(|t| t.attach(child_pid));
+        let mut sync_remaining_ms: Option<u32> = None;
+
+        'outer: loop {
+            if destroyed.load(Ordering::Acquire) {
+                break;
+            }
+
+            let has_pending_wakeup = !flags.wakeup_in_flight.load(Ordering::Acquire);
+            let timeout_ms: i32 = if has_pending_wakeup && flags.urgent_dirty.load(Ordering::Acquire) {
+                1
+            } else if let Some(rem) = sync_remaining_ms {
+                rem.clamp(1, SYNC_UPDATE_TIMEOUT_MS as u32) as i32
+            } else if has_pending_wakeup && flags.screen_dirty.load(Ordering::Acquire) {
+                let interval = if foreground.load(Ordering::Relaxed) {
+                    FG_BURST_NOTIFY_INTERVAL_MS
+                } else {
+                    BG_NOTIFY_INTERVAL_MS
+                };
+                let elapsed = last_notify.elapsed().as_millis();
+                if elapsed >= interval {
+                    1
+                } else {
+                    (interval - elapsed).max(1) as i32
+                }
+            } else {
+                -1
+            };
+
+            let mut pfds = [
+                libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: wake_read_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+
+            let poll_rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+            if poll_rc < 0 {
+                let err = std::io::Error::last_os_error().raw_os_error();
+                if err == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+
+            if destroyed.load(Ordering::Acquire) || (pfds[1].revents & libc::POLLIN) != 0 {
+                break;
+            }
+
+            let mut batch_len = 0usize;
+            let mut hit_eof = false;
+            let mut committed_sync_frame = false;
+
+            if (pfds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                while batch_len < parse_batch.len() {
+                    let max_read = parse_batch.len() - batch_len;
+                    let rc = unsafe {
+                        libc::read(
+                            fd,
+                            parse_batch[batch_len..].as_mut_ptr().cast(),
+                            max_read,
+                        )
+                    };
+                    if rc > 0 {
+                        batch_len += rc as usize;
+                    } else if rc == 0 {
+                        hit_eof = true;
+                        break;
+                    } else {
+                        let err = std::io::Error::last_os_error().raw_os_error();
+                        if err == Some(libc::EINTR) {
+                            continue;
+                        }
+                        if err == Some(libc::EAGAIN) {
+                            break;
+                        }
+                        hit_eof = true;
+                        break;
+                    }
+                }
+            }
+
+            if batch_len > 0 {
+                let mut visible_change = false;
+                let mut offset = 0usize;
+                while offset < batch_len {
+                    if destroyed.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let chunk_end = (offset + PROCESS_CHUNK_BYTES).min(batch_len);
+                    let is_last_chunk = chunk_end == batch_len;
+                    {
+                        let mut eng = engine.lock();
+                        if eng.process_bytes_visible_change(&parse_batch[offset..chunk_end]) {
+                            visible_change = true;
+                        }
+                        if is_last_chunk && hit_eof && eng.force_end_sync_update() {
+                            sync_remaining_ms = None;
+                        } else {
+                            sync_remaining_ms = eng.sync_update_remaining_ms();
+                        }
+                    }
+                    offset = chunk_end;
+                    if !is_last_chunk {
+                        if ui_waiting.load(Ordering::Acquire) > 0 {
+                            thread::sleep(Duration::from_millis(1));
+                        } else {
+                            thread::yield_now();
+                        }
+                    }
+                }
+                if visible_change || hit_eof {
+                    flags.screen_dirty.store(true, Ordering::SeqCst);
+                }
+                if visible_change && sync_remaining_ms.is_some() {
+                    committed_sync_frame = true;
+                }
+
+                // Flush any query replies (DA/DSR/OSC10/11) outside of engine lock.
+                if !hit_eof {
+                    Self::flush_pending_pty_writes(&events, &write_queue);
+                }
+            } else if sync_remaining_ms.is_some() {
+                let expired = {
+                    let mut eng = engine.lock();
+                    let exp = if hit_eof {
+                        eng.force_end_sync_update()
+                    } else {
+                        eng.expire_sync_update_if_needed()
+                    };
+                    sync_remaining_ms = eng.sync_update_remaining_ms();
+                    exp
+                };
+                if expired {
+                    flags.screen_dirty.store(true, Ordering::SeqCst);
+                    if !hit_eof {
+                        Self::flush_pending_pty_writes(&events, &write_queue);
+                    }
+                }
+            }
+
+            let should_notify = if flags.urgent_dirty.load(Ordering::Acquire) {
+                true
+            } else if flags.screen_dirty.load(Ordering::SeqCst)
+                && (hit_eof || sync_remaining_ms.is_none() || committed_sync_frame)
+            {
+                if hit_eof {
+                    batch_len > 0
+                } else if foreground.load(Ordering::Relaxed) {
+                    let last_write = last_user_write_ms.load(Ordering::Relaxed);
+                    let recent_input = monotonic_approx_ms().saturating_sub(last_write) <= INTERACTIVE_INPUT_WINDOW_MS;
+                    let is_interactive = recent_input && batch_len > 0 && batch_len <= INTERACTIVE_BATCH_MAX_BYTES;
+                    is_interactive
+                        || last_notify.elapsed().as_millis() >= FG_BURST_NOTIFY_INTERVAL_MS
+                } else {
+                    last_notify.elapsed().as_millis() >= BG_NOTIFY_INTERVAL_MS
+                }
+            } else {
+                false
+            };
+
+            if should_notify {
+                if let Some(ref mut target) = attached_wakeup {
+                    if !flags.wakeup_in_flight.swap(true, Ordering::SeqCst) {
+                        last_notify = Instant::now();
+                        target.notify();
+                    }
+                }
+                if batch_len >= 65_536 || ui_waiting.load(Ordering::Acquire) > 0 {
+                    std::thread::yield_now();
+                }
+            }
+
+            if hit_eof {
+                break 'outer;
+            }
+        }
+
+        eof_reached.store(true, Ordering::Release);
+        {
+            let (lock, cvar) = &*write_queue;
+            lock.lock().closed = true;
+            cvar.notify_all();
+        }
+
+        if !destroyed.load(Ordering::Acquire) {
+            if let Some(exit_code) = wait_child_cancellable(child_pid, &destroyed) {
+                child_reaped.store(true, Ordering::Release);
+                {
+                    let mut ev = events.lock();
+                    ev.exit_status = Some(exit_code);
+                }
+                flags.screen_dirty.store(true, Ordering::SeqCst);
+                flags.urgent_dirty.store(true, Ordering::SeqCst);
+                if !flags.wakeup_in_flight.swap(true, Ordering::SeqCst) {
+                    if let Some(ref mut target) = attached_wakeup {
+                        target.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn write_to_pty(&self, data: &[u8]) {
+        if data.is_empty()
+            || self.destroyed.load(Ordering::Acquire)
+            || self.eof_reached.load(Ordering::Acquire)
+        {
+            return;
+        }
+        self.last_user_write_ms
+            .store(monotonic_approx_ms(), Ordering::Relaxed);
+        if let Some(ref wq) = self.write_queue {
+            let (lock, cvar) = &**wq;
+            let mut q = lock.lock();
+            if !q.closed {
+                let remaining = WRITE_QUEUE_MAX_BYTES.saturating_sub(q.buf.len());
+                if remaining > 0 {
+                    let take = data.len().min(remaining);
+                    q.buf.extend_from_slice(&data[..take]);
+                    cvar.notify_one();
+                }
+            }
+        } else {
+            self.events.lock().pty_writes.push(data.to_vec());
+        }
+    }
+
+    pub fn append_direct(&self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let mut eng = self.engine.lock();
+        eng.process_bytes(data);
+        drop(eng);
+        self.flags.screen_dirty.store(true, Ordering::SeqCst);
+        if let Some(ref wq) = self.write_queue {
+            if !self.eof_reached.load(Ordering::Acquire) {
+                let replies: Vec<Vec<u8>> = {
+                    let mut ev = self.events.lock();
+                    if ev.pty_writes.is_empty() {
+                        Vec::new()
+                    } else {
+                        std::mem::take(&mut ev.pty_writes)
+                    }
+                };
+                if !replies.is_empty() {
+                    Self::enqueue_write_slices(wq, &replies);
+                }
+            }
+        }
+    }
+
+    pub fn drain_pty_writes(&self) -> Vec<u8> {
+        let mut ev = self.events.lock();
+        let writes = std::mem::take(&mut ev.pty_writes);
+        drop(ev);
+        let total: usize = writes.iter().map(|v| v.len()).sum();
+        let mut out = Vec::with_capacity(total);
+        for w in writes {
+            out.extend_from_slice(&w);
+        }
+        out
+    }
+
+    pub fn resize(&self, cols: usize, rows: usize, cell_w: u16, cell_h: u16) {
+        self.resize_with_pty(cols, rows, cell_w, cell_h, true);
+    }
+
+    pub fn resize_with_pty(
+        &self,
+        cols: usize,
+        rows: usize,
+        cell_w: u16,
+        cell_h: u16,
+        notify_pty: bool,
+    ) {
+        {
+            let mut eng = self.engine.lock();
+            eng.resize(cols, rows, cell_w, cell_h);
+        }
+        if notify_pty
+            && !self.destroyed.load(Ordering::Acquire)
+            && !self.eof_reached.load(Ordering::Acquire)
+        {
+            let target = (
+                rows.max(1).min(u16::MAX as usize) as u16,
+                cols.max(2).min(u16::MAX as usize) as u16,
+                cell_w,
+                cell_h,
+            );
+            let changed = {
+                let mut last = self.last_pty_size.lock();
+                if *last != target {
+                    *last = target;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                if let Some(ref fd_owner) = self.master_fd_owner {
+                    set_pty_window_size(
+                        fd_owner.as_raw_fd(),
+                        target.0,
+                        target.1,
+                        target.2,
+                        target.3,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn set_foreground(&self, fg: bool) {
+        self.foreground.store(fg, Ordering::Relaxed);
+    }
+
+    pub fn kill_running_child(&self) {
+        if self.child_pid > 0
+            && !self.eof_reached.load(Ordering::Acquire)
+            && !self.child_reaped.load(Ordering::Acquire)
+        {
+            kill_child(self.child_pid, libc::SIGKILL);
+        }
+    }
+
+    pub fn destroy(&self) {
+        if self.destroyed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (wake_fd, wq, reader_h, writer_h, master_fd) = {
+            let mut handles = self.lifecycle.lock();
+            let wake_fd = handles.wake_write_fd;
+            handles.wake_write_fd = -1;
+            (
+                wake_fd,
+                handles.write_queue.take(),
+                handles.reader_handle.take(),
+                handles.writer_handle.take(),
+                handles.master_fd_owner.take(),
+            )
+        };
+        if wake_fd >= 0 {
+            let b = [1u8; 1];
+            unsafe {
+                libc::write(wake_fd, b.as_ptr().cast(), 1);
+                libc::close(wake_fd);
+            }
+        }
+        if let Some(wq) = wq {
+            let (lock, cvar) = &*wq;
+            lock.lock().closed = true;
+            cvar.notify_all();
+        }
+        let child_pid = self.child_pid;
+        if child_pid > 0 && !self.child_reaped.load(Ordering::Acquire) {
+            kill_child(child_pid, libc::SIGHUP);
+        }
+        if reader_h.is_none() && writer_h.is_none() && (child_pid <= 0 || self.child_reaped.load(Ordering::Acquire)) {
+            drop(master_fd);
+            return;
+        }
+        let child_reaped = self.child_reaped.clone();
+        let child_reaped_fallback = self.child_reaped.clone();
+        let reap_fn = move || {
+            if let Some(h) = reader_h {
+                let _ = h.join();
+            }
+            if let Some(h) = writer_h {
+                let _ = h.join();
+            }
+            drop(master_fd);
+            // Reader thread has exited, so only this reaper can observe/reap child_pid now.
+            if child_pid > 0 && !child_reaped.swap(true, Ordering::AcqRel) {
+                let mut status: libc::c_int = 0;
+                let mut exited = false;
+                for _ in 0..5 {
+                    let rc = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
+                    if rc == child_pid || rc < 0 {
+                        exited = true;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                if !exited {
+                    kill_child(child_pid, libc::SIGKILL);
+                    let _ = wait_child(child_pid);
+                }
+            }
+        };
+        if thread::Builder::new()
+            .name(format!("termux-reap-{child_pid}"))
+            .spawn(reap_fn)
+            .is_err()
+            && child_pid > 0
+            && !child_reaped_fallback.swap(true, Ordering::AcqRel)
+        {
+            kill_child(child_pid, libc::SIGKILL);
+            let _ = wait_child(child_pid);
+        }
+    }
+}
+
+impl Drop for NativeSession {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selection::get_screen_line_text;
+    use std::time::Duration;
+
+    #[test]
+    fn test_headless_append_sets_atomic_dirty_flags() {
+        let session = NativeSession::new_headless(40, 5, 10, 20, 500);
+        session.append_direct(b"hello\x07\x1b]4;2;#abcdef\x07");
+        assert!(session.flags.screen_dirty.load(Ordering::Acquire));
+        assert!(session.flags.colors_dirty.load(Ordering::Acquire));
+        assert!(session.flags.urgent_dirty.load(Ordering::Acquire));
+        assert_eq!(session.flags.bell_count.load(Ordering::Acquire), 1);
+        assert_eq!(get_screen_line_text(&session.engine.lock(), 0), "hello");
+        session.destroy();
+    }
+
+    #[test]
+    fn test_real_pty_write_queue_and_low_latency_read() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &["sh".to_string(), "-c".to_string(), "cat".to_string()],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        session.write_to_pty(b"rust_fast_ping\n");
+        let start = Instant::now();
+        let mut found = false;
+        while start.elapsed() < Duration::from_secs(2) {
+            {
+                let eng = session.engine.lock();
+                if get_screen_line_text(&eng, 0).contains("rust_fast_ping") {
+                    found = true;
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(found, "PTY echo did not arrive within 2s");
+        assert!(session.flags.screen_dirty.load(Ordering::Acquire));
+        assert!(!session.flags.wakeup_in_flight.load(Ordering::Acquire));
+        session.destroy();
+    }
+
+    #[test]
+    fn test_real_pty_eof_captures_output_and_exit_status() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &[
+                "sh".to_string(),
+                "-c".to_string(),
+                "printf 'eof_payload\\n'; exit 7".to_string(),
+            ],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let start = Instant::now();
+        let mut got_exit = None;
+        while start.elapsed() < Duration::from_secs(2) {
+            got_exit = session.events.lock().exit_status;
+            if got_exit.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got_exit, Some(7));
+        assert_eq!(get_screen_line_text(&session.engine.lock(), 0), "eof_payload");
+        assert!(session.flags.urgent_dirty.load(Ordering::Acquire));
+        session.destroy();
+    }
+
+    #[test]
+    fn test_resize_with_pty_defers_and_flushes_tiocswinsz() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &["sh".to_string(), "-c".to_string(), "cat".to_string()],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let fd = session.master_fd_owner.as_ref().unwrap().as_raw_fd();
+        let read_winsize = |fd: RawFd| -> libc::winsize {
+            let mut ws = unsafe { std::mem::zeroed::<libc::winsize>() };
+            let rc = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut ws) };
+            assert_eq!(rc, 0);
+            ws
+        };
+
+        let ws0 = read_winsize(fd);
+        assert_eq!(ws0.ws_col, 40);
+        assert_eq!(ws0.ws_row, 5);
+
+        // Defer PTY notification during active pinch-zoom
+        session.resize_with_pty(60, 10, 12, 24, false);
+        {
+            let eng = session.engine.lock();
+            assert_eq!(eng.cols, 60);
+            assert_eq!(eng.rows, 10);
+        }
+        let ws1 = read_winsize(fd);
+        assert_eq!(ws1.ws_col, 40);
+        assert_eq!(ws1.ws_row, 5);
+
+        // Flush PTY notification even though engine cols/rows already match
+        session.resize_with_pty(60, 10, 12, 24, true);
+        let ws2 = read_winsize(fd);
+        assert_eq!(ws2.ws_col, 60);
+        assert_eq!(ws2.ws_row, 10);
+        assert_eq!(ws2.ws_xpixel, 60 * 12);
+        assert_eq!(ws2.ws_ypixel, 10 * 24);
+
+        session.destroy();
+    }
+
+    #[test]
+    fn test_real_pty_eof_flushes_unclosed_sync_update() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &[
+                "sh".to_string(),
+                "-c".to_string(),
+                "printf '\\033[?2026hFinalEofFrame'".to_string(),
+            ],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let start = Instant::now();
+        let mut got_exit = None;
+        while start.elapsed() < Duration::from_secs(2) {
+            got_exit = session.events.lock().exit_status;
+            if got_exit.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got_exit, Some(0));
+        assert_eq!(
+            get_screen_line_text(&session.engine.lock(), 0),
+            "FinalEofFrame"
+        );
+        session.destroy();
+    }
+
+    #[test]
+    fn test_sync_update_expiry_flushes_buffered_dsr_reply_to_pty() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &[
+                "sh".to_string(),
+                "-c".to_string(),
+                "stty -icanon -echo min 4 time 15; printf '\\033[?2026h\\033[5n'; reply=$(dd bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); printf 'REPLY=%s\\n' \"$reply\"".to_string(),
+            ],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let start = Instant::now();
+        let mut got_exit = None;
+        while start.elapsed() < Duration::from_secs(3) {
+            got_exit = session.events.lock().exit_status;
+            if got_exit.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(got_exit, Some(0));
+        let line0 = get_screen_line_text(&session.engine.lock(), 0);
+        assert_eq!(
+            line0, "REPLY=1b5b306e",
+            "expected DSR reply (ESC[0n) flushed on sync timeout expiry, got: {line0:?}"
+        );
+        session.destroy();
+    }
+
+    #[test]
+    fn test_destroy_does_not_deadlock_on_sighup_ignoring_child() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &["sh".to_string(), "-c".to_string(), "trap '' HUP; sleep 30".to_string()],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let t0 = Instant::now();
+        session.destroy();
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "destroy() must return immediately without blocking on SIGHUP-ignoring child"
+        );
+    }
+
+    #[test]
+    fn test_destroy_skips_kill_after_child_reaped_on_eof() {
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &["sh".to_string(), "-c".to_string(), "exit 0".to_string()],
+            &["TERM=xterm-256color".to_string()],
+            40,
+            5,
+            10,
+            20,
+            500,
+            None,
+            None,
+        )
+        .expect("spawn /bin/sh");
+
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(2) {
+            if session.child_reaped.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.child_reaped.load(Ordering::Acquire));
+        session.destroy();
+        assert!(session.child_reaped.load(Ordering::Acquire));
+    }
+}

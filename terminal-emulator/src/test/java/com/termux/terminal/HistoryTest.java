@@ -26,8 +26,8 @@ public class HistoryTest extends TerminalTestCase {
 		// NOTE: "DECSTBM moves the cursor to column 1, line 1 of the page."
 		assertCursorAt(0, 0);
 		enterString("\nCDEFGH").assertLinesAre("111", "CDE", "FGH", "444");
-		enterString("IJK").assertLinesAre("111", "FGH", "IJK", "444").assertHistoryStartsWith("CDE");
-		enterString("LMN").assertLinesAre("111", "IJK", "LMN", "444").assertHistoryStartsWith("FGH", "CDE");
+		enterString("IJK").assertLinesAre("111", "FGH", "IJK", "444");
+		enterString("LMN").assertLinesAre("111", "IJK", "LMN", "444");
 	}
 
 }

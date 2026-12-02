@@ -35,8 +35,15 @@ public final class TextStyle {
     private final static int CHARACTER_ATTRIBUTE_TRUECOLOR_FOREGROUND = 1 << 9;
     /** If true (24-bit) color is used for the cell for foreground. */
     private final static int CHARACTER_ATTRIBUTE_TRUECOLOR_BACKGROUND= 1 << 10;
-    /** If true, character represents a {@link TerminalBitmap} slice, not text. */
-    public final static int TERMINAL_BITMAP = 1 << 15;
+    /** Underline variants (Kitty / SGR 4:x) */
+    public final static int CHARACTER_ATTRIBUTE_UNDERCURL = 1 << 11;
+    public final static int CHARACTER_ATTRIBUTE_UNDERLINE_DOUBLE = 1 << 12;
+    public final static int CHARACTER_ATTRIBUTE_UNDERLINE_DOTTED = 1 << 13;
+    public final static int CHARACTER_ATTRIBUTE_UNDERLINE_DASHED = 1 << 14;
+    /** If true, character has an OSC 8 hyperlink attached. */
+    public final static int CHARACTER_ATTRIBUTE_HYPERLINK = 1 << 15;
+    /** Snapshot-only flag indicating rapid blink (SGR 6) alongside {@link #CHARACTER_ATTRIBUTE_BLINK}. */
+    public final static int CHARACTER_ATTRIBUTE_BLINK_RAPID = 1 << 21;
 
     public final static int COLOR_INDEX_FOREGROUND = 256;
     public final static int COLOR_INDEX_BACKGROUND = 257;
@@ -48,8 +55,8 @@ public final class TextStyle {
     /** Normal foreground and background colors and no effects. */
     final static long NORMAL = encode(COLOR_INDEX_FOREGROUND, COLOR_INDEX_BACKGROUND, 0);
 
-    static long encode(int foreColor, int backColor, int effect) {
-        long result = effect & 0b111111111;
+    public static long encode(int foreColor, int backColor, int effect) {
+        long result = effect & 0x79ff;
         if ((0xff000000 & foreColor) == 0xff000000) {
             // 24-bit color.
             result |= CHARACTER_ATTRIBUTE_TRUECOLOR_FOREGROUND | ((foreColor & 0x00ffffffL) << 40L);
@@ -86,31 +93,13 @@ public final class TextStyle {
     }
 
     public static int decodeEffect(long style) {
-        return (int) (style & 0b11111111111);
+        return (int) (style & 0x79ff);
     }
 
 
 
-    public static long encodeTerminalBitmap(int num, int x, int y) {
-        return ((long) x << 48) | ((long) y << 32) | ((long) num << 16) | TERMINAL_BITMAP;
-    }
-
-    public static boolean isTerminalBitmap(long style) {
-        return (style & TERMINAL_BITMAP) != 0;
-    }
-
-    /* The bitmap num, x or y could have value `0`, so only return value (especially `0`) if bitmap bit is set. */
-
-    public static int getTerminalBitmapNum(long style) {
-        return (style & TERMINAL_BITMAP) != 0 ? (int) (style & 0xffff0000L) >> 16 : -1;
-    }
-
-    public static int getTerminalBitmapX(long style) {
-        return (style & TERMINAL_BITMAP) != 0 ? (int) ((style >> 48) & 0xfff) : -1;
-    }
-
-    public static int getTerminalBitmapY(long style) {
-        return (style & TERMINAL_BITMAP) != 0 ? (int) ((style >> 32) & 0xfff) : -1;
+    public static boolean isHyperlink(long style) {
+        return (style & CHARACTER_ATTRIBUTE_HYPERLINK) != 0;
     }
 
 }
