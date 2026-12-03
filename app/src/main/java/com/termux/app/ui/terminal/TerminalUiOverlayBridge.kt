@@ -406,6 +406,9 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
     private fun dismissLinkTargetPillInternal() {
         linkPillState = null
         onLinkSelectTextAction = null
+        for (tv in activity.allVisibleTerminalViews) {
+            tv.clearLinkClickHighlight()
+        }
     }
 
     fun showContextSheet() {

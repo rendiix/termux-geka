@@ -225,6 +225,15 @@ public final class TerminalEmulator {
         NativeTerminal.setTranscriptRows(h, clamped);
     }
 
+    public static void setDisplayFrameIntervalMs(int intervalMs) {
+        int clamped = Math.max(4, Math.min(33, intervalMs));
+        try {
+            NativeTerminal.setDisplayFrameIntervalMs(clamped);
+        } catch (UnsatisfiedLinkError ignored) {
+            // Safe no-op in pure JVM/Robolectric tests without native library loaded.
+        }
+    }
+
     public boolean isReverseVideo() {
         return (mModeFlags & MODE_FLAG_REVERSE_VIDEO) != 0;
     }
@@ -234,25 +243,17 @@ public final class TerminalEmulator {
     }
 
     public boolean shouldCursorBeVisible() {
-        return (mModeFlags & MODE_FLAG_CURSOR_VISIBLE) != 0;
+        return isCursorEnabled() && (!mCursorBlinkingEnabled || mCursorBlinkState);
     }
 
     public void setCursorBlinkingEnabled(boolean cursorBlinkingEnabled) {
-        if (mCursorBlinkingEnabled == cursorBlinkingEnabled) return;
-        long h = mNativeHandle;
-        if (h != 0) {
-            mCursorBlinkingEnabled = cursorBlinkingEnabled;
-            mModeFlags = NativeTerminal.setCursorBlinkingEnabled(h, cursorBlinkingEnabled);
-        }
+        // Keep cursor blink state purely in Java so toggling blink doesn't bump native snapshot_version
+        // or acquire the Rust engine mutex on every blink tick.
+        mCursorBlinkingEnabled = cursorBlinkingEnabled;
     }
 
     public void setCursorBlinkState(boolean cursorBlinkState) {
-        if (mCursorBlinkState == cursorBlinkState) return;
-        long h = mNativeHandle;
-        if (h != 0) {
-            mCursorBlinkState = cursorBlinkState;
-            mModeFlags = NativeTerminal.setCursorBlinkState(h, cursorBlinkState);
-        }
+        mCursorBlinkState = cursorBlinkState;
     }
 
     public boolean isAlternateBufferActive() {

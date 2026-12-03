@@ -1,10 +1,12 @@
 package com.termux.app.ui.terminal
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -192,8 +194,14 @@ fun LinkTargetFloatingPill(
     ) {
         AnimatedVisibility(
             visible = state != null,
-            enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.94f, animationSpec = tween(130)),
-            exit = fadeOut(tween(55))
+            enter = fadeIn(tween(130)) + scaleIn(
+                initialScale = 0.90f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 550f)
+            ),
+            exit = fadeOut(tween(80)) + scaleOut(
+                targetScale = 0.95f,
+                animationSpec = tween(80)
+            )
         ) {
             if (active != null) {
                 Surface(

@@ -185,6 +185,17 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setForeground(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setDisplayFrameIntervalMs(
+    _env: JNIEnv,
+    _cls: JClass,
+    interval_ms: jint,
+) {
+    if interval_ms > 0 {
+        crate::session::set_fg_frame_interval_ms(interval_ms as u64);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_NativeTerminal_resize(
     _env: JNIEnv,
     _cls: JClass,

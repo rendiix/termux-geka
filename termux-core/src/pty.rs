@@ -312,6 +312,7 @@ pub fn wait_child_cancellable(pid: libc::pid_t, cancelled: &std::sync::atomic::A
         return Some(0);
     }
     let mut status: libc::c_int = 0;
+    let mut sleep_ms = 5u64;
     loop {
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
             return None;
@@ -327,7 +328,8 @@ pub fn wait_child_cancellable(pid: libc::pid_t, cancelled: &std::sync::atomic::A
             }
             return Some(0);
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        sleep_ms = (sleep_ms * 2).min(200);
     }
     if libc::WIFEXITED(status) {
         Some(libc::WEXITSTATUS(status))

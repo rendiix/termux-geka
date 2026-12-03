@@ -17,10 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,9 +33,9 @@ fun LivePulseIndicator(
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val dotColor = if (isRunning) {
+    if (isRunning) {
         val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-        val alpha by infiniteTransition.animateFloat(
+        val alphaState = infiniteTransition.animateFloat(
             initialValue = 0.4f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
@@ -44,17 +44,21 @@ fun LivePulseIndicator(
             ),
             label = "alpha"
         )
-        Color(0xFF00E676).copy(alpha = alpha)
+        Box(
+            modifier = modifier
+                .size(8.dp)
+                .graphicsLayer { alpha = alphaState.value }
+                .clip(CircleShape)
+                .background(Color(0xFF00E676))
+        )
     } else {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+        Box(
+            modifier = modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.8f))
+        )
     }
-
-    Box(
-        modifier = modifier
-            .size(8.dp)
-            .clip(CircleShape)
-            .background(dotColor)
-    )
 }
 
 /**

@@ -8,8 +8,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,6 +22,7 @@ import android.text.Selection;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.ActionMode;
+import android.view.Display;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
@@ -29,6 +32,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
@@ -184,8 +188,10 @@ public final class TerminalView extends View {
         }
     };
     private static final long RESIZE_DEBOUNCE_MS = 50L;
-    private static final long ZOOM_FRAME_INTERVAL_MS = 32L;
-    private static final long ALT_SCREEN_ZOOM_INTERVAL_MS = 64L;
+    private long mDisplayFrameIntervalMs = 16L;
+    private boolean mDisplayRefreshSynced = false;
+    private DisplayManager mDisplayManager;
+    private DisplayManager.DisplayListener mDisplayListener;
     private final Runnable mDeferredResizeRunnable = this::updateSize;
     private int mPendingTextSize = -1;
     private boolean mScaleFrameScheduled = false;
@@ -273,6 +279,67 @@ public final class TerminalView extends View {
             mScrollbarFadeStartUptimeMs = SystemClock.uptimeMillis();
             removeCallbacks(mScrollbarFadeStepRunnable);
             postOnAnimation(mScrollbarFadeStepRunnable);
+        }
+    };
+
+    private static final long LINK_RIPPLE_EXPAND_MS = 220L;
+    private static final long LINK_RIPPLE_FADE_MS = 180L;
+    private static final long LINK_DISMISS_FADE_MS = 140L;
+    private final Paint mLinkHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mLinkGlowUnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mLinkHighlightRect = new RectF();
+    private boolean mLinkAnimActive = false;
+    private boolean mLinkAnimHold = false;
+    private boolean mLinkAnimFadingOut = false;
+    private boolean mLinkAnimIsUrl = true;
+    private int mLinkAnimStartCol = 0;
+    private int mLinkAnimStartRow = 0;
+    private int mLinkAnimEndCol = 0;
+    private int mLinkAnimEndRow = 0;
+    private float mLinkAnimTapX = 0f;
+    private long mLinkAnimStartUptimeMs = 0L;
+    private long mLinkAnimFadeStartUptimeMs = 0L;
+    private float mLinkAnimProgress = 0f;
+    private float mLinkAnimAlpha = 0f;
+    private final Runnable mLinkHighlightAnimRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!mLinkAnimActive) return;
+            long now = SystemClock.uptimeMillis();
+            if (!mLinkAnimFadingOut) {
+                float t = Math.min(1f, Math.max(0f, (now - mLinkAnimStartUptimeMs) / (float) LINK_RIPPLE_EXPAND_MS));
+                float inv = 1f - t;
+                mLinkAnimProgress = 1f - inv * inv * inv;
+                mLinkAnimAlpha = (t < 0.45f)
+                    ? (0.34f * (t / 0.45f))
+                    : (0.34f - 0.16f * ((t - 0.45f) / 0.55f));
+                invalidate();
+                if (t < 1f) {
+                    postOnAnimation(this);
+                } else {
+                    mLinkAnimProgress = 1f;
+                    if (mLinkAnimHold) {
+                        mLinkAnimAlpha = 0.18f;
+                    } else {
+                        mLinkAnimFadingOut = true;
+                        mLinkAnimFadeStartUptimeMs = now;
+                        postOnAnimation(this);
+                    }
+                }
+            } else {
+                long dur = mLinkAnimHold ? LINK_DISMISS_FADE_MS : LINK_RIPPLE_FADE_MS;
+                float t = Math.min(1f, Math.max(0f, (now - mLinkAnimFadeStartUptimeMs) / (float) dur));
+                mLinkAnimAlpha = 0.18f * (1f - t * t);
+                if (t < 1f) {
+                    invalidate();
+                    postOnAnimation(this);
+                } else {
+                    mLinkAnimActive = false;
+                    mLinkAnimFadingOut = false;
+                    mLinkAnimAlpha = 0f;
+                    invalidate();
+                }
+            }
         }
     };
 
@@ -519,6 +586,7 @@ public final class TerminalView extends View {
         removeCallbacks(mApplyPendingTextSizeRunnable);
         removeCallbacks(mScrollbarFadeRunnable);
         removeCallbacks(mScrollbarFadeStepRunnable);
+        stopLinkClickHighlightImmediately();
         if (mRenderer != null) {
             mRenderer.clearGraphicsDecoderState();
         }
@@ -737,7 +805,9 @@ public final class TerminalView extends View {
             if (!mScaleFrameScheduled) {
                 mScaleFrameScheduled = true;
                 boolean altScreen = mEmulator != null && mEmulator.isAlternateBufferActive();
-                long intervalMs = altScreen ? ALT_SCREEN_ZOOM_INTERVAL_MS : ZOOM_FRAME_INTERVAL_MS;
+                long normalZoomIntervalMs = Math.max(16L, mDisplayFrameIntervalMs);
+                long altZoomIntervalMs = Math.max(48L, mDisplayFrameIntervalMs * 4L);
+                long intervalMs = altScreen ? altZoomIntervalMs : normalZoomIntervalMs;
                 long elapsed = SystemClock.uptimeMillis() - mLastScaleApplyTimeMs;
                 if (elapsed >= intervalMs) {
                     postOnAnimation(mApplyPendingTextSizeRunnable);
@@ -1033,6 +1103,7 @@ public final class TerminalView extends View {
         mScrollbarAlpha = SCROLLBAR_BASE_ALPHA;
         removeCallbacks(mScrollbarFadeRunnable);
         removeCallbacks(mScrollbarFadeStepRunnable);
+        stopLinkClickHighlightImmediately();
         if (!mDraggingScrollbar && !mDraggingAltEdgeScroll) {
             postDelayed(mScrollbarFadeRunnable, 1200L);
         }
@@ -1717,10 +1788,15 @@ public final class TerminalView extends View {
     /** Called by the hosting activity client on lifecycle start/stop to refresh blinkers and redraw. */
     public void onActivityVisibilityChanged(boolean visible) {
         if (visible) {
+            updateDisplayRefreshRate();
             invalidate();
             updateTextBlinkerSchedule();
         } else {
             stopTextBlinker();
+            stopLinkClickHighlightImmediately();
+            if (mRenderer != null) {
+                mRenderer.trimMemoryOnBackground();
+            }
         }
     }
 
@@ -1773,10 +1849,14 @@ public final class TerminalView extends View {
                 if (mTerminalPaddingLeft != 0 || mTerminalPaddingTop != 0) {
                     canvas.save();
                     canvas.translate(mTerminalPaddingLeft, mTerminalPaddingTop);
-                    mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], true, blockSelection);
+                    mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], false, blockSelection);
+                    drawLinkClickHighlight(canvas);
+                    mRenderer.renderCursor(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
                     canvas.restore();
                 } else {
-                    mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], true, blockSelection);
+                    mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], false, blockSelection);
+                    drawLinkClickHighlight(canvas);
+                    mRenderer.renderCursor(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
                 }
             } else {
                 canvas.drawColor(0XFF000000);
@@ -1786,6 +1866,156 @@ public final class TerminalView extends View {
             drawCustomScrollbar(canvas);
             drawEdgeEffects(canvas);
             updateTextBlinkerSchedule();
+        }
+    }
+
+    static long computeFrameIntervalMs(float refreshRateHz) {
+        if (!Float.isFinite(refreshRateHz) || refreshRateHz < 24f || refreshRateHz > 360f) {
+            return 16L;
+        }
+        return Math.max(4L, Math.min(33L, (long) Math.floor(1000.0 / refreshRateHz)));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateDisplayRefreshRate() {
+        Display display = getDisplay();
+        if (display == null) {
+            WindowManager wm = (WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null) {
+                display = wm.getDefaultDisplay();
+            }
+        }
+        if (display == null) return;
+        long frameMs = computeFrameIntervalMs(display.getRefreshRate());
+        if (frameMs != mDisplayFrameIntervalMs || !mDisplayRefreshSynced) {
+            mDisplayRefreshSynced = true;
+            mDisplayFrameIntervalMs = frameMs;
+            TerminalEmulator.setDisplayFrameIntervalMs((int) frameMs);
+        }
+    }
+
+    private void registerDisplayRefreshListener() {
+        if (mDisplayListener != null) return;
+        DisplayManager dm = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
+        if (dm == null) return;
+        mDisplayManager = dm;
+        mDisplayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {}
+
+            @Override
+            public void onDisplayRemoved(int displayId) {}
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                Display d = getDisplay();
+                if (d == null || d.getDisplayId() == displayId) {
+                    updateDisplayRefreshRate();
+                }
+            }
+        };
+        dm.registerDisplayListener(mDisplayListener, new Handler(Looper.getMainLooper()));
+    }
+
+    private void unregisterDisplayRefreshListener() {
+        if (mDisplayManager != null && mDisplayListener != null) {
+            mDisplayManager.unregisterDisplayListener(mDisplayListener);
+        }
+        mDisplayListener = null;
+        mDisplayManager = null;
+    }
+
+    public void triggerLinkClickAnimation(@Nullable TerminalEmulator.LinkTarget target, float tapX, boolean holdWhileMenuOpen) {
+        if (target == null) return;
+        removeCallbacks(mLinkHighlightAnimRunnable);
+        mLinkAnimIsUrl = (target.kind == TerminalEmulator.LinkTarget.KIND_URL);
+        mLinkAnimStartCol = target.startCol;
+        mLinkAnimStartRow = target.startRow;
+        mLinkAnimEndCol = target.endCol;
+        mLinkAnimEndRow = target.endRow;
+        mLinkAnimTapX = Math.max(0f, tapX - mTerminalPaddingLeft);
+        mLinkAnimActive = true;
+        mLinkAnimHold = holdWhileMenuOpen;
+        mLinkAnimFadingOut = false;
+        mLinkAnimStartUptimeMs = SystemClock.uptimeMillis();
+        mLinkAnimProgress = 0.08f;
+        mLinkAnimAlpha = 0.12f;
+        if (mGestureHapticEnabled) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        }
+        invalidate();
+        postOnAnimation(mLinkHighlightAnimRunnable);
+    }
+
+    public void clearLinkClickHighlight() {
+        if (!mLinkAnimActive || mLinkAnimFadingOut) return;
+        mLinkAnimFadingOut = true;
+        mLinkAnimProgress = 1f;
+        mLinkAnimFadeStartUptimeMs = SystemClock.uptimeMillis();
+        removeCallbacks(mLinkHighlightAnimRunnable);
+        postOnAnimation(mLinkHighlightAnimRunnable);
+    }
+
+    private void stopLinkClickHighlightImmediately() {
+        removeCallbacks(mLinkHighlightAnimRunnable);
+        mLinkAnimActive = false;
+        mLinkAnimHold = false;
+        mLinkAnimFadingOut = false;
+        mLinkAnimAlpha = 0f;
+        mLinkAnimProgress = 0f;
+    }
+
+    private void drawLinkClickHighlight(Canvas canvas) {
+        if (!mLinkAnimActive || mLinkAnimAlpha <= 0.001f || mEmulator == null || mRenderer == null) return;
+        int columns = mEmulator.mColumns;
+        int rows = mEmulator.mRows;
+        if (columns <= 0 || rows <= 0 || mRenderer.mFontWidth <= 0f || mRenderer.mFontLineSpacing <= 0) return;
+
+        int firstVisible = Math.max(mTopRow, mLinkAnimStartRow);
+        int lastVisible = Math.min(mTopRow + rows - 1, mLinkAnimEndRow);
+        if (firstVisible > lastVisible) return;
+
+        int[] palette = mEmulator.mColors.mCurrentColors;
+        int bg = palette[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND];
+        int accent;
+        if (mLinkAnimIsUrl) {
+            accent = TerminalRenderer.resolveLinkColor(bg, palette);
+        } else {
+            accent = (palette.length >= 15) ? (palette[14] | 0xFF000000) : 0xFF39C5CF;
+        }
+        int rgb = accent & 0x00FFFFFF;
+        int fillAlpha = Math.max(0, Math.min(255, Math.round(255f * mLinkAnimAlpha)));
+        int underlineAlpha = Math.max(0, Math.min(255, Math.round(255f * Math.min(0.9f, mLinkAnimAlpha * 3.5f))));
+        mLinkHighlightPaint.setStyle(Paint.Style.FILL);
+        mLinkHighlightPaint.setColor(rgb | (fillAlpha << 24));
+        mLinkGlowUnderlinePaint.setStyle(Paint.Style.FILL);
+        mLinkGlowUnderlinePaint.setColor(rgb | (underlineAlpha << 24));
+
+        float padX = mRenderer.mFontWidth * 0.15f;
+        float radius = Math.max(4f, mRenderer.mFontLineSpacing * 0.18f);
+        float underlineH = Math.max(2f, mRenderer.mFontLineSpacing * 0.09f);
+
+        for (int row = firstVisible; row <= lastVisible; row++) {
+            int rowStartCol = (row == mLinkAnimStartRow) ? Math.max(0, mLinkAnimStartCol) : 0;
+            int rowEndCol = (row == mLinkAnimEndRow) ? Math.min(columns - 1, mLinkAnimEndCol) : (columns - 1);
+            if (rowEndCol < rowStartCol) continue;
+
+            float spanLeft = Math.max(0f, rowStartCol * mRenderer.mFontWidth - padX);
+            float spanRight = (rowEndCol + 1) * mRenderer.mFontWidth + padX;
+            float spanWidth = spanRight - spanLeft;
+            if (spanWidth <= 0f) continue;
+
+            float originX = (mLinkAnimTapX >= spanLeft && mLinkAnimTapX <= spanRight)
+                ? mLinkAnimTapX
+                : (spanLeft + spanWidth * 0.5f);
+            float curLeft = originX - (originX - spanLeft) * mLinkAnimProgress;
+            float curRight = originX + (spanRight - originX) * mLinkAnimProgress;
+            float cellTop = (row - mTopRow) * mRenderer.mFontLineSpacing;
+            float cellBottom = cellTop + mRenderer.mFontLineSpacing;
+
+            mLinkHighlightRect.set(curLeft, cellTop, curRight, cellBottom);
+            canvas.drawRoundRect(mLinkHighlightRect, radius, radius, mLinkHighlightPaint);
+            canvas.drawRect(curLeft, cellBottom - underlineH, curRight, cellBottom, mLinkGlowUnderlinePaint);
         }
     }
 
@@ -2164,12 +2394,39 @@ public final class TerminalView extends View {
         }
     }
 
+    private boolean canRunCursorBlinker() {
+        return mInputEnabled
+            && hasWindowFocus()
+            && isShown()
+            && getWindowVisibility() == View.VISIBLE
+            && (!isFocusable() || hasFocus());
+    }
+
+    @Override
+    protected void onFocusChanged(boolean gainFocus, int direction, @Nullable Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        if (gainFocus && canRunCursorBlinker()) {
+            invalidate();
+            setTerminalCursorBlinkerState(true, true);
+        } else if (!gainFocus) {
+            stopTerminalCursorBlinker();
+            if (mEmulator != null) {
+                mEmulator.setCursorBlinkState(true);
+                invalidate();
+            }
+        }
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
         if (hasWindowFocus) {
             invalidate();
-            setTerminalCursorBlinkerState(true, true);
+            if (canRunCursorBlinker()) {
+                setTerminalCursorBlinkerState(true, true);
+            } else {
+                stopTerminalCursorBlinker();
+            }
             updateTextBlinkerSchedule();
         } else {
             stopTerminalCursorBlinker();
@@ -2194,8 +2451,9 @@ public final class TerminalView extends View {
         super.onVisibilityChanged(changedView, visibility);
         boolean visible = (visibility == View.VISIBLE) && isShown() && getWindowVisibility() == View.VISIBLE;
         if (visible) {
+            updateDisplayRefreshRate();
             invalidate();
-            if (hasWindowFocus()) {
+            if (canRunCursorBlinker()) {
                 setTerminalCursorBlinkerState(true, true);
             } else {
                 stopTerminalCursorBlinker();
@@ -2204,6 +2462,9 @@ public final class TerminalView extends View {
         } else {
             stopTerminalCursorBlinker();
             stopTextBlinker();
+            if (mRenderer != null) {
+                mRenderer.trimMemoryOnBackground();
+            }
         }
         updateSessionForegroundState(visible);
     }
@@ -2213,8 +2474,9 @@ public final class TerminalView extends View {
         super.onWindowVisibilityChanged(visibility);
         boolean visible = (visibility == View.VISIBLE) && isShown();
         if (visible) {
+            updateDisplayRefreshRate();
             invalidate();
-            if (hasWindowFocus()) {
+            if (canRunCursorBlinker()) {
                 setTerminalCursorBlinkerState(true, true);
             } else {
                 stopTerminalCursorBlinker();
@@ -2223,6 +2485,9 @@ public final class TerminalView extends View {
         } else {
             stopTerminalCursorBlinker();
             stopTextBlinker();
+            if (mRenderer != null) {
+                mRenderer.trimMemoryOnBackground();
+            }
         }
         updateSessionForegroundState(visible);
     }
@@ -2250,7 +2515,7 @@ public final class TerminalView extends View {
             synchronized (TerminalView.this) {
                 if (!mCursorBlinkerRunning) return;
                 try {
-                    if (mEmulator != null && isShown()) {
+                    if (mEmulator != null && mEmulator.isCursorEnabled() && isShown() && hasWindowFocus()) {
                         // Toggle the blink state and redraw view with updated cursor state
                         mCursorVisible = !mCursorVisible;
                         mEmulator.setCursorBlinkState(mCursorVisible);
@@ -2436,6 +2701,8 @@ public final class TerminalView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        registerDisplayRefreshListener();
+        updateDisplayRefreshRate();
         if (mRenderer != null) {
             mRenderer.setGraphicsInvalidator(this::postInvalidate);
         }
@@ -2451,6 +2718,8 @@ public final class TerminalView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        unregisterDisplayRefreshListener();
+        stopLinkClickHighlightImmediately();
         updateSessionForegroundState(false);
 
         if (mRenderer != null) {
@@ -2466,6 +2735,7 @@ public final class TerminalView extends View {
         mPendingTextSize = -1;
         removeCallbacks(mScrollbarFadeRunnable);
         removeCallbacks(mScrollbarFadeStepRunnable);
+        stopLinkClickHighlightImmediately();
         mTopEdgeEffect.finish();
         mBottomEdgeEffect.finish();
         removeCallbacks(mShowFloatingToolbar);

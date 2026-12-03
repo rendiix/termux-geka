@@ -257,4 +257,37 @@ public class TerminalRendererLogicTest {
         Assert.assertEquals(bg, TerminalRenderer.resolveCursorColor(bg, fg, bg, true));
         Assert.assertEquals(custom, TerminalRenderer.resolveCursorColor(custom, fg, bg, true));
     }
+
+    @Test
+    public void testResolveLinkColorRespectsThemeAndContrast() {
+        int[] palette = new int[259];
+        palette[4] = 0xFF0055CC;   // high contrast on light bg
+        palette[12] = 0xFF7AA2F7;  // Tokyo Night bright blue on dark bg
+        palette[14] = 0xFF7DCFFF;  // bright cyan
+
+        // Dark background picks theme palette[12]
+        Assert.assertEquals(0xFF7AA2F7, TerminalRenderer.resolveLinkColor(0xFF1A1B26, palette));
+        // Light background picks theme palette[4]
+        Assert.assertEquals(0xFF0055CC, TerminalRenderer.resolveLinkColor(0xFFF6F8FA, palette));
+
+        // Low-contrast theme color falls back to readable default
+        int[] lowContrastPalette = new int[259];
+        lowContrastPalette[4] = 0xFFCCCCCC;
+        lowContrastPalette[12] = 0xFF222222;
+        lowContrastPalette[14] = 0xFF282828;
+        Assert.assertEquals(0xFF58A6FF, TerminalRenderer.resolveLinkColor(0xFF101010, lowContrastPalette));
+        Assert.assertEquals(0xFF0969DA, TerminalRenderer.resolveLinkColor(0xFFFFFFFF, lowContrastPalette));
+        Assert.assertEquals(0xFF58A6FF, TerminalRenderer.resolveLinkColor(0xFF000000, null));
+    }
+
+    @Test
+    public void testComputeFrameIntervalMsMatchesDeviceFps() {
+        Assert.assertEquals(16L, TerminalView.computeFrameIntervalMs(60f));
+        Assert.assertEquals(11L, TerminalView.computeFrameIntervalMs(90f));
+        Assert.assertEquals(8L, TerminalView.computeFrameIntervalMs(120f));
+        Assert.assertEquals(6L, TerminalView.computeFrameIntervalMs(144f));
+        Assert.assertEquals(6L, TerminalView.computeFrameIntervalMs(165f));
+        Assert.assertEquals(16L, TerminalView.computeFrameIntervalMs(0f));
+        Assert.assertEquals(16L, TerminalView.computeFrameIntervalMs(Float.NaN));
+    }
 }

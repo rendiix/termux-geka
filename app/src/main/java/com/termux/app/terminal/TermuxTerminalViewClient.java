@@ -420,6 +420,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (bridge != null) {
             bridge.dismissLinkTargetPill();
         }
+        for (TerminalView tv : mActivity.getAllVisibleTerminalViews()) {
+            tv.clearLinkClickHighlight();
+        }
     }
 
     private void showTargetFloatingMenu(MotionEvent e, TerminalEmulator.LinkTarget linkTarget, boolean includeSelectText) {
@@ -427,6 +430,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         if (terminalView == null || bridge == null) return;
         terminalView.stopTextSelectionMode();
+        terminalView.triggerLinkClickAnimation(linkTarget, e.getX(), true);
 
         final String targetValue = linkTarget.target;
         final boolean isUrl = linkTarget.kind == TerminalEmulator.LinkTarget.KIND_URL;
@@ -473,6 +477,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     if (target.kind == TerminalEmulator.LinkTarget.KIND_URL
                         && mActivity.getProperties() != null
                         && mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
+                        terminalView.triggerLinkClickAnimation(target, e.getX(), false);
                         ShareUtils.openUrl(mActivity, target.target);
                         return;
                     }

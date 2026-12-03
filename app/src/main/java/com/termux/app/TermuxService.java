@@ -377,14 +377,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":service-wakelock");
         mWakeLock.acquire();
 
-        // http://tools.android.com/tech-docs/lint-in-studio-2-3#TOC-WifiManager-Leak
-        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        if (wm != null) {
-            int wifiMode = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-            mWifiLock = wm.createWifiLock(wifiMode, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
-            mWifiLock.acquire();
+        // Only acquire WifiLock on pre-Android 10 devices where Wi-Fi can sleep when the screen is off.
+        // On Android 10+ (API 29+), WIFI_MODE_FULL_LOW_LATENCY disables Wi-Fi power-save (DTIM) and
+        // continuously drains battery even with no network traffic; PARTIAL_WAKE_LOCK keeps active sockets alive.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // http://tools.android.com/tech-docs/lint-in-studio-2-3#TOC-WifiManager-Leak
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
+                mWifiLock.acquire();
+            }
         }
 
         if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {

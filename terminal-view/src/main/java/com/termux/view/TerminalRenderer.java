@@ -91,7 +91,15 @@ public final class TerminalRenderer {
     private int mRowCacheDefaultFg = 0;
     private int mRowCacheDefaultBg = 0;
     private boolean mRowCacheReverseVideo = false;
+    private int mRowCacheLinkKey = 0;
     private int mRowCacheEpoch = 1;
+    private int[] mActivePalette;
+    private int[] mCachedRowInspect = new int[0];
+    private long[] mCachedRowBaseHash = new long[0];
+    private int mCachedRowMetaRows = 0;
+    private int mCachedRowMetaCols = 0;
+    private int mCachedRowMetaClearColor = 0;
+    private boolean mCachedRowMetaValid = false;
     private char[] mRowChars = new char[512];
     private int[] mColCharOffset = new int[256];
     private int[] mColCharCount = new int[256];
@@ -640,6 +648,15 @@ public final class TerminalRenderer {
         if (mApi29RowCache != null) {
             mApi29RowCache.invalidateAll();
         }
+        mCachedRowMetaValid = false;
+    }
+
+    public void trimMemoryOnBackground() {
+        mGraphicsRenderer.trimBitmapPool();
+        if (mApi29RowCache != null) {
+            mApi29RowCache.invalidateAll();
+        }
+        mCachedRowMetaValid = false;
     }
 
     /** Render the terminal to a canvas supporting both stream and rectangular block selection. */
@@ -677,6 +694,7 @@ public final class TerminalRenderer {
                 mCachedCursorEmulator = null;
                 mLastSnapshotEmulator = null;
                 mLastSnapshotVersion = 0L;
+                mCachedRowMetaValid = false;
                 return;
             }
             totalInts = snap.remaining() >>> 2;
@@ -686,6 +704,7 @@ public final class TerminalRenderer {
                 mCachedCursorEmulator = null;
                 mLastSnapshotEmulator = null;
                 mLastSnapshotVersion = 0L;
+                mCachedRowMetaValid = false;
                 return;
             }
             final int colsHdr = ints[2];
@@ -720,9 +739,15 @@ public final class TerminalRenderer {
 
         final boolean reverseVideo = (modeFlags & TerminalEmulator.MODE_FLAG_REVERSE_VIDEO) != 0;
         final boolean hasGraphics = (ints[15] & TerminalEmulator.EXTRA_FLAG_HAS_GRAPHICS) != 0;
-        final boolean cursorVisible = drawCursor && ((modeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) != 0);
+        final boolean cursorVisible = drawCursor
+            && ((modeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) != 0)
+            && mEmulator.shouldCursorBeVisible();
         cursorColor = resolveCursorColor(cursorColor, defaultFg, defaultBg, reverseVideo);
         final int canvasClearColor = reverseVideo ? defaultFg : defaultBg;
+        mActivePalette = mEmulator.mColors.mCurrentColors;
+        final int linkKey = (mActivePalette != null && mActivePalette.length >= 15)
+            ? (mActivePalette[4] ^ (mActivePalette[12] * 31) ^ (mActivePalette[14] * 131))
+            : 0;
 
         if (reverseVideo) {
             canvas.drawColor(defaultFg, PorterDuff.Mode.SRC);
@@ -780,12 +805,14 @@ public final class TerminalRenderer {
                     || columns != mRowCacheColumns
                     || defaultFg != mRowCacheDefaultFg
                     || defaultBg != mRowCacheDefaultBg
-                    || reverseVideo != mRowCacheReverseVideo) {
+                    || reverseVideo != mRowCacheReverseVideo
+                    || linkKey != mRowCacheLinkKey) {
                 mHasRowCacheConfig = true;
                 mRowCacheColumns = columns;
                 mRowCacheDefaultFg = defaultFg;
                 mRowCacheDefaultBg = defaultBg;
                 mRowCacheReverseVideo = reverseVideo;
+                mRowCacheLinkKey = linkKey;
                 mRowCacheEpoch++;
                 if (mRowCacheEpoch == 0) {
                     mRowCacheEpoch = 1;
@@ -799,6 +826,23 @@ public final class TerminalRenderer {
 
         if (rowCache != null) {
             rowCache.beginFrame();
+        }
+
+        if (snapshotUpdated
+                || !mCachedRowMetaValid
+                || mCachedRowMetaRows != rows
+                || mCachedRowMetaCols != columns
+                || mCachedRowMetaClearColor != canvasClearColor) {
+            if (mCachedRowInspect.length < rows) {
+                mCachedRowInspect = new int[rows];
+                mCachedRowBaseHash = new long[rows];
+            }
+            Arrays.fill(mCachedRowInspect, 0, rows, -1);
+            Arrays.fill(mCachedRowBaseHash, 0, rows, 0L);
+            mCachedRowMetaRows = rows;
+            mCachedRowMetaCols = columns;
+            mCachedRowMetaClearColor = canvasClearColor;
+            mCachedRowMetaValid = true;
         }
 
         int combCursor = 0;
@@ -821,7 +865,11 @@ public final class TerminalRenderer {
                 continue;
             }
 
-            final int rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, visualAttrMask);
+            int rowInspect = mCachedRowInspect[r];
+            if (rowInspect < 0) {
+                rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, visualAttrMask);
+                mCachedRowInspect[r] = rowInspect;
+            }
             if ((rowInspect & ROW_BLINK_SLOW) != 0) mHasVisibleSlowBlinkCells = true;
             if ((rowInspect & ROW_BLINK_RAPID) != 0) mHasVisibleRapidBlinkCells = true;
 
@@ -839,9 +887,16 @@ public final class TerminalRenderer {
                 final int activeBlinkMask =
                     (((rowInspect & ROW_BLINK_SLOW) != 0 && !mSlowTextBlinkVisible) ? ROW_BLINK_SLOW : 0)
                     | (((rowInspect & ROW_BLINK_RAPID) != 0 && !mRapidTextBlinkVisible) ? ROW_BLINK_RAPID : 0);
-                final long rowHash = computeRowHash(ints, rowIntBase, columns, selx1, selx2,
-                    mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
-                    combStart, combEnd, rowCellBase, activeBlinkMask);
+                final boolean canReuseBaseHash = (selx1 < 0 && selx2 < 0 && activeBlinkMask == 0);
+                long rowHash = canReuseBaseHash ? mCachedRowBaseHash[r] : 0L;
+                if (rowHash == 0L) {
+                    rowHash = computeRowHash(ints, rowIntBase, columns, selx1, selx2,
+                        mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
+                        combStart, combEnd, rowCellBase, activeBlinkMask);
+                    if (canReuseBaseHash) {
+                        mCachedRowBaseHash[r] = rowHash;
+                    }
+                }
                 final long rowKey = mixRowCacheKey(rowHash, cursorX, cursorColor, cursorShape);
                 if (!rowCache.drawIfCached(canvas, rowKey, mRowCacheEpoch, cellTop)) {
                     Canvas rc = rowCache.beginRecord(rowKey, mRowCacheEpoch, rowWidthPx, rowHeightPx);
@@ -1437,6 +1492,7 @@ public final class TerminalRenderer {
             mLastSnapshotEmulator = null;
             mLastSnapshotVersion = 0L;
             mLastParsedCombining = 0;
+            mCachedRowMetaValid = false;
             if (ints == null) return;
 
             final int columns = ints[2];
@@ -1546,13 +1602,10 @@ public final class TerminalRenderer {
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
         final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
+        final boolean hasExplicitUnderlineStyle = underline;
 
         if (isUrl) {
-            int r = (resolvedBg >> 16) & 0xff;
-            int g = (resolvedBg >> 8) & 0xff;
-            int b = resolvedBg & 0xff;
-            double luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-            foreColor = (luminance > 0.5) ? 0xFF0969DA : 0xFF58A6FF;
+            foreColor = resolveLinkColor(resolvedBg, mActivePalette);
             underline = true;
         }
 
@@ -1622,7 +1675,10 @@ public final class TerminalRenderer {
             if (underline) {
                 float strokeW = mUnderlinePaint.getStrokeWidth();
                 float underlineY = Math.min(textBaseline + Math.max(1.5f, mFontDescent * 0.40f), cellBottom - strokeW);
-                mUnderlinePaint.setColor(foreColor);
+                int underlineColor = (isUrl && !hasExplicitUnderlineStyle)
+                    ? ((foreColor & 0x00FFFFFF) | 0xB8000000)
+                    : foreColor;
+                mUnderlinePaint.setColor(underlineColor);
                 if (hasCursorInRun && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK && runWidthColumns > cursorWidthCols) {
                     canvas.save();
                     canvas.clipOutRect(cursorLeft, cellTop, cursorRight, cellBottom);
@@ -1645,6 +1701,40 @@ public final class TerminalRenderer {
                 canvas.drawRect(cursorLeft, cursorTop, cursorLeft + barWidth, cursorBottom, mBoxFillPaint);
             }
         }
+    }
+
+    private static double relativeLuminance(int argb) {
+        double r = ((argb >> 16) & 0xff) / 255.0;
+        double g = ((argb >> 8) & 0xff) / 255.0;
+        double b = (argb & 0xff) / 255.0;
+        r = (r <= 0.03928) ? (r / 12.92) : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = (g <= 0.03928) ? (g / 12.92) : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = (b <= 0.03928) ? (b / 12.92) : Math.pow((b + 0.055) / 1.055, 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    private static double contrastRatio(double lum1, double lum2) {
+        double hi = Math.max(lum1, lum2);
+        double lo = Math.min(lum1, lum2);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
+    static int resolveLinkColor(int resolvedBg, int[] palette) {
+        double bgLum = relativeLuminance(resolvedBg);
+        boolean lightBg = bgLum >= 0.35;
+        if (palette != null && palette.length >= 15) {
+            int primary = (lightBg ? palette[4] : palette[12]) | 0xFF000000;
+            if (contrastRatio(bgLum, relativeLuminance(primary)) >= 4.5) {
+                return primary;
+            }
+            if (!lightBg) {
+                int secondary = palette[14] | 0xFF000000;
+                if (contrastRatio(bgLum, relativeLuminance(secondary)) >= 4.5) {
+                    return secondary;
+                }
+            }
+        }
+        return lightBg ? 0xFF0969DA : 0xFF58A6FF;
     }
 
     private void drawUnderlineEffect(Canvas canvas, int effect, float left, float right, float underlineY, float cellBottom) {

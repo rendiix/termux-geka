@@ -53,13 +53,15 @@ public class TerminalPerformanceTest extends TerminalTestCase {
         assertTrue(v2 != v1);
         assertEquals(TerminalEmulator.SNAPSHOT_UNCHANGED, mTerminal.fillSnapshotIfChanged(v2, ver));
 
-        // Cursor blink state toggle updates version
+        // Cursor blink state toggle updates Java visibility without invalidating native snapshot
         mTerminal.setCursorBlinkingEnabled(true);
         mTerminal.setCursorBlinkState(false);
-        int rc3 = mTerminal.fillSnapshotIfChanged(v2, ver);
-        assertTrue(rc3 >= TerminalEmulator.SNAPSHOT_HEADER_BYTES);
-        long v3 = ver[0];
-        assertTrue(v3 != v2);
+        assertFalse(mTerminal.shouldCursorBeVisible());
+        assertEquals(TerminalEmulator.SNAPSHOT_UNCHANGED, mTerminal.fillSnapshotIfChanged(v2, ver));
+        mTerminal.setCursorBlinkState(true);
+        assertTrue(mTerminal.shouldCursorBeVisible());
+        assertEquals(TerminalEmulator.SNAPSHOT_UNCHANGED, mTerminal.fillSnapshotIfChanged(v2, ver));
+        long v3 = v2;
 
         // Resize updates version
         mTerminal.resize(50, 6, 10, 20);

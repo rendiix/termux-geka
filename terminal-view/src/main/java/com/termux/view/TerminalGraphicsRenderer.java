@@ -73,6 +73,13 @@ final class TerminalGraphicsRenderer {
         }
     }
 
+    void trimBitmapPool() {
+        synchronized (mGraphicsLock) {
+            mBitmapPool.clear();
+            mBitmapPoolBytes = 0;
+        }
+    }
+
     void incrementRenderFrame() {
         mRenderFrameCounter.incrementAndGet();
     }

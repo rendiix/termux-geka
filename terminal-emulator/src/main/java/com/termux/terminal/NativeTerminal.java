@@ -28,6 +28,7 @@ public final class NativeTerminal {
     public static native void destroySession(long handle);
     public static native int getChildPid(long handle);
     public static native void setForeground(long handle, boolean foreground);
+    public static native void setDisplayFrameIntervalMs(int intervalMs);
     public static native void resize(long handle, int cols, int rows, int cellW, int cellH);
     public static native void resizeWithPty(long handle, int cols, int rows, int cellW, int cellH, boolean notifyPty);
     public static native void reset(long handle);

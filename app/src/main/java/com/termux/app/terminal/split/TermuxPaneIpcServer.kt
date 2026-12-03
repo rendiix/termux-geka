@@ -629,6 +629,9 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         val deadline = System.currentTimeMillis() + timeoutSec * 1000L
         var captured = ""
         var exitCode: Int? = null
+        var pollDelayMs = 50L
+        var lastTranscriptLen = -1
+        var lastTranscriptHash = 0
 
         while (running.get() && System.currentTimeMillis() < deadline) {
             val text = bridge.readTranscript(target.handle, 2000, true).orEmpty()
@@ -638,8 +641,19 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                 exitCode = parsed.exitCode
                 if (exitCode != null) break
             }
+            val textLen = text.length
+            val textHash = text.hashCode()
+            if (textLen != lastTranscriptLen || textHash != lastTranscriptHash) {
+                lastTranscriptLen = textLen
+                lastTranscriptHash = textHash
+                pollDelayMs = 50L
+            } else {
+                pollDelayMs = (pollDelayMs + 50L).coerceAtMost(250L)
+            }
+            val remainingMs = deadline - System.currentTimeMillis()
+            if (remainingMs <= 0L) break
             try {
-                Thread.sleep(100)
+                Thread.sleep(pollDelayMs.coerceAtMost(remainingMs))
             } catch (_: InterruptedException) {
                 break
             }

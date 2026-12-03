@@ -14,10 +14,24 @@ use crate::engine::{default_xterm_palette, TerminalEngine, SYNC_UPDATE_TIMEOUT_M
 use crate::events::{AtomicEventFlags, PendingEvents, TermuxEventProxy};
 use crate::pty::{kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable};
 
-const FG_BURST_NOTIFY_INTERVAL_MS: u128 = 6;
+const DEFAULT_FG_FRAME_INTERVAL_MS: u64 = 16;
+const MIN_FG_FRAME_INTERVAL_MS: u64 = 4;
+const MAX_FG_FRAME_INTERVAL_MS: u64 = 33;
+static FG_FRAME_INTERVAL_MS: AtomicU64 = AtomicU64::new(DEFAULT_FG_FRAME_INTERVAL_MS);
+
+pub fn set_fg_frame_interval_ms(ms: u64) {
+    FG_FRAME_INTERVAL_MS.store(
+        ms.clamp(MIN_FG_FRAME_INTERVAL_MS, MAX_FG_FRAME_INTERVAL_MS),
+        Ordering::Relaxed,
+    );
+}
+
+pub fn fg_frame_interval_ms() -> u128 {
+    FG_FRAME_INTERVAL_MS.load(Ordering::Relaxed) as u128
+}
+
 const INTERACTIVE_BATCH_MAX_BYTES: usize = 4096;
 const INTERACTIVE_INPUT_WINDOW_MS: u64 = 120;
-const BG_NOTIFY_INTERVAL_MS: u128 = 150;
 const WRITE_QUEUE_INITIAL_CAP: usize = 4096;
 const WRITE_QUEUE_SHRINK_THRESHOLD: usize = 65_536;
 const WRITE_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -528,25 +542,17 @@ impl NativeSession {
             }
 
             let has_pending_wakeup = !flags.wakeup_in_flight.load(Ordering::Acquire);
-            let timeout_ms: i32 = if has_pending_wakeup && flags.urgent_dirty.load(Ordering::Acquire) {
-                1
-            } else if let Some(rem) = sync_remaining_ms {
-                rem.clamp(1, SYNC_UPDATE_TIMEOUT_MS as u32) as i32
-            } else if has_pending_wakeup && flags.screen_dirty.load(Ordering::Acquire) {
-                let interval = if foreground.load(Ordering::Relaxed) {
-                    FG_BURST_NOTIFY_INTERVAL_MS
-                } else {
-                    BG_NOTIFY_INTERVAL_MS
-                };
-                let elapsed = last_notify.elapsed().as_millis();
-                if elapsed >= interval {
-                    1
-                } else {
-                    (interval - elapsed).max(1) as i32
-                }
-            } else {
-                -1
-            };
+            let is_foreground = foreground.load(Ordering::Relaxed);
+            let fg_interval_ms = fg_frame_interval_ms();
+            let timeout_ms = compute_poll_timeout_ms(
+                has_pending_wakeup,
+                flags.urgent_dirty.load(Ordering::Acquire),
+                sync_remaining_ms,
+                flags.screen_dirty.load(Ordering::Acquire),
+                is_foreground,
+                last_notify.elapsed().as_millis(),
+                fg_interval_ms,
+            );
 
             let mut pfds = [
                 libc::pollfd {
@@ -628,12 +634,8 @@ impl NativeSession {
                         }
                     }
                     offset = chunk_end;
-                    if !is_last_chunk {
-                        if ui_waiting.load(Ordering::Acquire) > 0 {
-                            thread::sleep(Duration::from_millis(1));
-                        } else {
-                            thread::yield_now();
-                        }
+                    if !is_last_chunk && ui_waiting.load(Ordering::Acquire) > 0 {
+                        thread::sleep(Duration::from_millis(1));
                     }
                 }
                 if visible_change || hit_eof {
@@ -666,25 +668,19 @@ impl NativeSession {
                 }
             }
 
-            let should_notify = if flags.urgent_dirty.load(Ordering::Acquire) {
-                true
-            } else if flags.screen_dirty.load(Ordering::SeqCst)
-                && (hit_eof || sync_remaining_ms.is_none() || committed_sync_frame)
-            {
-                if hit_eof {
-                    batch_len > 0
-                } else if foreground.load(Ordering::Relaxed) {
-                    let last_write = last_user_write_ms.load(Ordering::Relaxed);
-                    let recent_input = monotonic_approx_ms().saturating_sub(last_write) <= INTERACTIVE_INPUT_WINDOW_MS;
-                    let is_interactive = recent_input && batch_len > 0 && batch_len <= INTERACTIVE_BATCH_MAX_BYTES;
-                    is_interactive
-                        || last_notify.elapsed().as_millis() >= FG_BURST_NOTIFY_INTERVAL_MS
-                } else {
-                    last_notify.elapsed().as_millis() >= BG_NOTIFY_INTERVAL_MS
-                }
-            } else {
-                false
-            };
+            let should_notify = should_notify_ui(
+                flags.urgent_dirty.load(Ordering::Acquire),
+                flags.screen_dirty.load(Ordering::SeqCst),
+                hit_eof,
+                sync_remaining_ms.is_none(),
+                committed_sync_frame,
+                batch_len,
+                foreground.load(Ordering::Relaxed),
+                last_user_write_ms.load(Ordering::Relaxed),
+                monotonic_approx_ms(),
+                last_notify.elapsed().as_millis(),
+                fg_interval_ms,
+            );
 
             if should_notify {
                 if let Some(ref mut target) = attached_wakeup {
@@ -693,7 +689,7 @@ impl NativeSession {
                         target.notify();
                     }
                 }
-                if batch_len >= 65_536 || ui_waiting.load(Ordering::Acquire) > 0 {
+                if ui_waiting.load(Ordering::Acquire) > 0 {
                     std::thread::yield_now();
                 }
             }
@@ -933,6 +929,62 @@ impl Drop for NativeSession {
     fn drop(&mut self) {
         self.destroy();
     }
+}
+
+fn compute_poll_timeout_ms(
+    has_pending_wakeup: bool,
+    urgent_dirty: bool,
+    sync_remaining_ms: Option<u32>,
+    screen_dirty: bool,
+    foreground: bool,
+    elapsed_since_notify_ms: u128,
+    fg_interval_ms: u128,
+) -> i32 {
+    if has_pending_wakeup && urgent_dirty {
+        1
+    } else if let Some(rem) = sync_remaining_ms {
+        rem.clamp(1, SYNC_UPDATE_TIMEOUT_MS as u32) as i32
+    } else if has_pending_wakeup && screen_dirty && foreground {
+        if elapsed_since_notify_ms >= fg_interval_ms {
+            1
+        } else {
+            (fg_interval_ms - elapsed_since_notify_ms).max(1) as i32
+        }
+    } else {
+        -1
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn should_notify_ui(
+    urgent_dirty: bool,
+    screen_dirty: bool,
+    hit_eof: bool,
+    sync_inactive: bool,
+    committed_sync_frame: bool,
+    batch_len: usize,
+    foreground: bool,
+    last_user_write_ms: u64,
+    now_ms: u64,
+    elapsed_since_notify_ms: u128,
+    fg_interval_ms: u128,
+) -> bool {
+    if urgent_dirty {
+        return true;
+    }
+    if !screen_dirty || !(hit_eof || sync_inactive || committed_sync_frame) {
+        return false;
+    }
+    if hit_eof {
+        return batch_len > 0;
+    }
+    if !foreground {
+        // Suppress periodic UI wakeups for screen-only output when session is in background.
+        return false;
+    }
+    let recent_input = now_ms.saturating_sub(last_user_write_ms) <= INTERACTIVE_INPUT_WINDOW_MS;
+    let is_interactive = recent_input && batch_len > 0 && batch_len <= INTERACTIVE_BATCH_MAX_BYTES;
+    is_interactive || elapsed_since_notify_ms >= fg_interval_ms
 }
 
 #[cfg(test)]
@@ -1205,5 +1257,60 @@ mod tests {
         assert!(session.child_reaped.load(Ordering::Acquire));
         session.destroy();
         assert!(session.child_reaped.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn test_background_session_suppresses_screen_only_wakeups() {
+        assert_eq!(
+            compute_poll_timeout_ms(true, false, None, true, false, 1000, 16),
+            -1
+        );
+        assert!(!should_notify_ui(
+            false, true, false, true, false, 512, false, 100, 110, 1000, 16
+        ));
+
+        // Urgent events (bell, title, clipboard, exit) must still wake UI even in background.
+        assert_eq!(
+            compute_poll_timeout_ms(true, true, None, true, false, 1000, 16),
+            1
+        );
+        assert!(should_notify_ui(
+            true, true, false, true, false, 0, false, 0, 1000, 0, 16
+        ));
+
+        // Foreground session respects dynamic frame intervals (60Hz=16ms, 120Hz=8ms, 165Hz=6ms) and interactive fast-path.
+        assert_eq!(
+            compute_poll_timeout_ms(true, false, None, true, true, 2, 16),
+            14
+        );
+        assert_eq!(
+            compute_poll_timeout_ms(true, false, None, true, true, 2, 8),
+            6
+        );
+        assert_eq!(
+            compute_poll_timeout_ms(true, false, None, true, true, 2, 6),
+            4
+        );
+        assert!(!should_notify_ui(
+            false, true, false, true, false, 1024, true, 0, 1000, 7, 8
+        ));
+        assert!(should_notify_ui(
+            false, true, false, true, false, 1024, true, 0, 1000, 8, 8
+        ));
+        assert!(should_notify_ui(
+            false, true, false, true, false, 1024, true, 990, 1000, 2, 16
+        ));
+        assert!(should_notify_ui(
+            false, true, false, true, false, 65_536, true, 0, 1000, 16, 16
+        ));
+
+        // Clamp bounds 4..=33ms
+        set_fg_frame_interval_ms(1);
+        assert_eq!(fg_frame_interval_ms(), 4);
+        set_fg_frame_interval_ms(100);
+        assert_eq!(fg_frame_interval_ms(), 33);
+        set_fg_frame_interval_ms(8);
+        assert_eq!(fg_frame_interval_ms(), 8);
+        set_fg_frame_interval_ms(DEFAULT_FG_FRAME_INTERVAL_MS);
     }
 }
