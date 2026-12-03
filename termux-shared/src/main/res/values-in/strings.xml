@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
+    ]>
+
+<resources>
+
+    <string name="msg_directory_absolute_path">Jalur Absolut Direktori %1$s: \"%2$s\"</string>
+
+
+
+    <!-- PackageUtils -->
+    <string name="error_app_not_installed_or_disabled_warning">Aplikasi %1$s (%2$s) belum terpasang atau dinonaktifkan.</string>
+    <string name="error_get_package_context_failed_title">Gagal Mendapatkan Konteks Paket</string>
+    <string name="error_get_package_context_failed_message">Gagal mendapatkan konteks paket untuk \"%1$s\".
+        Hal ini dapat terjadi karena paket aplikasi belum terpasang atau memiliki tanda tangan APK yang berbeda dari aplikasi ini.</string>
+    <string name="error_get_package_context_failed_help_url_message">Periksa %1$s untuk detail lebih lanjut.</string>
+    <string name="error_get_component_state_failed">Gagal mendapatkan status komponen %1$s/%2$s</string>
+    <string name="error_enable_component_failed">Gagal mengaktifkan komponen %1$s/%2$s</string>
+    <string name="error_disable_component_failed">Gagal menonaktifkan komponen %1$s/%2$s</string>
+
+
+
+    <!-- PermissionUtils -->
+    <string name="message_sudo_please_grant_permissions">Harap berikan izin yang diminta</string>
+    <string name="error_failed_to_request_permissions">Gagal meminta izin dengan kode permintaan %1$d: %2$s</string>
+    <string name="error_attempted_to_check_for_permissions_not_requested">Mencoba memeriksa izin yang belum diminta dalam manifes aplikasi: %1$s</string>
+    <string name="error_attempted_to_ask_for_permissions_not_requested">Mencoba meminta izin yang belum tercantum dalam manifes aplikasi: %1$s</string>
+    <string name="error_has_not_requested_legacy_external_storage">Paket \"%1$s\" menargetkan targetSdkVersion %2$d pada Android SDK %3$d tetapi belum mengatur requestLegacyExternalStorage ke true di manifes aplikasi</string>
+    <string name="msg_requires_dump_and_package_usage_stats_permissions">Memerlukan izin `DUMP` dan `PACKAGE_USAGE_STATS`</string>
+    <string name="error_display_over_other_apps_permission_not_granted">%1$s memerlukan
+        izin \"Tampilkan di atas aplikasi lain\" untuk memulai aktivitas dan layanan dari latar belakang pada Android &gt;= 10.
+        Berikan melalui Setelan Android -&gt; Aplikasi -&gt; %1$s -&gt; Lanjutan -&gt; Tampilkan di atas aplikasi lain.
+        Nama izin dapat berbeda pada tiap perangkat, periksa https://dontkillmyapp.com
+        untuk masalah khusus perangkat.</string>
+
+
+
+    <!-- TermuxPluginUtils -->
+    <string name="error_allow_external_apps_ungranted">%1$s memerlukan properti `allow-external-apps`
+        diatur ke `true` pada berkas `%2$s`.</string>
+
+
+
+    <!-- ReportActivity -->
+    <string name="title_report_text">Teks Laporan</string>
+    <string name="msg_report_truncated">**Laporan Dipotong**\n\nLaporan terlalu besar untuk ditampilkan di sini.
+        Gunakan opsi `Simpan ke Berkas` pada menu (3 titik di kanan atas) lalu buka di editor teks eksternal.\n\n##\n\n</string>
+
+
+
+    <!-- ShareUtils -->
+    <string name="title_share_with">Bagikan Melalui</string>
+    <string name="title_open_url_with">Buka URL Melalui</string>
+    <string name="msg_storage_permission_not_granted">Izin penyimpanan tidak diberikan.</string>
+    <string name="msg_file_saved_successfully">Berkas %1$s berhasil disimpan di \"%2$s\"</string>
+
+
+
+    <!-- Shell -->
+    <string name="error_sending_sigkill_to_process">Mengirim SIGKILL ke proses atas permintaan pengguna atau karena Android menghentikan layanan eksekusi</string>
+    <string name="error_executable_unset">Executable \"%1$s\" belum diatur untuk perintah shell</string>
+    <string name="error_execution_cancelled">Eksekusi dibatalkan karena layanan eksekusi sedang dihentikan</string>
+    <string name="error_failed_to_execute_termux_session_command">Gagal menjalankan perintah sesi termux \"%1$s\"</string>
+    <string name="error_failed_to_execute_app_shell_command">Gagal menjalankan perintah shell aplikasi \"%1$s\"</string>
+    <string name="error_exception_received_while_executing_termux_session_command">Terjadi pengecualian saat menjalankan perintah sesi termux \"%1$s\".\nPengecualian: %2$s</string>
+    <string name="error_exception_received_while_executing_app_shell_command">Terjadi pengecualian saat menjalankan perintah shell aplikasi \"%1$s\".\nPengecualian: %2$s</string>
+
+
+
+    <!-- TermuxUtils -->
+    <string name="msg_report_issue">
+        Jika ingin melaporkan masalah ini, salin teks laporan dari menu opsi (3 titik di kanan atas) lalu kirimkan pada salah satu tautan berikut.
+        \n\nJika melaporkan kerusakan aplikasi Termux, sertakan rincian aktivitas yang dilakukan sebelum kerusakan terjadi serta cara mereproduksinya jika memungkinkan.
+        \n\nJika membuat laporan di GitHub, kirimkan ke repositori yang sesuai.
+        Laporan yang hanya menyertakan **(sebagian) tangkapan layar** alih-alih teks salinan atau berkas laporan ini
+        **kemungkinan akan ditutup atau dihapus otomatis**. Anda boleh menghapus informasi perangkat yang bersifat pribadi atau tidak relevan.
+        \n\nKami tidak menyediakan dukungan untuk alat atau skrip peretasan. Pertanyaan terkait hal tersebut melalui surel, GitHub, atau forum resmi Termux
+        **kemungkinan akan ditutup atau dihapus otomatis** dan dapat berujung pemblokiran **sementara atau permanen**. Lihat %1$s/wiki/Hacking untuk rinciannya.</string>
+
+    <string name="msg_termux_app_required_by_app">&TERMUX_APP_NAME; diperlukan oleh aplikasi %1$s untuk menjalankan perintah termux.</string>
+    <string name="error_termux_app_package_context_not_accessible">Konteks paket aplikasi &TERMUX_APP_NAME; tidak dapat diakses.</string>
+    <string name="error_termux_prefix_dir_path_not_accessible">Direktori $PREFIX aplikasi &TERMUX_APP_NAME; tidak dapat diakses oleh aplikasi %1$s.
+        Hal ini dapat terjadi karena &TERMUX_APP_NAME; belum terpasang atau disiapkan, atau
+        aplikasi &TERMUX_APP_NAME; dan %1$s memiliki tanda tangan APK yang berbeda karena berasal dari sumber pemasangan berbeda.
+        Kemungkinan lain, direktori $PREFIX &TERMUX_APP_NAME; \"&TERMUX_PREFIX_DIR_PATH;\" tidak ada atau tidak memiliki izin baca, tulis, dan eksekusi.</string>
+
+
+
+    <!-- Miscellaneous -->
+    <string name="action_yes">Ya</string>
+    <string name="action_no">Tidak</string>
+    <string name="action_copy">Salin</string>
+    <string name="action_share">Bagikan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_save_to_file">Simpan ke Berkas</string>
+
+    <string name="msg_storage_permission_granted_on_request">Izin penyimpanan diberikan oleh pengguna</string>
+    <string name="msg_storage_permission_not_granted_on_request">Izin penyimpanan tidak diberikan oleh pengguna</string>
+
+
+
+    <!-- Launcher Icons -->
+    <string name="action_enable_launcher_icon">Aktifkan Ikon Peluncur</string>
+    <string name="action_disable_launcher_icon">Nonaktifkan Ikon Peluncur</string>
+    <string name="msg_enabling_launcher_icon">Mengaktifkan ikon peluncur aplikasi %1$s</string>
+    <string name="msg_disabling_launcher_icon">Menonaktifkan ikon peluncur aplikasi %1$s</string>
+    <string name="setting_launcher_icon_title">Ikon Peluncur Aktif</string>
+    <string name="setting_launcher_icon_enabled_off">Ikon peluncur akan dinonaktifkan.</string>
+    <string name="setting_launcher_icon_enabled_on">Ikon peluncur akan diaktifkan. (Bawaan)</string>
+
+
+
+    <!-- Log Level -->
+    <string name="log_level_title">Tingkat Log</string>
+    <string name="log_level_off">Nonaktif</string>
+    <string name="log_level_normal">Normal</string>
+    <string name="log_level_debug">Debug</string>
+    <string name="log_level_verbose">Rinci</string>
+    <string name="log_level_unknown">*Tidak Diketahui*</string>
+    <string name="log_level_value">Tingkat log logcat diatur ke \"%1$s\"</string>
+
+</resources>

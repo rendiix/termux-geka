@@ -201,7 +201,7 @@ fun ExtraKeysEditorScreen(
                         },
                         onFailure = { err ->
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar(err.message ?: "Error")
+                                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.common_error))
                             }
                         }
                     )
@@ -400,7 +400,7 @@ private fun ExtraKeysEditorTopBar(
             IconButton(onClick = onNavigateBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back"
+                    contentDescription = stringResource(R.string.common_back)
                 )
             }
         },
@@ -519,9 +519,9 @@ private fun ExtraKeysToolbarActions(
                     DropdownMenuItem(
                         text = {
                             Column {
-                                Text(preset.title, fontWeight = FontWeight.Medium)
+                                Text(stringResource(preset.titleRes), fontWeight = FontWeight.Medium)
                                 Text(
-                                    preset.subtitle,
+                                    stringResource(preset.subtitleRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -545,7 +545,7 @@ private fun ExtraKeysToolbarActions(
                 modifier = Modifier.height(34.dp)
             ) {
                 Text(
-                    text = "${stringResource(R.string.extra_keys_editor_style_label)} ${activeStyle.label}",
+                    text = "${stringResource(R.string.extra_keys_editor_style_label)} ${stringResource(activeStyle.labelRes)}",
                     style = MaterialTheme.typography.labelMedium
                 )
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -558,9 +558,9 @@ private fun ExtraKeysToolbarActions(
                     DropdownMenuItem(
                         text = {
                             Column {
-                                Text(option.label, fontWeight = FontWeight.Medium)
+                                Text(stringResource(option.labelRes), fontWeight = FontWeight.Medium)
                                 Text(
-                                    option.description,
+                                    stringResource(option.descriptionRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -908,7 +908,7 @@ private fun ExtraKeysCatalogSection(
         ) {
             Icon(
                 imageVector = if (showSearchBar || state.searchQuery.isNotEmpty()) Icons.Default.Close else Icons.Default.Search,
-                contentDescription = "Cari tombol",
+                contentDescription = stringResource(R.string.extra_keys_search_keys_cd),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
@@ -920,7 +920,7 @@ private fun ExtraKeysCatalogSection(
             value = state.searchQuery,
             onValueChange = onUpdateSearchQuery,
             singleLine = true,
-            placeholder = { Text("Cari tombol (F1, CTRL, tmux, pipe, ...)") },
+            placeholder = { Text(stringResource(R.string.extra_keys_search_keys_placeholder)) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             trailingIcon = {
                 if (state.searchQuery.isNotEmpty()) {
@@ -928,7 +928,7 @@ private fun ExtraKeysCatalogSection(
                         onUpdateSearchQuery("")
                         onToggleSearchBar(false)
                     }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_clear), modifier = Modifier.size(16.dp))
                     }
                 }
             },

@@ -3,6 +3,7 @@ package com.termux.app.styling
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import com.termux.R
 import com.termux.shared.termux.TermuxConstants
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY
 import com.termux.terminal.NativeStyling
@@ -219,9 +220,9 @@ class TermuxStylingRepository(
     private fun buildDefaultJetBrainsFont(): FontItem = FontItem(
         id = STYLING_DEFAULT_ID,
         fileName = STYLING_DEFAULT_ID,
-        displayName = DEFAULT_FONT_LABEL,
+        displayName = appContext.getString(R.string.styling_default_font_label),
         isDefault = true,
-        badge = DEFAULT_FONT_BADGE,
+        badge = appContext.getString(R.string.styling_default_font_badge),
         hasLicense = true,
         regularAssetPath = DEFAULT_TERMINAL_FONT_ASSET,
         licenseAssetPath = JETBRAINS_LICENSE_ASSET
@@ -237,8 +238,6 @@ class TermuxStylingRepository(
 
         const val DEFAULT_COLOR_LABEL = "Default (OLED Black)"
         const val DEFAULT_FONT_LABEL = "Default (JetBrains Mono Nerd)"
-
-        private const val DEFAULT_FONT_BADGE = "Bawaan • Regular • v3.5.1"
         private const val QUERY_INT_STRIDE = 22
 
         fun formatDisplayName(fileName: String): String =

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.styling.ColorPalettePreview
 
 @Composable
@@ -72,7 +74,7 @@ internal fun CompactTerminalPreviewBar(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (isCustomColor) "Kustom" else colorLabel,
+                text = if (isCustomColor) stringResource(R.string.styling_custom_color) else colorLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = fgColor.copy(alpha = 0.85f),
                 maxLines = 1,
@@ -85,7 +87,7 @@ internal fun CompactTerminalPreviewBar(
                 color = fgColor.copy(alpha = 0.45f)
             )
             Text(
-                text = if (isCustomFont) "Font Kustom" else fontLabel,
+                text = if (isCustomFont) stringResource(R.string.styling_custom_font) else fontLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(palette.color6),
                 maxLines = 1,
@@ -153,7 +155,7 @@ internal fun TerminalLivePreviewCard(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Text(
-                    text = if (isCustomColor) "Kustom" else colorLabel,
+                    text = if (isCustomColor) stringResource(R.string.styling_custom_color) else colorLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = fgColor.copy(alpha = 0.85f),
                     fontWeight = FontWeight.SemiBold,
@@ -169,7 +171,7 @@ internal fun TerminalLivePreviewCard(
                 )
 
                 Text(
-                    text = if (isCustomFont) "Font Kustom" else fontLabel,
+                    text = if (isCustomFont) stringResource(R.string.styling_custom_font) else fontLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(palette.color6),
                     fontWeight = FontWeight.Medium,

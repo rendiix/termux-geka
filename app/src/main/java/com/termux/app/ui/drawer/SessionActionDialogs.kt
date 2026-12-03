@@ -40,12 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.ui.components.ExpressiveDialogHeader
 import com.termux.app.ui.components.ExpressiveDialogSurface
 import com.termux.app.ui.components.LivePulseIndicator
@@ -116,7 +117,9 @@ fun SessionOptionsDialog(
                             LivePulseIndicator(isRunning = isRunning)
                             Spacer(modifier = Modifier.width(6.dp))
                             StatusPill(
-                                label = if (isRunning) "RUNNING" else "EXITED",
+                                label = stringResource(
+                                    if (isRunning) R.string.session_status_running else R.string.session_status_exited
+                                ),
                                 badgeColor = if (isRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
                             )
                         }
@@ -168,20 +171,13 @@ fun SessionOptionsDialog(
 
                             Spacer(modifier = Modifier.width(12.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Ubah Nama Sesi",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Beri nama kustom untuk sesi ini",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.session_rename_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         HorizontalDivider(
@@ -215,20 +211,13 @@ fun SessionOptionsDialog(
 
                             Spacer(modifier = Modifier.width(12.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Tutup Sesi",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Text(
-                                    text = if (isRunning) "Hentikan proses & tutup sesi" else "Hapus sesi yang sudah selesai",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.session_close_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -247,7 +236,7 @@ fun SessionOptionsDialog(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = "Tutup",
+                            text = stringResource(R.string.common_close),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium
                         )
@@ -285,8 +274,7 @@ fun SessionRenameDialog(
                 icon = Icons.Default.Edit,
                 iconTint = MaterialTheme.colorScheme.primary,
                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                title = "Ubah Nama Sesi",
-                subtitle = "Beri nama baru untuk sesi ini",
+                title = stringResource(R.string.session_rename_title),
                 iconBoxSize = 36.dp,
                 iconBoxCornerRadius = 10.dp,
                 iconSize = 18.dp
@@ -298,7 +286,7 @@ fun SessionRenameDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    placeholder = { Text("Contoh: SSH Server, Dev, Build") },
+                    placeholder = { Text(stringResource(R.string.session_rename_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
@@ -319,7 +307,7 @@ fun SessionRenameDialog(
                             IconButton(onClick = { text = "" }) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
-                                    contentDescription = "Hapus",
+                                    contentDescription = stringResource(R.string.common_clear),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -340,7 +328,7 @@ fun SessionRenameDialog(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(text = "Batal")
+                        Text(text = stringResource(R.string.common_cancel))
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -352,7 +340,7 @@ fun SessionRenameDialog(
                         },
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(text = "Simpan", fontWeight = FontWeight.SemiBold)
+                        Text(text = stringResource(R.string.common_save), fontWeight = FontWeight.SemiBold)
                     }
                 }
         }
@@ -382,8 +370,7 @@ fun SessionCloseConfirmDialog(
                 icon = Icons.Default.Warning,
                 iconTint = MaterialTheme.colorScheme.error,
                 iconContainer = MaterialTheme.colorScheme.errorContainer,
-                title = "Tutup Sesi Ini?",
-                subtitle = "Peringatan proses masih berjalan",
+                title = stringResource(R.string.session_close_confirm_title),
                 iconBoxSize = 40.dp,
                 iconBoxCornerRadius = 12.dp,
                 iconSize = 22.dp
@@ -392,7 +379,7 @@ fun SessionCloseConfirmDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = "Sesi ini masih aktif berjalan. Menutup sesi akan menghentikan seluruh proses di dalamnya secara paksa (SIGKILL).",
+                    text = stringResource(R.string.session_close_confirm_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -409,7 +396,7 @@ fun SessionCloseConfirmDialog(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(text = "Batal")
+                        Text(text = stringResource(R.string.common_cancel))
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -425,7 +412,7 @@ fun SessionCloseConfirmDialog(
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(text = "Tutup Sesi", fontWeight = FontWeight.SemiBold)
+                        Text(text = stringResource(R.string.session_close_title), fontWeight = FontWeight.SemiBold)
                     }
                 }
         }

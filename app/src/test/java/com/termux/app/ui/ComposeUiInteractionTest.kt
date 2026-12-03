@@ -111,62 +111,62 @@ class ComposeUiInteractionTest {
             }
         }
 
-        // 1. Tampilan & Terminal route
-        composeRule.onNodeWithText("Tampilan & Terminal").performClick()
+        // 1. Appearance & Terminal route
+        composeRule.onNodeWithText("Appearance & Terminal").performClick()
         composeRule.waitForIdle()
         assertFalse(aboutClicked)
-        composeRule.onNodeWithText("Gaya Kursor").assertIsDisplayed().performClick()
-        composeRule.onNode(hasText("Blok (Block)") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Cursor Style").assertIsDisplayed().performClick()
+        composeRule.onNode(hasText("Block") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals("block", corePrefs.properties.cursorStyle)
 
-        composeRule.onNodeWithText("Mode Layar Penuh").performScrollTo().performClick()
+        composeRule.onNodeWithText("Fullscreen Mode").performScrollTo().performClick()
         assertTrue(corePrefs.properties.fullscreen)
 
-        composeRule.onNodeWithText("Penyesuaian Margin Terminal").performScrollTo().performClick()
+        composeRule.onNodeWithText("Terminal Margin Adjustment").performScrollTo().performClick()
         assertFalse(corePrefs.terminalMarginAdjustment)
 
-        composeRule.onNodeWithText("Reset Tampilan & Terminal ke Default").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset Appearance & Terminal").performScrollTo().performClick()
         assertTrue(resetAppearanceCalled)
 
         composeRule.onNodeWithContentDescription("Back").performClick()
-        composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
-        // 2. Keyboard & Tombol route
-        composeRule.onNodeWithText("Keyboard & Tombol").performScrollTo().performClick()
+        // 2. Keyboard & Keys route
+        composeRule.onNodeWithText("Keyboard & Keys").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Aktifkan Soft Keyboard").performScrollTo().performClick()
+        composeRule.onNodeWithText("Enable Soft Keyboard").performScrollTo().performClick()
         assertFalse(corePrefs.softKeyboardEnabled)
 
-        composeRule.onNodeWithText("Fungsi Tombol Back").performScrollTo().performClick()
-        composeRule.onNode(hasText("Kirim Escape") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Back Key").performScrollTo().performClick()
+        composeRule.onNode(hasText("Send Escape") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals("escape", corePrefs.properties.backKeyBehaviour)
 
-        composeRule.onNodeWithText("Reset Keyboard & Tombol ke Default").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset Keyboard & Keys").performScrollTo().performClick()
         assertTrue(resetKeyboardCalled)
 
         composeRule.onNodeWithContentDescription("Back").performClick()
-        composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
-        // 3. Diagnostik & Notifikasi route
-        composeRule.onNodeWithText("Diagnostik & Notifikasi").performScrollTo().performClick()
+        // 3. Diagnostics & Notifications route
+        composeRule.onNodeWithText("Diagnostics & Notifications").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Log Input Tombol Terminal").performScrollTo().performClick()
+        composeRule.onNodeWithText("Log Terminal Key Input").performScrollTo().performClick()
         assertTrue(corePrefs.terminalViewKeyLogging)
 
-        composeRule.onNodeWithText("Sembunyikan Toast Ganti Sesi").performScrollTo().performClick()
+        composeRule.onNodeWithText("Hide Session Switch Toast").performScrollTo().performClick()
         assertTrue(corePrefs.properties.disableSessionChangeToast)
 
-        composeRule.onNodeWithText("Level Log").performScrollTo().performClick()
-        composeRule.onNodeWithText("Pilih Level Log").assertIsDisplayed()
-        composeRule.onNodeWithText("Tutup").performClick()
+        composeRule.onNodeWithText("Log Level").performScrollTo().performClick()
+        composeRule.onNodeWithText("Select Log Level").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
 
-        composeRule.onNodeWithText("Reset Diagnostik & Notifikasi ke Default").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset Diagnostics & Notifications").performScrollTo().performClick()
         assertTrue(resetDiagnosticsCalled)
 
         // Back button returns to main settings route, then triggers onNavigateBack
         composeRule.onNodeWithContentDescription("Back").performClick()
-        composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
-        composeRule.onNodeWithText("Bantuan & Dokumentasi").performScrollTo().performClick()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Help & Documentation").performScrollTo().performClick()
         assertTrue(helpClicked)
         assertFalse(navigatedBack)
 
@@ -220,10 +220,10 @@ class ComposeUiInteractionTest {
         composeRule.onAllNodesWithContentDescription("Extra Keys Editor").assertCountEquals(0)
         composeRule.onAllNodesWithContentDescription("Styling").assertCountEquals(0)
 
-        // 3-dot menu on Alpha -> SessionOptionsDialog -> Tutup Sesi -> SessionCloseConfirmDialog
-        composeRule.onNodeWithContentDescription("Opsi sesi Alpha").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Tutup Sesi").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Tutup Sesi Ini?").assertIsDisplayed()
+        // 3-dot menu on Alpha -> SessionOptionsDialog -> Close Session -> SessionCloseConfirmDialog
+        composeRule.onNodeWithContentDescription("Session options for Alpha").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Close Session").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Close This Session?").assertIsDisplayed()
 
         // Simulate Alpha exiting with code 1 (stays in list as EXITED) -> confirm dialog must auto-dismiss
         items = listOf(
@@ -231,21 +231,21 @@ class ComposeUiInteractionTest {
             items[1]
         )
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Tutup Sesi Ini?").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Close This Session?").assertCountEquals(0)
         composeRule.onNodeWithText("err 1").assertIsDisplayed()
 
         // Rename Beta via 3-dot menu -> confirm trimmed name
-        composeRule.onNodeWithContentDescription("Opsi sesi Beta").performClick()
-        composeRule.onNodeWithText("Ubah Nama Sesi").performClick()
-        composeRule.onNodeWithText("Simpan").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Session options for Beta").performClick()
+        composeRule.onNodeWithText("Rename Session").performClick()
+        composeRule.onNodeWithText("Save").assertIsDisplayed()
         composeRule.onNode(hasSetTextAction()).performTextReplacement(" Gamma ")
-        composeRule.onNodeWithText("Simpan").performClick()
+        composeRule.onNodeWithText("Save").performClick()
         assertEquals("Gamma", renamedTo)
 
         // Long-click Beta -> Windows 11 Snap Layout Picker -> tap zone 2 of 4-grid
         composeRule.onNodeWithText("Beta").performTouchInput { longClick() }
-        composeRule.onNodeWithText("Atur Split Window").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Zona split_4_grid 2").performClick()
+        composeRule.onNodeWithText("Split Window").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Zone split_4_grid 2").performClick()
         assertEquals(s2.mHandle, snappedHandle)
         assertEquals(SplitLayoutPreset.SPLIT_4_GRID, snappedPreset)
         assertEquals(1, snappedSlot)
@@ -275,36 +275,36 @@ class ComposeUiInteractionTest {
             }
         }
 
-        composeRule.onNodeWithText("Multi-Window & Pane").performScrollTo().performClick()
+        composeRule.onNodeWithText("Multi-Window & Panes").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("6 / 6 dipilih").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("6 / 6 selected").performScrollTo().assertIsDisplayed()
 
         // Selecting a 7th preset while at 6/6 must be ignored (max 6 cap)
-        composeRule.onNodeWithText("3 Baris Rata").performScrollTo().performClick()
+        composeRule.onNodeWithText("3 Equal Rows").performScrollTo().performClick()
         assertEquals(6, splitPrefs.enabledPresetIds.size)
 
-        // Deselect 1 preset -> 5/6, then select 3 Baris Rata -> 6/6
-        composeRule.onNodeWithText("✓ 2 Atas-Bawah").performScrollTo().performClick()
+        // Deselect 1 preset -> 5/6, then select 3 Equal Rows -> 6/6
+        composeRule.onNodeWithText("✓ 2 Stacked").performScrollTo().performClick()
         assertEquals(5, splitPrefs.enabledPresetIds.size)
-        composeRule.onNodeWithText("3 Baris Rata").performScrollTo().performClick()
+        composeRule.onNodeWithText("3 Equal Rows").performScrollTo().performClick()
         assertEquals(6, splitPrefs.enabledPresetIds.size)
         assertTrue("split_3_rows" in splitPrefs.enabledPresetIds)
 
-        // Change toolbar visibility -> Auto-Hide, toolbar style -> Transparan (Floating)
-        composeRule.onNodeWithText("Tampilan Toolbar").performScrollTo().performClick()
-        composeRule.onNodeWithText("Auto-Hide (2,5 detik)").performClick()
+        // Change toolbar visibility -> Auto-Hide, toolbar style -> Floating (Transparent)
+        composeRule.onNodeWithText("Toolbar Visibility").performScrollTo().performClick()
+        composeRule.onNodeWithText("Auto-Hide (2.5s)").performClick()
         assertEquals("auto_hide", splitPrefs.toolbarVisibility)
 
-        composeRule.onNodeWithText("Gaya Toolbar").performScrollTo().performClick()
-        composeRule.onNodeWithText("Transparan (Floating)").performClick()
+        composeRule.onNodeWithText("Toolbar Style").performScrollTo().performClick()
+        composeRule.onNodeWithText("Floating (Transparent)").performClick()
         assertEquals("transparent", splitPrefs.toolbarStyle)
 
         // Toggle drag & drop swap off
-        composeRule.onNodeWithText("Drag & Drop Tukar Posisi").performScrollTo().performClick()
+        composeRule.onNodeWithText("Drag & Drop Swap").performScrollTo().performClick()
         assertFalse(splitPrefs.dragSwapEnabled)
 
         // Reset defaults
-        composeRule.onNodeWithText("Reset Pengaturan Pane ke Default").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset Pane Settings").performScrollTo().performClick()
         assertTrue(resetCalled)
     }
 

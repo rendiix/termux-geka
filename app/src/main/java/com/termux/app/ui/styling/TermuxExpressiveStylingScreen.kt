@@ -43,10 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.termux.R
 import com.termux.app.styling.STYLING_CUSTOM_ID
 import com.termux.app.styling.StylingTab
 
@@ -73,12 +75,12 @@ fun TermuxExpressiveStylingScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Tema & Font",
+                            text = stringResource(R.string.styling_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${state.totalColorCount} tema • ${state.allFonts.size} font",
+                            text = stringResource(R.string.styling_subtitle_counts, state.totalColorCount, state.allFonts.size),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -88,7 +90,7 @@ fun TermuxExpressiveStylingScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali"
+                            contentDescription = stringResource(R.string.common_back)
                         )
                     }
                 },
@@ -96,7 +98,7 @@ fun TermuxExpressiveStylingScreen(
                     IconButton(onClick = { showResetDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.RestartAlt,
-                            contentDescription = "Reset default"
+                            contentDescription = stringResource(R.string.styling_reset_cd)
                         )
                     }
                 },
@@ -159,9 +161,9 @@ fun TermuxExpressiveStylingScreen(
                 StylingSearchField(
                     query = state.searchQuery,
                     placeholder = if (state.selectedTab == StylingTab.COLORS) {
-                        "Cari tema warna (dracula, nord, catppuccin...)"
+                        stringResource(R.string.styling_search_colors_placeholder)
                     } else {
-                        "Cari font terminal (jetbrains...)"
+                        stringResource(R.string.styling_search_fonts_placeholder)
                     },
                     onQueryChange = viewModel::updateSearch
                 )
@@ -231,7 +233,7 @@ fun TermuxExpressiveStylingScreen(
             },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissLicense) {
-                    Text("Tutup")
+                    Text(stringResource(R.string.common_close))
                 }
             }
         )
@@ -259,7 +261,7 @@ private fun StylingItemsList(
         state.selectedTab == StylingTab.COLORS -> {
             if (state.filteredColors.isEmpty()) {
                 EmptyStylingResult(
-                    message = "Tidak ada tema warna yang cocok",
+                    message = stringResource(R.string.styling_empty_colors),
                     modifier = modifier
                 )
             } else {
@@ -286,7 +288,7 @@ private fun StylingItemsList(
         else -> {
             if (state.filteredFonts.isEmpty()) {
                 EmptyStylingResult(
-                    message = "Tidak ada font yang cocok",
+                    message = stringResource(R.string.styling_empty_fonts),
                     modifier = modifier
                 )
             } else {

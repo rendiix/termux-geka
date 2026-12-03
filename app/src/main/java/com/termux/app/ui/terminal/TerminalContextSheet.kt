@@ -63,11 +63,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.ui.components.StatusPill
 import kotlin.math.roundToInt
 
@@ -246,7 +248,7 @@ fun TerminalContextSheetContent(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = state.sessionTitle.ifBlank { "Terminal Session" },
+                    text = state.sessionTitle.ifBlank { stringResource(R.string.session_fallback_title) },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -271,7 +273,7 @@ fun TerminalContextSheetContent(
                             )
                     )
                     StatusPill(
-                        label = if (state.isRunning && state.pid > 0) "PID ${state.pid}" else "EXITED",
+                        label = if (state.isRunning && state.pid > 0) "PID ${state.pid}" else stringResource(R.string.session_status_exited),
                         badgeColor = if (state.isRunning) {
                             MaterialTheme.colorScheme.secondary
                         } else {
@@ -291,21 +293,21 @@ fun TerminalContextSheetContent(
         ) {
             QuickTile(
                 icon = Icons.Default.Link,
-                label = "Pilih URL",
+                label = stringResource(R.string.terminal_context_select_url),
                 accent = MaterialTheme.colorScheme.primary,
                 onClick = onSelectUrl,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(
                 icon = Icons.Default.Share,
-                label = "Transkrip",
+                label = stringResource(R.string.terminal_context_transcript),
                 accent = MaterialTheme.colorScheme.secondary,
                 onClick = onShareTranscript,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(
                 icon = Icons.Default.Refresh,
-                label = "Reset",
+                label = stringResource(R.string.terminal_context_reset),
                 accent = MaterialTheme.colorScheme.tertiary,
                 onClick = onResetTerminal,
                 modifier = Modifier.weight(1f)
@@ -315,14 +317,14 @@ fun TerminalContextSheetContent(
         // 3. Conditional Selection & Autofill Connected Inset Sheet
         if (state.hasSelectedText || state.autoFillEnabled) {
             Spacer(modifier = Modifier.height(12.dp))
-            SheetSectionTitle("Teks & Autofill")
+            SheetSectionTitle(stringResource(R.string.terminal_context_section_text_autofill))
             ConnectedInsetSheet {
                 var needsDivider = false
                 if (state.hasSelectedText) {
                     SheetActionRow(
                         icon = Icons.Default.ContentCopy,
-                        title = "Bagikan Teks Terpilih",
-                        subtitle = state.selectedTextPreview.ifBlank { "Kirim potongan teks yang disalin" },
+                        title = stringResource(R.string.terminal_context_share_selected),
+                        subtitle = state.selectedTextPreview.takeIf { it.isNotBlank() },
                         accent = MaterialTheme.colorScheme.primary,
                         onClick = onShareSelectedText
                     )
@@ -332,16 +334,14 @@ fun TerminalContextSheetContent(
                     if (needsDivider) SheetRowDivider()
                     SheetActionRow(
                         icon = Icons.Default.Person,
-                        title = "Autofill Username",
-                        subtitle = "Isi nama pengguna dari pengelola sandi",
+                        title = stringResource(R.string.terminal_context_autofill_username),
                         accent = MaterialTheme.colorScheme.secondary,
                         onClick = onAutofillUsername
                     )
                     SheetRowDivider()
                     SheetActionRow(
                         icon = Icons.Default.Password,
-                        title = "Autofill Password",
-                        subtitle = "Isi kata sandi dari pengelola sandi",
+                        title = stringResource(R.string.terminal_context_autofill_password),
                         accent = MaterialTheme.colorScheme.secondary,
                         onClick = onAutofillPassword
                     )
@@ -351,34 +351,27 @@ fun TerminalContextSheetContent(
 
         // 4. Session Control Sheet
         Spacer(modifier = Modifier.height(12.dp))
-        SheetSectionTitle("Kontrol Sesi")
+        SheetSectionTitle(stringResource(R.string.terminal_context_section_session))
         ConnectedInsetSheet {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleKeepScreenOn(!state.keepScreenOn) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 SheetRowIconBadge(
                     icon = Icons.Default.BrightnessHigh,
                     tint = MaterialTheme.colorScheme.tertiary
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Layar Tetap Menyala",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (state.keepScreenOn) "Aktif — layar tidak mati otomatis" else "Nonaktif — ikuti waktu tidur sistem",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.terminal_context_keep_screen_on),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
                 Switch(
                     checked = state.keepScreenOn,
                     onCheckedChange = onToggleKeepScreenOn,
@@ -391,8 +384,11 @@ fun TerminalContextSheetContent(
             SheetRowDivider()
             SheetActionRow(
                 icon = Icons.Default.Cancel,
-                title = if (state.pid > 0) "Hentikan Proses (PID ${state.pid})" else "Hentikan Proses",
-                subtitle = if (state.isRunning) "Matikan shell atau proses aktif" else "Sesi sudah selesai",
+                title = if (state.pid > 0) {
+                    stringResource(R.string.terminal_context_kill_process_pid, state.pid)
+                } else {
+                    stringResource(R.string.terminal_context_kill_process)
+                },
                 accent = MaterialTheme.colorScheme.error,
                 destructive = true,
                 enabled = state.isRunning,
@@ -481,7 +477,7 @@ private fun QuickTile(
 private fun SheetActionRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     accent: Color,
     destructive: Boolean = false,
     enabled: Boolean = true,
@@ -493,7 +489,7 @@ private fun SheetActionRow(
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = if (subtitle.isNullOrBlank()) 12.dp else 10.dp)
     ) {
         SheetRowIconBadge(icon = icon, tint = accent)
         Spacer(modifier = Modifier.width(12.dp))
@@ -506,14 +502,16 @@ private fun SheetActionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Icon(
             imageVector = Icons.Default.ChevronRight,

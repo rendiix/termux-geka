@@ -2,6 +2,7 @@ package com.termux.app.extrakeys
 
 import android.content.Context
 import android.content.Intent
+import com.termux.R
 import com.termux.app.settings.TermuxPropertiesRepository
 import com.termux.app.styling.TermuxStylingManager
 import com.termux.shared.settings.properties.SharedProperties
@@ -78,7 +79,8 @@ class ExtraKeysRepository(
     ): Result<File> = runCatching {
         val nonEmptyRows = rows.filter { it.isNotEmpty() }
         require(nonEmptyRows.isNotEmpty()) {
-            "Minimal harus ada 1 baris tombol sebelum menyimpan"
+            context?.getString(R.string.extra_keys_error_min_one_row)
+                ?: "At least 1 row of keys is required before saving"
         }
 
         val json = ExtraKeysConfigSerializer.toJson(nonEmptyRows)

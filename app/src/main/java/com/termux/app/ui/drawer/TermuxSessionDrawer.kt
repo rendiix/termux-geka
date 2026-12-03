@@ -45,12 +45,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.terminal.split.SplitLayoutPreset
 import com.termux.app.ui.terminal.SplitLayoutPickerDialog
 
@@ -277,7 +279,7 @@ private fun DrawerHeader(
         ) {
             Icon(
                 imageVector = Icons.Default.Settings,
-                contentDescription = "Settings",
+                contentDescription = stringResource(R.string.action_open_settings),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
@@ -394,7 +396,11 @@ private fun SessionItemRow(
             // Status Indicator
             if (!isRunning) {
                 Text(
-                    text = if (exitStatus == 0) "exit" else "err $exitStatus",
+                    text = if (exitStatus == 0) {
+                        stringResource(R.string.session_exit_ok)
+                    } else {
+                        stringResource(R.string.session_exit_error, exitStatus)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
@@ -421,7 +427,7 @@ private fun SessionItemRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Opsi sesi $title",
+                    contentDescription = stringResource(R.string.session_options_cd, title),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
@@ -465,7 +471,7 @@ private fun ActionFooter(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Keyboard",
+                text = stringResource(R.string.action_toggle_soft_keyboard),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
@@ -506,7 +512,7 @@ private fun ActionFooter(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "New session",
+                    text = stringResource(R.string.action_new_session),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onPrimary,
@@ -526,7 +532,7 @@ private fun EmptySessionsPlaceholder(modifier: Modifier = Modifier) {
             .padding(24.dp)
     ) {
         Text(
-            text = "Tidak ada sesi aktif",
+            text = stringResource(R.string.session_drawer_empty),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

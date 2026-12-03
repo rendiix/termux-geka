@@ -109,8 +109,8 @@
 
     <!-- TermuxService -->
     <string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">&TERMUX_APP_NAME; requires
-        \"Display over other apps\" permission to start terminal sessions from background on Android >= 10.
-        Grants it from Settings -> Apps -> &TERMUX_APP_NAME; -> Advanced</string>
+        \"Display over other apps\" permission to start terminal sessions from background on Android &gt;= 10.
+        Grants it from Settings -&gt; Apps -&gt; &TERMUX_APP_NAME; -&gt; Advanced</string>
     <string name="error_termux_service_invalid_execution_command_runner">Invalid execution command runner to TermuxService: `%1$s`</string>
     <string name="error_termux_service_unsupported_execution_command_runner">Unsupported execution command runner to TermuxService: `%1$s`</string>
     <string name="error_termux_service_unsupported_execution_command_shell_create_mode">Unsupported execution command shell create mode to TermuxService: `%1$s`</string>
@@ -144,42 +144,440 @@
     <string name="title_activity_termux_styling">&TERMUX_APP_NAME; Styling</string>
     <string name="title_activity_extra_keys_editor">Extra Keys Editor</string>
 
+    <!-- Common UI -->
+    <string name="common_close">Close</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_save">Save</string>
+    <string name="common_clear">Clear</string>
+    <string name="common_back">Back</string>
+    <string name="common_reset">Reset</string>
+    <string name="common_reset_to_defaults">Reset to Defaults</string>
+    <string name="common_create">Create</string>
+    <string name="common_ok_got_it">OK</string>
+    <string name="common_more">More</string>
+    <string name="common_enable">Enable</string>
+    <string name="common_open">Open</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_paste">Paste</string>
+    <string name="common_share">Share</string>
+    <string name="common_insert">Insert</string>
+    <string name="common_error">Error</string>
+
+    <!-- Session Drawer & Dialogs -->
+    <string name="session_default_title">Session %1$d</string>
+    <string name="session_fallback_title">Terminal Session</string>
+    <string name="session_status_running">RUNNING</string>
+    <string name="session_status_exited">EXITED</string>
+    <string name="session_exit_ok">exit</string>
+    <string name="session_exit_error">err %1$d</string>
+    <string name="session_options_cd">Session options for %1$s</string>
+    <string name="session_drawer_empty">No active sessions</string>
+    <string name="session_rename_title">Rename Session</string>
+    <string name="session_rename_placeholder">e.g. SSH Server, Dev, Build</string>
+    <string name="session_close_title">Close Session</string>
+    <string name="session_close_confirm_title">Close This Session?</string>
+    <string name="session_close_confirm_body">This session is still running. Closing it will force-stop all running processes (SIGKILL).</string>
+
+    <!-- Terminal Context Sheet & Floating Pills -->
+    <string name="terminal_context_select_url">URLs</string>
+    <string name="terminal_context_transcript">Transcript</string>
+    <string name="terminal_context_reset">Reset</string>
+    <string name="terminal_context_section_text_autofill">Text &amp; Autofill</string>
+    <string name="terminal_context_share_selected">Share Selected Text</string>
+    <string name="terminal_context_autofill_username">Autofill Username</string>
+    <string name="terminal_context_autofill_password">Autofill Password</string>
+    <string name="terminal_context_section_session">Session Controls</string>
+    <string name="terminal_context_keep_screen_on">Keep Screen On</string>
+    <string name="terminal_context_kill_process">Kill Process</string>
+    <string name="terminal_context_kill_process_pid">Kill Process (PID %1$d)</string>
+    <string name="terminal_pill_join">Join</string>
+    <string name="terminal_pill_line">Line</string>
+    <string name="terminal_pill_block">Block</string>
+    <string name="terminal_pill_block_active">Block ✓</string>
+    <string name="terminal_pill_close_link_cd">Close Link</string>
+    <string name="terminal_pill_copy_path">Copy Path</string>
+    <string name="terminal_pill_select_text">Select Text</string>
+    <string name="terminal_link_file_copied">file:// link copied to clipboard</string>
+    <string name="terminal_share_link_label">Link</string>
+    <string name="terminal_share_path_label">Path</string>
+    <string name="terminal_share_link_title">Share Link</string>
+    <string name="terminal_share_path_title">Share Path</string>
+
+    <!-- Terminal Action Dialogs -->
+    <string name="dialog_urls_title">Terminal URLs</string>
+    <string name="dialog_urls_subtitle_hint">Tap to copy, long-press or tap icon to open</string>
+    <string name="dialog_urls_empty">No URLs found in the current session transcript.</string>
+    <string name="dialog_urls_open_cd">Open URL</string>
+    <string name="dialog_urls_share_cd">Share URL</string>
+    <string name="dialog_kill_process_title">Kill Session Process?</string>
+    <string name="dialog_kill_process_subtitle_pid">%1$s • PID %2$d</string>
+    <string name="dialog_kill_process_body">The active terminal session and all running processes inside it will be terminated.</string>
+    <string name="dialog_kill_process_confirm">Kill</string>
+    <string name="dialog_create_session_title">New Named Session</string>
+    <string name="dialog_create_session_placeholder">e.g. Build Server, SSH Prod</string>
+    <string name="dialog_create_session_failsafe">Failsafe</string>
+    <string name="dialog_report_issue_title">Report Issue</string>
+    <string name="dialog_report_issue_body">Include Termux debug info and package/plugin status in the report?</string>
+    <string name="dialog_report_without_debug">Without Debug</string>
+    <string name="dialog_report_include_debug">Include</string>
+    <string name="dialog_max_sessions_title">Session Limit Reached</string>
+    <string name="dialog_max_sessions_subtitle">Maximum %1$d active sessions</string>
+    <string name="dialog_max_sessions_body">Close an unused or exited session from the drawer before creating a new one.</string>
+
+    <!-- Split Window & Presets -->
+    <string name="split_picker_title">Split Window</string>
+    <string name="split_pane_settings_cd">Pane Settings</string>
+    <string name="split_action_single">Single</string>
+    <string name="split_action_cycle">Switch Pane</string>
+    <string name="split_action_close_pane">Close Pane</string>
+    <string name="split_action_customize_layouts">Customize Layouts (Max %1$d)</string>
+    <string name="split_zone_cd">Zone %1$s %2$d</string>
+    <string name="split_pane_maximize_cd">Maximize pane</string>
+    <string name="split_pane_close_cd">Close pane</string>
+    <string name="split_pane_drop_to_swap">Drop to swap</string>
+    <string name="split_preset_single">Single</string>
+    <string name="split_preset_2_v">2 Stacked</string>
+    <string name="split_preset_2_h">2 Side-by-Side</string>
+    <string name="split_preset_2_top_big">2 Top Focus</string>
+    <string name="split_preset_2_left_big">2 Left Focus</string>
+    <string name="split_preset_3_top">3 Top Wide</string>
+    <string name="split_preset_3_bottom">3 Bottom Wide</string>
+    <string name="split_preset_3_left">3 Left Wide</string>
+    <string name="split_preset_3_right">3 Right Wide</string>
+    <string name="split_preset_3_rows">3 Equal Rows</string>
+    <string name="split_preset_3_cols">3 Equal Columns</string>
+    <string name="split_preset_4_grid">4 Grid 2×2</string>
+
+    <!-- Settings UI -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_terminal_controls">Terminal &amp; Controls</string>
+    <string name="settings_section_info_help">Info &amp; Help</string>
+    <string name="settings_section_recovery">Recovery</string>
+    <string name="settings_appearance_title">Appearance &amp; Terminal</string>
+    <string name="settings_styling_title">Theme &amp; Font</string>
+    <string name="settings_keyboard_title">Keyboard &amp; Keys</string>
+    <string name="settings_extra_keys_title">Extra Keys</string>
+    <string name="settings_split_pane_title">Multi-Window &amp; Panes</string>
+    <string name="settings_gestures_title">Gestures &amp; Touch</string>
+    <string name="settings_diagnostics_title">Diagnostics &amp; Notifications</string>
+    <string name="settings_help_title">Help &amp; Documentation</string>
+    <string name="settings_system_report_title">System Report</string>
+    <string name="settings_about_title">About Termux</string>
+    <string name="settings_about_version">Version %1$s</string>
+    <string name="settings_donate_title">Donate &amp; Community</string>
+
+    <string name="settings_section_appearance_cursor">Display &amp; Cursor</string>
+    <string name="settings_section_terminal_behavior">Terminal Behavior</string>
+    <string name="settings_cursor_style">Cursor Style</string>
+    <string name="settings_cursor_blink">Cursor Blink</string>
+    <string name="settings_app_theme">App Theme</string>
+    <string name="settings_fullscreen">Fullscreen Mode</string>
+    <string name="settings_keep_screen_on">Keep Screen On</string>
+    <string name="settings_margin_adjustment">Terminal Margin Adjustment</string>
+    <string name="settings_margin_adjustment_desc">Adjust bottom margin so the keyboard does not cover Extra Keys</string>
+    <string name="settings_bell_behavior">Bell Behavior</string>
+    <string name="settings_transcript_rows">Scrollback History</string>
+    <string name="settings_open_url_on_tap">Open URL on Tap</string>
+    <string name="settings_reset_appearance">Reset Appearance &amp; Terminal</string>
+
+    <string name="settings_section_virtual_keyboard">Virtual Keyboard</string>
+    <string name="settings_section_hardware_shortcuts">Hardware Keys &amp; Shortcuts</string>
+    <string name="settings_enable_soft_keyboard">Enable Soft Keyboard</string>
+    <string name="settings_only_without_hardware_keyboard">Only Without Hardware Keyboard</string>
+    <string name="settings_hide_keyboard_startup">Hide Keyboard on Startup</string>
+    <string name="settings_char_based_input">Character-Based Input</string>
+    <string name="settings_char_based_input_desc">Send characters directly without IME buffering (useful for TUI/Vim)</string>
+    <string name="settings_keyboard_toggle_behavior">Keyboard Toggle Behavior</string>
+    <string name="settings_back_key">Back Key</string>
+    <string name="settings_volume_keys">Volume Keys</string>
+    <string name="settings_disable_hw_shortcuts">Disable Hardware Shortcuts</string>
+    <string name="settings_disable_hw_shortcuts_desc">Let terminal apps handle Ctrl+Alt shortcuts directly</string>
+    <string name="settings_ctrl_space_workaround">Ctrl+Space Workaround</string>
+    <string name="settings_ctrl_space_workaround_desc">Fix NUL character input from Ctrl+Space on some keyboards</string>
+    <string name="settings_reset_keyboard">Reset Keyboard &amp; Keys</string>
+
+    <string name="settings_section_tap_actions">Terminal Tap Actions</string>
+    <string name="settings_section_response_nav">Response &amp; Navigation</string>
+    <string name="settings_section_mouse_sim">Mouse Simulation (TUI)</string>
+    <string name="settings_section_tui_scroll">Scroll &amp; Navigation (TUI)</string>
+    <string name="settings_single_tap">Single Tap</string>
+    <string name="settings_double_tap">Double Tap</string>
+    <string name="settings_triple_tap">Triple Tap</string>
+    <string name="settings_two_finger_tap">Two-Finger Tap</string>
+    <string name="settings_tap_response">Tap Response</string>
+    <string name="settings_pinch_zoom">Pinch-to-Zoom</string>
+    <string name="settings_two_finger_scroll">Two-Finger Scroll</string>
+    <string name="settings_gesture_haptics">Gesture Haptic Feedback</string>
+    <string name="settings_touch_mouse">Touch Mouse Simulation</string>
+    <string name="settings_touch_mouse_desc">Send taps as mouse clicks in TUI apps such as nvim, tmux, or htop</string>
+    <string name="settings_mouse_one_finger_tap">One-Finger Tap (Mouse)</string>
+    <string name="settings_mouse_two_finger_tap">Two-Finger Tap (Mouse)</string>
+    <string name="settings_mouse_two_finger_anchor">Two-Finger Click Anchor</string>
+    <string name="settings_tui_one_finger_scroll">One-Finger Scroll (TUI)</string>
+    <string name="settings_tui_two_finger_scroll">Two-Finger Scroll (TUI)</string>
+    <string name="settings_tui_scroll_speed">TUI Scroll Speed</string>
+    <string name="settings_tui_scroll_invert">Invert TUI Scroll Direction</string>
+    <string name="settings_reset_gestures">Reset Gestures</string>
+
+    <string name="settings_section_logging">Logging</string>
+    <string name="settings_section_notifications">Notifications &amp; Toasts</string>
+    <string name="settings_log_level">Log Level</string>
+    <string name="settings_log_level_picker_title">Select Log Level</string>
+    <string name="settings_key_logging">Log Terminal Key Input</string>
+    <string name="settings_key_logging_desc">Record keyboard &amp; IME events to logcat for debugging</string>
+    <string name="settings_plugin_error_notif">Plugin Error Notifications</string>
+    <string name="settings_crash_report_notif">Crash Report Notifications</string>
+    <string name="settings_hide_session_toast">Hide Session Switch Toast</string>
+    <string name="settings_reset_diagnostics">Reset Diagnostics &amp; Notifications</string>
+
+    <string name="settings_section_split_toolbar">Split Pane Toolbar</string>
+    <string name="settings_section_pane_interaction">Pane Interaction</string>
+    <string name="settings_toolbar_visibility">Toolbar Visibility</string>
+    <string name="settings_toolbar_style">Toolbar Style</string>
+    <string name="settings_drag_swap">Drag &amp; Drop Swap</string>
+    <string name="settings_drag_swap_desc">Drag the pane handle (⋮⋮) onto another pane to swap</string>
+    <string name="settings_snap_picker_layouts">Snap Picker Layouts</string>
+    <string name="settings_snap_picker_count">%1$d / %2$d selected</string>
+    <string name="settings_reset_split_pane">Reset Pane Settings</string>
+
+    <!-- Settings Picker Options -->
+    <string name="opt_cursor_bar">Bar</string>
+    <string name="opt_cursor_block">Block</string>
+    <string name="opt_cursor_underline">Underline</string>
+    <string name="opt_blink_off">Off (Static)</string>
+    <string name="opt_blink_fast">Fast (300ms)</string>
+    <string name="opt_blink_normal">Normal (500ms)</string>
+    <string name="opt_blink_slow">Slow (800ms)</string>
+    <string name="opt_blink_custom">Custom (%1$dms)</string>
+    <string name="opt_theme_system">Follow System</string>
+    <string name="opt_theme_dark">Dark</string>
+    <string name="opt_theme_light">Light</string>
+    <string name="opt_bell_vibrate">Vibrate</string>
+    <string name="opt_bell_beep">Beep</string>
+    <string name="opt_bell_ignore">Ignore</string>
+    <string name="opt_rows_2000">2,000 lines</string>
+    <string name="opt_rows_5000">5,000 lines</string>
+    <string name="opt_rows_10000">10,000 lines</string>
+    <string name="opt_rows_25000">25,000 lines</string>
+    <string name="opt_rows_50000">50,000 lines</string>
+    <string name="opt_rows_custom">%1$d lines</string>
+
+    <string name="opt_kbd_toggle_show_hide">Show / Hide</string>
+    <string name="opt_kbd_toggle_show_hide_desc">Toggle visibility without disabling soft keyboard</string>
+    <string name="opt_kbd_toggle_enable_disable">Enable / Disable</string>
+    <string name="opt_kbd_toggle_enable_disable_desc">Disable virtual keyboard trigger when toggled off</string>
+    <string name="opt_back_close">Back / Close</string>
+    <string name="opt_back_close_desc">Close overlay, selection, drawer, or app</string>
+    <string name="opt_back_escape">Send Escape</string>
+    <string name="opt_back_escape_desc">Send ESC to terminal (useful in Vim)</string>
+    <string name="opt_vol_virtual">Terminal Control</string>
+    <string name="opt_vol_virtual_desc">Volume Up = Ctrl, Volume Down = function keys</string>
+    <string name="opt_vol_system">System Volume</string>
+    <string name="opt_vol_system_desc">Keep standard media/system volume behavior</string>
+
+    <string name="opt_gesture_show_keyboard">Show Keyboard</string>
+    <string name="opt_gesture_select_word">Select Word</string>
+    <string name="opt_gesture_select_line">Select Line</string>
+    <string name="opt_gesture_paste">Paste</string>
+    <string name="opt_gesture_context_menu">Terminal Context Menu</string>
+    <string name="opt_gesture_toggle_toolbar">Toggle Extra Keys</string>
+    <string name="opt_gesture_reset_zoom">Reset Zoom</string>
+    <string name="opt_gesture_none">None</string>
+
+    <string name="opt_tap_balanced">Balanced (~200ms)</string>
+    <string name="opt_tap_balanced_desc">Brief delay to detect double/triple tap cleanly; mouse-tracking apps stay 0ms</string>
+    <string name="opt_tap_instant">Instant (0ms)</string>
+    <string name="opt_tap_instant_desc">Trigger single tap immediately; multi-tap may trigger single tap first</string>
+
+    <string name="opt_mouse_left_click">Left Click</string>
+    <string name="opt_mouse_right_click">Right Click</string>
+    <string name="opt_mouse_middle_click">Middle Click</string>
+    <string name="opt_mouse_shell_gesture">Follow Shell Gesture</string>
+    <string name="opt_mouse_none">None</string>
+    <string name="opt_mouse_anchor_primary">First Finger Position</string>
+    <string name="opt_mouse_anchor_midpoint">Midpoint</string>
+
+    <string name="opt_tui_1f_auto">Auto (Mouse Wheel / Arrows)</string>
+    <string name="opt_tui_1f_auto_desc">Send wheel when mouse tracking is active, or arrow keys in alternate screen</string>
+    <string name="opt_tui_1f_arrows">Always Up/Down Arrows</string>
+    <string name="opt_tui_1f_arrows_desc">One-finger drag always sends Up/Down arrows in TUI</string>
+    <string name="opt_tui_1f_page">Page (PageUp / PageDown)</string>
+    <string name="opt_tui_1f_page_desc">Scroll by page in less, man, vim, htop, or tmux</string>
+    <string name="opt_tui_1f_history">Force Terminal History</string>
+    <string name="opt_tui_1f_history_desc">Ignore mouse wheel in regular shell so scrollback stays active</string>
+
+    <string name="opt_tui_2f_auto">Auto (Wheel / Page / History)</string>
+    <string name="opt_tui_2f_auto_desc">Scroll history in shell, wheel during mouse tracking, PageUp/Down in TUI</string>
+    <string name="opt_tui_2f_page">Page (PageUp / PageDown)</string>
+    <string name="opt_tui_2f_page_desc">Always send PageUp/PageDown in TUI</string>
+    <string name="opt_tui_2f_arrows">Up/Down Arrows</string>
+    <string name="opt_tui_2f_arrows_desc">Send Up/Down arrow keys on two-finger drag in TUI</string>
+    <string name="opt_tui_2f_history">Terminal History</string>
+    <string name="opt_tui_2f_history_desc">Always scroll main terminal scrollback when available</string>
+
+    <string name="opt_tui_speed_slow">Slow (0.6×)</string>
+    <string name="opt_tui_speed_normal">Normal (1.0×)</string>
+    <string name="opt_tui_speed_fast">Fast (1.65×)</string>
+
+    <string name="opt_split_vis_always">Always Visible</string>
+    <string name="opt_split_vis_auto_hide">Auto-Hide (2.5s)</string>
+    <string name="opt_split_vis_auto_hide_desc">Shows on pane switch or top-edge tap</string>
+    <string name="opt_split_vis_hidden">Hidden</string>
+    <string name="opt_split_vis_hidden_desc">Only shows active pane border</string>
+
+    <string name="opt_split_style_solid">Solid</string>
+    <string name="opt_split_style_compact">Compact</string>
+    <string name="opt_split_style_compact_desc">Thinner 18dp bar with smaller buttons</string>
+    <string name="opt_split_style_transparent">Floating (Transparent)</string>
+    <string name="opt_split_style_transparent_desc">Floating mini pill without taking terminal rows</string>
+
+    <string name="opt_log_desc_0">Disable all app logging</string>
+    <string name="opt_log_desc_1">Critical errors and fatal failures only</string>
+    <string name="opt_log_desc_2">Errors and important warnings</string>
+    <string name="opt_log_desc_3">Errors, warnings, and normal flow</string>
+    <string name="opt_log_desc_4">Detailed logs for debugging</string>
+    <string name="opt_log_desc_5">Most verbose logs including internal traces</string>
+
+    <!-- Styling Screen -->
+    <string name="styling_title">Theme &amp; Font</string>
+    <string name="styling_subtitle_counts">%1$d themes • %2$d fonts</string>
+    <string name="styling_reset_cd">Reset to defaults</string>
+    <string name="styling_search_colors_placeholder">Search color themes…</string>
+    <string name="styling_search_fonts_placeholder">Search terminal fonts…</string>
+    <string name="styling_empty_colors">No matching color themes</string>
+    <string name="styling_empty_fonts">No matching fonts</string>
+    <string name="styling_tab_colors">Colors (%1$d)</string>
+    <string name="styling_tab_fonts">Fonts (%1$d)</string>
+    <string name="styling_clear_search_cd">Clear search</string>
+    <string name="styling_filter_all">All</string>
+    <string name="styling_filter_dark">Dark</string>
+    <string name="styling_filter_light">Light</string>
+    <string name="styling_badge_dark">DARK</string>
+    <string name="styling_badge_light">LIGHT</string>
+    <string name="styling_license_cd">License</string>
+    <string name="styling_active_cd">Active</string>
+    <string name="styling_custom_color">Custom</string>
+    <string name="styling_custom_font">Custom Font</string>
+    <string name="styling_custom_color_file">Custom (colors.properties)</string>
+    <string name="styling_custom_font_file">Custom (font.ttf)</string>
+    <string name="styling_default_color_label">Default (OLED Black)</string>
+    <string name="styling_default_font_label">Default (JetBrains Mono Nerd)</string>
+    <string name="styling_default_font_badge">Built-in • Regular • v3.5.1</string>
+    <string name="styling_reset_dialog_title">Reset to Default</string>
+    <string name="styling_reset_colors_title">Reset Color Theme</string>
+    <string name="styling_reset_colors_target">OLED Black</string>
+    <string name="styling_reset_font_title">Reset Terminal Font</string>
+    <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
+    <string name="styling_reset_both_title">Reset Colors &amp; Font</string>
+    <string name="styling_error_apply_color">Failed to apply color theme: %1$s</string>
+    <string name="styling_error_apply_font">Failed to apply font: %1$s</string>
+    <string name="styling_error_load">Failed to load themes &amp; fonts: %1$s</string>
+    <string name="styling_error_search">Failed to search themes: %1$s</string>
+    <string name="styling_error_reset_color">Failed to reset color theme: %1$s</string>
+    <string name="styling_error_reset_font">Failed to reset font: %1$s</string>
+
     <!-- Extra Keys Editor -->
-    <string name="extra_keys_settings_title">Editor Extra Keys</string>
-    <string name="extra_keys_settings_subtitle">Atur layout tombol, F1–F12, &amp; makro kombinasi</string>
-    <string name="extra_keys_editor_subtitle">Tahan untuk geser • Tap untuk edit</string>
-    <string name="extra_keys_editor_save">Simpan</string>
-    <string name="extra_keys_editor_saving">Menyimpan…</string>
+    <string name="extra_keys_settings_title">Extra Keys Editor</string>
+    <string name="extra_keys_editor_subtitle">Hold to drag • Tap to edit</string>
+    <string name="extra_keys_editor_save">Save</string>
+    <string name="extra_keys_editor_saving">Saving…</string>
     <string name="extra_keys_editor_reset_default">Reset Default</string>
-    <string name="extra_keys_editor_add_row">Baris</string>
-    <string name="extra_keys_editor_presets">Preset</string>
-    <string name="extra_keys_editor_style_label">Gaya:</string>
-    <string name="extra_keys_editor_trash_drop">Lepas di sini untuk hapus tombol</string>
-    <string name="extra_keys_editor_empty_row">Baris kosong — drag atau pilih tombol di bawah</string>
-    <string name="extra_keys_editor_saved_message">Extra keys disimpan ke termux.properties</string>
-    <string name="extra_keys_editor_catalog_title">Tambah Tombol</string>
-    <string name="extra_keys_editor_catalog_hint">Tap untuk tambah • Tahan &amp; seret ke slot</string>
-    <string name="extra_keys_editor_macro_title">Edit Tombol &amp; Makro</string>
-    <string name="extra_keys_editor_tap_section">Aksi Tap</string>
-    <string name="extra_keys_editor_swipe_section">Aksi Swipe-Up (Popup)</string>
-    <string name="extra_keys_editor_swipe_enable">Aktifkan makro swipe-up</string>
-    <string name="extra_keys_editor_mode_single">1 Tombol</string>
-    <string name="extra_keys_editor_mode_macro">Macro Multi-Tombol</string>
-    <string name="extra_keys_editor_key_or_macro">Nilai Key / Macro</string>
-    <string name="extra_keys_editor_display_label">Label Tombol (Opsional)</string>
-    <string name="extra_keys_editor_shell_command">Perintah Shell (ke macro)</string>
-    <string name="extra_keys_editor_convert_command">Ubah</string>
-    <string name="extra_keys_editor_swipe_presets">Preset Kombinasi</string>
+    <string name="extra_keys_editor_add_row">Row</string>
+    <string name="extra_keys_editor_presets">Presets</string>
+    <string name="extra_keys_editor_style_label">Style:</string>
+    <string name="extra_keys_editor_trash_drop">Drop here to remove key</string>
+    <string name="extra_keys_editor_empty_row">Empty row — drag or pick keys below</string>
+    <string name="extra_keys_editor_saved_message">Extra keys saved to termux.properties</string>
+    <string name="extra_keys_editor_catalog_title">Add Keys</string>
+    <string name="extra_keys_editor_catalog_hint">Tap to add • Hold &amp; drag to slot</string>
+    <string name="extra_keys_editor_macro_title">Edit Key &amp; Macro</string>
+    <string name="extra_keys_editor_tap_section">Tap Action</string>
+    <string name="extra_keys_editor_swipe_section">Swipe-Up Action (Popup)</string>
+    <string name="extra_keys_editor_swipe_enable">Enable swipe-up macro</string>
+    <string name="extra_keys_editor_mode_single">Single Key</string>
+    <string name="extra_keys_editor_mode_macro">Multi-Key Macro</string>
+    <string name="extra_keys_editor_key_or_macro">Key / Macro Value</string>
+    <string name="extra_keys_editor_display_label">Display Label (Optional)</string>
+    <string name="extra_keys_editor_shell_command">Shell Command (to macro)</string>
+    <string name="extra_keys_editor_convert_command">Convert</string>
+    <string name="extra_keys_editor_swipe_presets">Combo Presets</string>
     <string name="extra_keys_editor_custom_button">Custom</string>
-    <string name="extra_keys_editor_apply">Terapkan</string>
-    <string name="extra_keys_editor_cancel">Batal</string>
-    <string name="extra_keys_editor_duplicate">Duplikat</string>
-    <string name="extra_keys_editor_delete">Hapus</string>
-    <string name="extra_keys_editor_warning_dismiss">Tutup</string>
-    <string name="extra_keys_editor_inspector_hint">Tap tombol di grid untuk inspeksi &amp; atur makro</string>
-    <string name="extra_keys_editor_custom_key_title">Tambah Tombol / Makro Custom</string>
-    <string name="extra_keys_editor_row_label">Baris %1$d</string>
-    <string name="extra_keys_editor_remove_row">Hapus Baris</string>
+    <string name="extra_keys_editor_apply">Apply</string>
+    <string name="extra_keys_editor_cancel">Cancel</string>
+    <string name="extra_keys_editor_duplicate">Duplicate</string>
+    <string name="extra_keys_editor_delete">Delete</string>
+    <string name="extra_keys_editor_warning_dismiss">Close</string>
+    <string name="extra_keys_editor_inspector_hint">Tap a key in the grid to edit or set swipe-up macro</string>
+    <string name="extra_keys_editor_custom_key_title">Add Custom Key / Macro</string>
+    <string name="extra_keys_editor_row_label">Row %1$d</string>
+    <string name="extra_keys_editor_remove_row">Remove Row</string>
+
+    <string name="extra_keys_tab_presets">Presets</string>
+    <string name="extra_keys_tab_keys">Pick Keys</string>
+    <string name="extra_keys_tab_manual">Manual</string>
+    <string name="extra_keys_target_tap">Tap</string>
+    <string name="extra_keys_target_swipe">Swipe-Up</string>
+    <string name="extra_keys_swipe_disabled">Swipe-Up disabled</string>
+    <string name="extra_keys_no_keys_selected">No keys selected</string>
+    <string name="extra_keys_pick_partner_key">Pick 1 key after %1$s</string>
+    <string name="extra_keys_remove_token_cd">Remove %1$s</string>
+    <string name="extra_keys_popular">Popular</string>
+    <string name="extra_keys_manual_macro_hint">e.g. CTRL c, PASTE ENTER, CTRL b d</string>
+    <string name="extra_keys_manual_key_hint">e.g. ESC, F1, CTRL, PASTE, |</string>
+    <string name="extra_keys_manual_display_hint">e.g. ^C, detach, ⎘↵, :wq</string>
+    <string name="extra_keys_move_left_cd">Move left</string>
+    <string name="extra_keys_move_right_cd">Move right</string>
+    <string name="extra_keys_edit_macro_cd">Edit key &amp; swipe-up macro</string>
+    <string name="extra_keys_search_keys_cd">Search keys</string>
+    <string name="extra_keys_search_keys_placeholder">Search keys (F1, CTRL, tmux, pipe…)</string>
+
+    <string name="extra_keys_cat_modifiers">Controls</string>
+    <string name="extra_keys_cat_navigation">Navigation</string>
+    <string name="extra_keys_cat_function">F1–F12</string>
+    <string name="extra_keys_cat_termux">Termux</string>
+    <string name="extra_keys_cat_macros">Macros</string>
+    <string name="extra_keys_cat_symbols">Symbols</string>
+
+    <string name="extra_keys_preset_group_shell">Control &amp; Navigation</string>
+    <string name="extra_keys_preset_group_tmux">Tmux</string>
+    <string name="extra_keys_preset_group_editor">Vim &amp; Nano</string>
+    <string name="extra_keys_preset_group_commands">Actions &amp; Commands</string>
+
+    <string name="extra_keys_builder_group_modifiers">Modifiers &amp; Controls</string>
+    <string name="extra_keys_builder_group_termux">Termux Actions</string>
+    <string name="extra_keys_builder_group_function">F1–F12</string>
+    <string name="extra_keys_builder_group_navigation">Navigation</string>
+    <string name="extra_keys_builder_group_letters">Letters a–z</string>
+    <string name="extra_keys_builder_group_symbols">Symbols</string>
+
+    <string name="extra_keys_style_default">Default</string>
+    <string name="extra_keys_style_default_desc">Standard Termux symbol &amp; text mix</string>
+    <string name="extra_keys_style_arrows_all">Arrows All</string>
+    <string name="extra_keys_style_arrows_all_desc">Use arrow/symbol icons for all special keys</string>
+    <string name="extra_keys_style_arrows_only">Arrows Only</string>
+    <string name="extra_keys_style_arrows_only_desc">Use icons for arrow keys only</string>
+    <string name="extra_keys_style_all">All Symbols</string>
+    <string name="extra_keys_style_all_desc">Full ISO symbols &amp; arrows</string>
+    <string name="extra_keys_style_none">Text Only</string>
+    <string name="extra_keys_style_none_desc">Show all keys as plain text</string>
+
+    <string name="extra_keys_layout_default_title">Default Termux</string>
+    <string name="extra_keys_layout_default_sub">Standard 2-row Termux layout</string>
+    <string name="extra_keys_layout_dev_title">Coding &amp; Tmux</string>
+    <string name="extra_keys_layout_dev_sub">Ctrl, /, |, ~, and swipe-up macro shortcuts</string>
+    <string name="extra_keys_layout_fn_title">Keyboard + F1–F12</string>
+    <string name="extra_keys_layout_fn_sub">3 rows with F1–F12 for htop, mc, gdb</string>
+    <string name="extra_keys_layout_compact_title">Compact 1-Row</string>
+    <string name="extra_keys_layout_compact_sub">Single compact row of essential keys</string>
+    <string name="extra_keys_layout_macros_title">Combos &amp; Macros</string>
+    <string name="extra_keys_layout_macros_sub">Ready-to-use macro row (^C, ^Z, :wq, tmux, Paste+↵)</string>
+
+    <string name="extra_keys_error_empty_value">Key or macro value cannot be empty</string>
+    <string name="extra_keys_error_dangling_modifier">Trailing modifier (%1$s) requires a paired key (e.g. CTRL c, CTRL F2), or switch to Single Key</string>
+    <string name="extra_keys_error_min_one_row">At least 1 row of keys is required before saving</string>
+    <string name="extra_keys_error_load">Failed to load extra keys configuration</string>
+    <string name="extra_keys_error_save">Failed to save extra keys configuration</string>
+    <string name="extra_keys_warning_invalid_config">Previous extra-keys configuration was invalid (%1$s); showing default layout.</string>
 
     <!-- Termux App Preferences -->
     <string name="termux_preferences_title">&TERMUX_APP_NAME;</string>

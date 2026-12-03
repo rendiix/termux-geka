@@ -2069,7 +2069,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private String resolveSessionDisplayTitle(@Nullable TerminalSession session, int fallbackIndex) {
-        if (session == null) return "Sesi " + fallbackIndex;
+        if (session == null) return getString(R.string.session_default_title, fallbackIndex);
         String explicitTitle = session.getExplicitTitle();
         if (explicitTitle != null && !explicitTitle.trim().isEmpty()) {
             return explicitTitle.trim();
@@ -2081,7 +2081,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (title != null && !title.trim().isEmpty()) {
             return title.trim();
         }
-        return "Session " + fallbackIndex;
+        return getString(R.string.session_default_title, fallbackIndex);
     }
 
     public TermuxAppSharedPreferences getPreferences() {

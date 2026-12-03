@@ -45,7 +45,7 @@ object ExtraKeysConfigSerializer {
                     TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS,
                     styleId
                 ),
-                warningMessage = "Konfigurasi extra-keys sebelumnya tidak valid (${e.message ?: "parse error"}), menampilkan layout default."
+                warningMessage = "Previous extra-keys configuration was invalid (${e.message ?: "parse error"}); showing default layout."
             )
         }
     }

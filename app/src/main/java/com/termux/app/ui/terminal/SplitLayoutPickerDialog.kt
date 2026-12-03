@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.terminal.split.SplitLayoutPreset
 import com.termux.app.ui.components.ExpressiveDialogSurface
 import com.termux.app.ui.components.StatusPill
@@ -107,7 +109,7 @@ fun SplitLayoutPickerDialog(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Atur Split Window",
+                            text = stringResource(R.string.split_picker_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -115,7 +117,7 @@ fun SplitLayoutPickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Pilih posisi zona untuk: $sessionTitle",
+                            text = sessionTitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -144,7 +146,7 @@ fun SplitLayoutPickerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
-                                contentDescription = "Pengaturan Pane",
+                                contentDescription = stringResource(R.string.split_pane_settings_cd),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -176,7 +178,7 @@ fun SplitLayoutPickerDialog(
                                     .height(34.dp)
                             ) {
                                 Text(
-                                    text = "1 Layar",
+                                    text = stringResource(R.string.split_action_single),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -196,7 +198,7 @@ fun SplitLayoutPickerDialog(
                                     .height(34.dp)
                             ) {
                                 Text(
-                                    text = "Pindah Panel",
+                                    text = stringResource(R.string.split_action_cycle),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -216,7 +218,7 @@ fun SplitLayoutPickerDialog(
                                     .height(34.dp)
                             ) {
                                 Text(
-                                    text = "Tutup Panel",
+                                    text = stringResource(R.string.split_action_close_pane),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -293,13 +295,13 @@ fun SplitLayoutPickerDialog(
                                 onOpenPaneSettings()
                             }
                         ) {
-                            Text(text = "Atur Layout (Maks 6)")
+                            Text(text = stringResource(R.string.split_action_customize_layouts, SplitLayoutPreset.MAX_ENABLED_PRESETS))
                         }
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))
                     }
                     TextButton(onClick = onDismiss) {
-                        Text(text = "Tutup")
+                        Text(text = stringResource(R.string.common_close))
                     }
                 }
             }
@@ -332,7 +334,7 @@ private fun SnapPresetCard(
         Spacer(modifier = Modifier.height(5.dp))
 
         Text(
-            text = preset.label,
+            text = stringResource(preset.labelRes),
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
@@ -485,11 +487,12 @@ private fun SnapZoneTile(
 ) {
     val haptic = LocalHapticFeedback.current
     val zoneNumber = slotIndex + 1
+    val zoneContentDesc = stringResource(R.string.split_zone_cd, preset.id, zoneNumber)
 
     val clickableModifier = if (onClick != null) {
         modifier
             .semantics {
-                contentDescription = "Zona ${preset.id} $zoneNumber"
+                contentDescription = zoneContentDesc
             }
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

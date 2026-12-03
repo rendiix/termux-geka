@@ -92,29 +92,29 @@ class TerminalOverlayUiTest {
             }
         }
 
-        composeRule.onNodeWithText("Salin").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Tempel").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("1 Baris").assertIsDisplayed().performClick()
-        composeRule.onAllNodesWithText("Gabung").assertCountEquals(0)
+        composeRule.onNodeWithText("Copy").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Paste").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Line").assertIsDisplayed().performClick()
+        composeRule.onAllNodesWithText("Join").assertCountEquals(0)
         assertEquals(1, copyCount)
         assertEquals(1, pasteCount)
         assertEquals(1, selectLineCount)
 
         // Toggle block mode & enable multiline
-        composeRule.onNodeWithText("Blok").performClick()
+        composeRule.onNodeWithText("Block").performClick()
         selectionState = selectionState.copy(isMultiLine = true)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Blok ✓").assertIsDisplayed()
-        composeRule.onNodeWithText("Gabung").assertIsDisplayed().performClick()
-        composeRule.onNodeWithContentDescription("Lainnya").performClick()
+        composeRule.onNodeWithText("Block ✓").assertIsDisplayed()
+        composeRule.onNodeWithText("Join").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("More").performClick()
         assertEquals(1, joinCount)
         assertEquals(1, moreCount)
 
         // Hidden while handle dragged
         selectionState = selectionState.copy(hiddenForDrag = true)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Salin").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy").assertCountEquals(0)
     }
 
     @Test
@@ -150,8 +150,8 @@ class TerminalOverlayUiTest {
         }
 
         composeRule.onNodeWithText("URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Buka").performClick()
-        composeRule.onNodeWithText("Pilih Teks").performClick()
+        composeRule.onNodeWithText("Open").performClick()
+        composeRule.onNodeWithText("Select Text").performClick()
         assertEquals("https://termux.dev/docs", openedUrl)
         assertEquals(1, selectTextClicks)
 
@@ -165,9 +165,9 @@ class TerminalOverlayUiTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("PATH").assertIsDisplayed()
-        composeRule.onNodeWithText("Sisipkan").performClick()
-        composeRule.onNodeWithText("Salin Path").performClick()
-        composeRule.onAllNodesWithText("Pilih Teks").assertCountEquals(0)
+        composeRule.onNodeWithText("Insert").performClick()
+        composeRule.onNodeWithText("Copy Path").performClick()
+        composeRule.onAllNodesWithText("Select Text").assertCountEquals(0)
         assertEquals("/data/data/com.termux/files/home/test_font.sh", insertedPath)
         assertEquals("/data/data/com.termux/files/home/test_font.sh", copiedTarget)
     }
@@ -210,19 +210,19 @@ class TerminalOverlayUiTest {
 
         composeRule.onNodeWithText("PID 4321").assertIsDisplayed()
         // Duplicated app navigation items must NOT appear in Context Sheet
-        composeRule.onAllNodesWithText("Gaya").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Style").assertCountEquals(0)
         composeRule.onAllNodesWithText("Extra Keys").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Pengaturan").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Bantuan & Dokumentasi").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Settings").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Help & Documentation").assertCountEquals(0)
 
-        composeRule.onNodeWithText("Pilih URL").performClick()
+        composeRule.onNodeWithText("URLs").performClick()
         composeRule.onNodeWithText("Reset").performClick()
-        composeRule.onNodeWithText("Bagikan Teks Terpilih").performScrollTo().performClick()
-        composeRule.onNodeWithText("Layar Tetap Menyala").performScrollTo().performClick()
+        composeRule.onNodeWithText("Share Selected Text").performScrollTo().performClick()
+        composeRule.onNodeWithText("Keep Screen On").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(sheetState.keepScreenOn)
 
-        composeRule.onNodeWithText("Hentikan Proses (PID 4321)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Kill Process (PID 4321)").performScrollTo().performClick()
         assertEquals(1, selectUrlClicks)
         assertEquals(1, resetClicks)
         assertEquals(1, shareSelectedClicks)
@@ -232,7 +232,7 @@ class TerminalOverlayUiTest {
         sheetState = sheetState.copy(isRunning = false, pid = 0)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("EXITED").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Hentikan Proses").performScrollTo().performClick()
+        composeRule.onNodeWithText("Kill Process").performScrollTo().performClick()
         assertEquals(1, killClicks)
     }
 
@@ -290,19 +290,19 @@ class TerminalOverlayUiTest {
             }
         }
 
-        val initialTop = composeRule.onNodeWithText("Salin").getUnclippedBoundsInRoot().top
+        val initialTop = composeRule.onNodeWithText("Copy").getUnclippedBoundsInRoot().top
         assertTrue("Expected pill anchored below top edge, got $initialTop", initialTop > 100.dp)
 
         // Hide selection pill while preserving anchor coordinates; must not jump to top (0.dp) mid-exit
         composeRule.mainClock.autoAdvance = false
         selectionState = selectionState.copy(visible = false)
         composeRule.mainClock.advanceTimeBy(16)
-        val exitTop = composeRule.onNodeWithText("Salin").getUnclippedBoundsInRoot().top
+        val exitTop = composeRule.onNodeWithText("Copy").getUnclippedBoundsInRoot().top
         assertTrue("Pill jumped toward top during exit: $exitTop", exitTop > 100.dp)
 
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Salin").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy").assertCountEquals(0)
 
         // In-overlay context sheet opens and dismisses without a Dialog window
         sheetVisible = true
@@ -360,7 +360,7 @@ class TerminalOverlayUiTest {
         }
 
         // Empty URL state
-        composeRule.onNodeWithText("Tidak ada URL terdeteksi pada transkrip sesi terminal saat ini.")
+        composeRule.onNodeWithText("No URLs found in the current session transcript.")
             .assertIsDisplayed()
 
         // Populated URL state: tap copies, long press opens
@@ -375,7 +375,7 @@ class TerminalOverlayUiTest {
         activeScreen = "create"
         composeRule.waitForIdle()
         composeRule.onNode(hasSetTextAction()).performTextReplacement(" Build Env ")
-        composeRule.onNodeWithText("Buat").performClick()
+        composeRule.onNodeWithText("Create").performClick()
         assertEquals("Build Env", normalSessionName)
         composeRule.onNode(hasSetTextAction()).performTextReplacement(" Safe ")
         composeRule.onNodeWithText("Failsafe").performClick()
@@ -385,20 +385,20 @@ class TerminalOverlayUiTest {
         activeScreen = "kill"
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Main • PID 9981").assertIsDisplayed()
-        composeRule.onNodeWithText("Hentikan").performClick()
+        composeRule.onNodeWithText("Kill").performClick()
         assertTrue(killConfirmed)
 
         // Report issue confirm dialog
         activeScreen = "report"
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Sertakan").performClick()
+        composeRule.onNodeWithText("Include").performClick()
         assertEquals(true, debugIncluded)
 
         // Max sessions dialog
         activeScreen = "max"
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Maksimum 8 sesi aktif").assertIsDisplayed()
-        composeRule.onNodeWithText("Mengerti").performClick()
+        composeRule.onNodeWithText("Maximum 8 active sessions").assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
         assertTrue(maxDismissed)
     }
 

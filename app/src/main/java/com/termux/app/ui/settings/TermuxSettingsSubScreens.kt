@@ -76,87 +76,77 @@ internal fun MainSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Terminal & Kontrol")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_terminal_controls))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.Terminal,
-                title = "Tampilan & Terminal",
-                subtitle = "Kursor, layar penuh, bell, riwayat & margin",
+                title = stringResource(R.string.settings_appearance_title),
                 onClick = { onNavigateRoute(SettingsRoute.APPEARANCE_TERMINAL) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Palette,
-                title = "Tema & Font Terminal",
-                subtitle = "Pilih tema warna & font terminal bawaan",
+                title = stringResource(R.string.settings_styling_title),
                 onClick = navigation.onOpenStyling
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Keyboard,
-                title = "Keyboard & Tombol",
-                subtitle = "Soft keyboard, tombol back, volume & pintasan",
+                title = stringResource(R.string.settings_keyboard_title),
                 onClick = { onNavigateRoute(SettingsRoute.KEYBOARD_INPUT) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.GridView,
-                title = "Extra Keys",
-                subtitle = stringResource(R.string.extra_keys_settings_subtitle),
+                title = stringResource(R.string.settings_extra_keys_title),
                 onClick = navigation.onOpenExtraKeysEditor
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.GridView,
-                title = "Multi-Window & Pane",
-                subtitle = "Pilih preset layout (maks 6), gaya toolbar & drag tukar panel",
+                title = stringResource(R.string.settings_split_pane_title),
                 onClick = { onNavigateRoute(SettingsRoute.EXTRA_KEYS_SPLIT_PANE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.TouchApp,
-                title = "Gesture & Sentuhan",
-                subtitle = "Aksi ketukan, responsivitas, zoom & haptic",
+                title = stringResource(R.string.settings_gestures_title),
                 onClick = { onNavigateRoute(SettingsRoute.GESTURES) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.BugReport,
-                title = "Diagnostik & Notifikasi",
-                subtitle = "Level log, key logging, notifikasi & toast",
+                title = stringResource(R.string.settings_diagnostics_title),
                 onClick = { onNavigateRoute(SettingsRoute.DIAGNOSTICS) }
             )
         }
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Informasi & Bantuan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_info_help))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.AutoMirrored.Filled.HelpOutline,
-                title = "Bantuan & Dokumentasi",
-                subtitle = "Buka panduan & Termux Wiki",
+                title = stringResource(R.string.settings_help_title),
                 onClick = navigation.onOpenHelp
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Extension,
-                title = "System Report",
-                subtitle = "Log diagnostik crash, environment & package info",
+                title = stringResource(R.string.settings_system_report_title),
                 onClick = navigation.onOpenReport
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Info,
-                title = "Tentang Termux",
-                subtitle = "Versi $appVersion, lisensi GPLv3 & kontributor",
+                title = stringResource(R.string.settings_about_title),
+                subtitle = stringResource(R.string.settings_about_version, appVersion),
                 onClick = navigation.onOpenAbout
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.VolunteerActivism,
-                title = "Donasi & Komunitas",
-                subtitle = "Dukung pengembangan Termux",
+                title = stringResource(R.string.settings_donate_title),
                 onClick = navigation.onOpenDonate
             )
         }
@@ -178,49 +168,47 @@ internal fun TermuxAppearanceSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Tampilan & Kursor")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_appearance_cursor))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.EditAttributes,
-                title = "Gaya Kursor",
+                title = stringResource(R.string.settings_cursor_style),
                 subtitle = cursorStyleLabel(props.cursorStyle),
                 onClick = { onPickTarget(AppearancePickerTarget.CURSOR_STYLE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Timer,
-                title = "Kedipan Kursor",
+                title = stringResource(R.string.settings_cursor_blink),
                 subtitle = cursorBlinkRateLabel(props.cursorBlinkRate),
                 onClick = { onPickTarget(AppearancePickerTarget.CURSOR_BLINK_RATE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.BrightnessMedium,
-                title = "Tema Antarmuka",
+                title = stringResource(R.string.settings_app_theme),
                 subtitle = nightModeLabel(props.nightMode),
                 onClick = { onPickTarget(AppearancePickerTarget.NIGHT_MODE) }
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Fullscreen,
-                title = "Mode Layar Penuh",
-                subtitle = "Sembunyikan bilah status saat terminal aktif",
+                title = stringResource(R.string.settings_fullscreen),
                 checked = props.fullscreen,
                 onCheckedChange = callbacks.onToggleFullscreen
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.BrightnessHigh,
-                title = "Layar Tetap Menyala",
-                subtitle = "Cegah layar tidur otomatis saat terminal dibuka",
+                title = stringResource(R.string.settings_keep_screen_on),
                 checked = corePrefs.keepScreenOn,
                 onCheckedChange = callbacks.onToggleKeepScreenOn
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Tune,
-                title = "Penyesuaian Margin Terminal",
-                subtitle = "Sesuaikan margin bawah agar extra keys tidak tertutup keyboard",
+                title = stringResource(R.string.settings_margin_adjustment),
+                subtitle = stringResource(R.string.settings_margin_adjustment_desc),
                 checked = corePrefs.terminalMarginAdjustment,
                 onCheckedChange = callbacks.onToggleTerminalMarginAdjustment
             )
@@ -228,26 +216,25 @@ internal fun TermuxAppearanceSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Perilaku Terminal")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_terminal_behavior))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.Vibration,
-                title = "Karakter Bell",
+                title = stringResource(R.string.settings_bell_behavior),
                 subtitle = bellBehaviourLabel(props.bellBehaviour),
                 onClick = { onPickTarget(AppearancePickerTarget.BELL_BEHAVIOUR) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.History,
-                title = "Kapasitas Riwayat Baris",
+                title = stringResource(R.string.settings_transcript_rows),
                 subtitle = transcriptRowsLabel(props.transcriptRows),
                 onClick = { onPickTarget(AppearancePickerTarget.TRANSCRIPT_ROWS) }
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Link,
-                title = "Buka URL Langsung saat Ketuk",
-                subtitle = "Buka tautan di transkrip tanpa perlu seleksi manual",
+                title = stringResource(R.string.settings_open_url_on_tap),
                 checked = props.onClickUrlOpen,
                 onCheckedChange = callbacks.onToggleOnClickUrlOpen
             )
@@ -255,12 +242,11 @@ internal fun TermuxAppearanceSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Pemulihan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_recovery))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.RestartAlt,
-                title = "Reset Tampilan & Terminal ke Default",
-                subtitle = "Kursor Bar, 500ms, Ikuti Sistem, Getar, 2.000 baris",
+                title = stringResource(R.string.settings_reset_appearance),
                 onClick = callbacks.onResetAppearanceDefaults
             )
         }
@@ -282,43 +268,40 @@ internal fun TermuxKeyboardSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Keyboard Virtual")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_virtual_keyboard))
         SettingsGroupCard {
             SettingsSwitchRow(
                 icon = Icons.Default.Keyboard,
-                title = "Aktifkan Soft Keyboard",
-                subtitle = "Tampilkan keyboard virtual saat terminal disentuh",
+                title = stringResource(R.string.settings_enable_soft_keyboard),
                 checked = corePrefs.softKeyboardEnabled,
                 onCheckedChange = callbacks.onToggleSoftKeyboard
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Keyboard,
-                title = "Hanya Jika Tanpa Keyboard Fisik",
-                subtitle = "Nonaktifkan soft keyboard otomatis saat keyboard eksternal terhubung",
+                title = stringResource(R.string.settings_only_without_hardware_keyboard),
                 checked = corePrefs.softKeyboardOnlyIfNoHardware,
                 onCheckedChange = callbacks.onToggleSoftKeyboardOnlyIfNoHardware
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.KeyboardHide,
-                title = "Sembunyikan Keyboard saat Mulai",
-                subtitle = "Jangan buka keyboard virtual otomatis ketika Termux diluncurkan",
+                title = stringResource(R.string.settings_hide_keyboard_startup),
                 checked = props.hideSoftKeyboardOnStartup,
                 onCheckedChange = callbacks.onToggleHideSoftKeyboardOnStartup
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Code,
-                title = "Input Berbasis Karakter",
-                subtitle = "Kirim karakter langsung tanpa buffering kata IME (cocok untuk TUI/Vim)",
+                title = stringResource(R.string.settings_char_based_input),
+                subtitle = stringResource(R.string.settings_char_based_input_desc),
                 checked = props.enforceCharBasedInput,
                 onCheckedChange = callbacks.onToggleEnforceCharBasedInput
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Tune,
-                title = "Perilaku Toggle Keyboard",
+                title = stringResource(R.string.settings_keyboard_toggle_behavior),
                 subtitle = softKeyboardToggleLabel(props.softKeyboardToggleBehaviour),
                 onClick = { onPickTarget(KeyboardPickerTarget.SOFT_KEYBOARD_TOGGLE) }
             )
@@ -326,34 +309,34 @@ internal fun TermuxKeyboardSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Tombol Fisik & Pintasan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_hardware_shortcuts))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                title = "Fungsi Tombol Back",
+                title = stringResource(R.string.settings_back_key),
                 subtitle = backKeyLabel(props.backKeyBehaviour),
                 onClick = { onPickTarget(KeyboardPickerTarget.BACK_KEY) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
-                title = "Fungsi Tombol Volume",
+                title = stringResource(R.string.settings_volume_keys),
                 subtitle = volumeKeysLabel(props.volumeKeysBehaviour),
                 onClick = { onPickTarget(KeyboardPickerTarget.VOLUME_KEYS) }
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.DoNotDisturbOn,
-                title = "Nonaktifkan Pintasan Keyboard Fisik",
-                subtitle = "Matikan shortcut Ctrl+Alt internal agar aplikasi terminal menangani sendiri",
+                title = stringResource(R.string.settings_disable_hw_shortcuts),
+                subtitle = stringResource(R.string.settings_disable_hw_shortcuts_desc),
                 checked = props.disableHardwareKeyboardShortcuts,
                 onCheckedChange = callbacks.onToggleDisableHardwareKeyboardShortcuts
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Terminal,
-                title = "Workaround Ctrl+Space",
-                subtitle = "Perbaiki pengiriman karakter NUL dari Ctrl+Space pada beberapa keyboard",
+                title = stringResource(R.string.settings_ctrl_space_workaround),
+                subtitle = stringResource(R.string.settings_ctrl_space_workaround_desc),
                 checked = props.ctrlSpaceWorkaround,
                 onCheckedChange = callbacks.onToggleCtrlSpaceWorkaround
             )
@@ -361,12 +344,11 @@ internal fun TermuxKeyboardSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Pemulihan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_recovery))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.RestartAlt,
-                title = "Reset Keyboard & Tombol ke Default",
-                subtitle = "Soft keyboard aktif, Back standar, Volume kontrol terminal",
+                title = stringResource(R.string.settings_reset_keyboard),
                 onClick = callbacks.onResetKeyboardDefaults
             )
         }
@@ -389,32 +371,32 @@ internal fun TermuxGestureSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Aksi Ketukan Terminal")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_tap_actions))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.TouchApp,
-                title = "Single Tap (1x Ketuk)",
-                subtitle = "${gestureActionLabel(gesturePrefs.singleTapAction)} (link/path tetap prioritas)",
+                title = stringResource(R.string.settings_single_tap),
+                subtitle = gestureActionLabel(gesturePrefs.singleTapAction),
                 onClick = { onPickGestureAction(GestureActionTarget.SINGLE_TAP) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.AdsClick,
-                title = "Double Tap (2x Ketuk)",
+                title = stringResource(R.string.settings_double_tap),
                 subtitle = gestureActionLabel(gesturePrefs.doubleTapAction),
                 onClick = { onPickGestureAction(GestureActionTarget.DOUBLE_TAP) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.AutoMirrored.Filled.Subject,
-                title = "Triple Tap (3x Ketuk)",
+                title = stringResource(R.string.settings_triple_tap),
                 subtitle = gestureActionLabel(gesturePrefs.tripleTapAction),
                 onClick = { onPickGestureAction(GestureActionTarget.TRIPLE_TAP) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.PanToolAlt,
-                title = "Two-Finger Tap (Ketuk 2 Jari)",
+                title = stringResource(R.string.settings_two_finger_tap),
                 subtitle = gestureActionLabel(gesturePrefs.twoFingerTapAction),
                 onClick = { onPickGestureAction(GestureActionTarget.TWO_FINGER_TAP) }
             )
@@ -422,35 +404,32 @@ internal fun TermuxGestureSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Respons & Navigasi")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_response_nav))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.Speed,
-                title = "Responsivitas Ketukan",
+                title = stringResource(R.string.settings_tap_response),
                 subtitle = tapResponseModeLabel(gesturePrefs.tapResponseMode),
                 onClick = onPickTapResponseMode
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.ZoomIn,
-                title = "Pinch-to-Zoom",
-                subtitle = "Cubitan 2 jari untuk memperbesar/memperkecil ukuran font",
+                title = stringResource(R.string.settings_pinch_zoom),
                 checked = gesturePrefs.pinchZoomEnabled,
                 onCheckedChange = callbacks.onTogglePinchZoom
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.SwipeVertical,
-                title = "Scroll 2 Jari",
-                subtitle = "Geser vertikal 2 jari untuk scroll cepat atau wheel mouse tracking",
+                title = stringResource(R.string.settings_two_finger_scroll),
                 checked = gesturePrefs.twoFingerScrollEnabled,
                 onCheckedChange = callbacks.onToggleTwoFingerScroll
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Vibration,
-                title = "Haptic Feedback Gesture",
-                subtitle = "Getaran halus saat seleksi, batas scroll, scrollbar & pinch zoom",
+                title = stringResource(R.string.settings_gesture_haptics),
                 checked = gesturePrefs.hapticFeedbackEnabled,
                 onCheckedChange = callbacks.onToggleGestureHaptics
             )
@@ -458,12 +437,12 @@ internal fun TermuxGestureSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Simulasi Mouse (Mode TUI)")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_mouse_sim))
         SettingsGroupCard {
             SettingsSwitchRow(
                 icon = Icons.Default.Mouse,
-                title = "Aktifkan Simulasi Mouse Sentuh",
-                subtitle = "Ubah ketukan menjadi klik mouse saat aplikasi seperti nvim, tmux, atau htop aktif",
+                title = stringResource(R.string.settings_touch_mouse),
+                subtitle = stringResource(R.string.settings_touch_mouse_desc),
                 checked = gesturePrefs.touchMouseEnabled,
                 onCheckedChange = callbacks.onToggleTouchMouseEnabled
             )
@@ -471,21 +450,21 @@ internal fun TermuxGestureSettingsContent(
                 SettingsRowDivider()
                 SettingsItemRow(
                     icon = Icons.Default.AdsClick,
-                    title = "Tap 1 Jari (Mode Mouse)",
+                    title = stringResource(R.string.settings_mouse_one_finger_tap),
                     subtitle = mouseClickActionLabel(gesturePrefs.mouseSingleTapAction),
                     onClick = { onPickMouseTarget(MousePickerTarget.MOUSE_SINGLE_TAP) }
                 )
                 SettingsRowDivider()
                 SettingsItemRow(
                     icon = Icons.Default.PanToolAlt,
-                    title = "Ketuk 2 Jari (Mode Mouse)",
+                    title = stringResource(R.string.settings_mouse_two_finger_tap),
                     subtitle = mouseClickActionLabel(gesturePrefs.mouseTwoFingerTapAction),
                     onClick = { onPickMouseTarget(MousePickerTarget.MOUSE_TWO_FINGER_TAP) }
                 )
                 SettingsRowDivider()
                 SettingsItemRow(
                     icon = Icons.Default.MyLocation,
-                    title = "Titik Klik 2 Jari",
+                    title = stringResource(R.string.settings_mouse_two_finger_anchor),
                     subtitle = mouseTwoFingerAnchorLabel(gesturePrefs.mouseTwoFingerAnchor),
                     onClick = { onPickMouseTarget(MousePickerTarget.MOUSE_TWO_FINGER_ANCHOR) }
                 )
@@ -494,33 +473,32 @@ internal fun TermuxGestureSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Scroll & Navigasi (Mode TUI)")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_tui_scroll))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.SwipeVertical,
-                title = "Scroll 1 Jari (TUI)",
+                title = stringResource(R.string.settings_tui_one_finger_scroll),
                 subtitle = tuiOneFingerScrollModeLabel(gesturePrefs.tuiScrollMode),
                 onClick = { onPickMouseTarget(MousePickerTarget.TUI_SCROLL_MODE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.PanToolAlt,
-                title = "Scroll 2 Jari (TUI)",
+                title = stringResource(R.string.settings_tui_two_finger_scroll),
                 subtitle = tuiTwoFingerScrollModeLabel(gesturePrefs.tuiTwoFingerScrollMode),
                 onClick = { onPickMouseTarget(MousePickerTarget.TUI_TWO_FINGER_SCROLL_MODE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Speed,
-                title = "Kecepatan Scroll TUI",
+                title = stringResource(R.string.settings_tui_scroll_speed),
                 subtitle = tuiScrollSpeedLabel(gesturePrefs.tuiScrollSpeed),
                 onClick = { onPickMouseTarget(MousePickerTarget.TUI_SCROLL_SPEED) }
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Tune,
-                title = "Balik Arah Scroll TUI",
-                subtitle = "Tukar arah geser ke atas/bawah saat menggulir di aplikasi TUI",
+                title = stringResource(R.string.settings_tui_scroll_invert),
                 checked = gesturePrefs.tuiScrollInvert,
                 onCheckedChange = callbacks.onToggleTuiScrollInvert
             )
@@ -528,12 +506,11 @@ internal fun TermuxGestureSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Pemulihan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_recovery))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.RestartAlt,
-                title = "Reset Gesture ke Default",
-                subtitle = "1x Keyboard, 2x Select Word, 3x Select Line, 2 Jari Paste / Klik Kanan",
+                title = stringResource(R.string.settings_reset_gestures),
                 onClick = callbacks.onResetDefaults
             )
         }
@@ -560,19 +537,19 @@ internal fun TermuxDiagnosticsSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Logging")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_logging))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.BugReport,
-                title = "Level Log",
+                title = stringResource(R.string.settings_log_level),
                 subtitle = logLevelLabel,
                 onClick = onOpenLogLevelPicker
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Code,
-                title = "Log Input Tombol Terminal",
-                subtitle = "Catat event keyboard & IME ke logcat untuk debugging",
+                title = stringResource(R.string.settings_key_logging),
+                subtitle = stringResource(R.string.settings_key_logging_desc),
                 checked = corePrefs.terminalViewKeyLogging,
                 onCheckedChange = callbacks.onToggleTerminalViewKeyLogging
             )
@@ -580,28 +557,25 @@ internal fun TermuxDiagnosticsSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Notifikasi & Toast")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_notifications))
         SettingsGroupCard {
             SettingsSwitchRow(
                 icon = Icons.Default.Notifications,
-                title = "Notifikasi Error Plugin",
-                subtitle = "Tampilkan notifikasi saat perintah plugin gagal",
+                title = stringResource(R.string.settings_plugin_error_notif),
                 checked = corePrefs.pluginErrorNotifications,
                 onCheckedChange = callbacks.onTogglePluginErrorNotifications
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.Notifications,
-                title = "Notifikasi Laporan Crash",
-                subtitle = "Beri tahu jika terjadi crash pada sesi sebelumnya",
+                title = stringResource(R.string.settings_crash_report_notif),
                 checked = corePrefs.crashReportNotifications,
                 onCheckedChange = callbacks.onToggleCrashReportNotifications
             )
             SettingsRowDivider()
             SettingsSwitchRow(
                 icon = Icons.Default.NotificationsOff,
-                title = "Sembunyikan Toast Ganti Sesi",
-                subtitle = "Jangan tampilkan popup singkat saat berpindah sesi terminal",
+                title = stringResource(R.string.settings_hide_session_toast),
                 checked = props.disableSessionChangeToast,
                 onCheckedChange = callbacks.onToggleDisableSessionChangeToast
             )
@@ -609,12 +583,11 @@ internal fun TermuxDiagnosticsSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Pemulihan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_recovery))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.RestartAlt,
-                title = "Reset Diagnostik & Notifikasi ke Default",
-                subtitle = "Level log Normal, key logging mati, semua notifikasi aktif",
+                title = stringResource(R.string.settings_reset_diagnostics),
                 onClick = callbacks.onResetDiagnosticsDefaults
             )
         }
@@ -639,18 +612,18 @@ internal fun TermuxSplitPaneSettingsContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SettingsSectionHeader(title = "Toolbar Panel Split")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_split_toolbar))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.Tune,
-                title = "Tampilan Toolbar",
+                title = stringResource(R.string.settings_toolbar_visibility),
                 subtitle = splitToolbarVisibilityLabel(splitPanePrefs.toolbarVisibility),
                 onClick = { onPickTarget(SplitPanePickerTarget.TOOLBAR_VISIBILITY) }
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Palette,
-                title = "Gaya Toolbar",
+                title = stringResource(R.string.settings_toolbar_style),
                 subtitle = splitToolbarStyleLabel(splitPanePrefs.toolbarStyle),
                 onClick = { onPickTarget(SplitPanePickerTarget.TOOLBAR_STYLE) }
             )
@@ -658,12 +631,12 @@ internal fun TermuxSplitPaneSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Interaksi Panel")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_pane_interaction))
         SettingsGroupCard {
             SettingsSwitchRow(
                 icon = Icons.Default.TouchApp,
-                title = "Drag & Drop Tukar Posisi",
-                subtitle = "Seret header panel (⋮⋮) ke panel lain untuk menukar posisi",
+                title = stringResource(R.string.settings_drag_swap),
+                subtitle = stringResource(R.string.settings_drag_swap_desc),
                 checked = splitPanePrefs.dragSwapEnabled,
                 onCheckedChange = callbacks.onToggleDragSwap
             )
@@ -679,13 +652,17 @@ internal fun TermuxSplitPaneSettingsContent(
                 .padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
             Text(
-                text = "Layout di Snap Picker",
+                text = stringResource(R.string.settings_snap_picker_layouts),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
             StatusPill(
-                label = "${selectedIds.size} / ${SplitLayoutPreset.MAX_ENABLED_PRESETS} dipilih",
+                label = stringResource(
+                    R.string.settings_snap_picker_count,
+                    selectedIds.size,
+                    SplitLayoutPreset.MAX_ENABLED_PRESETS
+                ),
                 badgeColor = if (selectedIds.size >= SplitLayoutPreset.MAX_ENABLED_PRESETS) {
                     MaterialTheme.colorScheme.secondary
                 } else {
@@ -701,12 +678,6 @@ internal fun TermuxSplitPaneSettingsContent(
                     .fillMaxWidth()
                     .padding(12.dp)
             ) {
-                Text(
-                    text = "Pilih hingga ${SplitLayoutPreset.MAX_ENABLED_PRESETS} posisi layout yang ditampilkan saat membuka menu Split.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
                 SplitLayoutPreset.entries.chunked(2).forEach { rowPresets ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -716,6 +687,7 @@ internal fun TermuxSplitPaneSettingsContent(
                             val isSelected = preset.id in selectedIds
                             val canAdd = selectedIds.size < SplitLayoutPreset.MAX_ENABLED_PRESETS
                             val canRemove = selectedIds.size > 1
+                            val presetLabel = stringResource(preset.labelRes)
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -738,7 +710,7 @@ internal fun TermuxSplitPaneSettingsContent(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (isSelected) "✓ ${preset.label}" else preset.label,
+                                    text = if (isSelected) "✓ $presetLabel" else presetLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 11.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -762,12 +734,11 @@ internal fun TermuxSplitPaneSettingsContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        SettingsSectionHeader(title = "Pemulihan")
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_recovery))
         SettingsGroupCard {
             SettingsItemRow(
                 icon = Icons.Default.RestartAlt,
-                title = "Reset Pengaturan Pane ke Default",
-                subtitle = "6 preset standar, toolbar selalu tampil, gaya solid, drag aktif",
+                title = stringResource(R.string.settings_reset_split_pane),
                 onClick = callbacks.onResetDefaults
             )
         }

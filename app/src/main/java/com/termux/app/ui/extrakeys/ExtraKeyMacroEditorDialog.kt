@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,10 +71,10 @@ private enum class MacroEditTarget {
     SWIPE_UP
 }
 
-private enum class MacroSourceTab(val label: String) {
-    PRESETS("Preset"),
-    KEYS("Pilih Tombol"),
-    MANUAL("Manual")
+private enum class MacroSourceTab(@androidx.annotation.StringRes val labelRes: Int) {
+    PRESETS(R.string.extra_keys_tab_presets),
+    KEYS(R.string.extra_keys_tab_keys),
+    MANUAL(R.string.extra_keys_tab_manual)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -87,6 +88,9 @@ internal fun ExtraKeyMacroEditorDialog(
     onDismiss: () -> Unit,
     onApply: (EditableExtraKeySpec, EditableExtraKeySpec?) -> Unit
 ) {
+    val context = LocalContext.current
+    val tapPrefix = stringResource(R.string.extra_keys_target_tap)
+    val swipePrefix = stringResource(R.string.extra_keys_target_swipe)
     var activeTarget by remember(initialTap, initialPopup) { mutableStateOf(MacroEditTarget.TAP) }
     var sourceTab by remember(initialTap) {
         mutableStateOf(
@@ -340,10 +344,10 @@ internal fun ExtraKeyMacroEditorDialog(
                         isMacro = tapIsMacro,
                         display = tapDisplay.trim().takeIf { it.isNotEmpty() }
                     )
-                    val tapError = tapResult.validate()
+                    val tapError = tapResult.validate(context)
                     if (tapError != null) {
                         activeTarget = MacroEditTarget.TAP
-                        errorMessage = "Tap: $tapError"
+                        errorMessage = "$tapPrefix: $tapError"
                         return@MacroEditorFooterButtons
                     }
 
@@ -354,10 +358,10 @@ internal fun ExtraKeyMacroEditorDialog(
                             isMacro = swipeIsMacro,
                             display = swipeDisplay.trim().takeIf { it.isNotEmpty() }
                         )
-                        val swipeError = candidate.validate()
+                        val swipeError = candidate.validate(context)
                         if (swipeError != null) {
                             activeTarget = MacroEditTarget.SWIPE_UP
-                            errorMessage = "Swipe-Up: $swipeError"
+                            errorMessage = "$swipePrefix: $swipeError"
                             return@MacroEditorFooterButtons
                         }
                         candidate
@@ -420,7 +424,7 @@ private fun MacroPreviewTargetRow(
                 modifier = Modifier.padding(horizontal = 8.dp)
             ) {
                 Text(
-                    text = "Tap",
+                    text = stringResource(R.string.extra_keys_target_tap),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = if (tapSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -450,7 +454,7 @@ private fun MacroPreviewTargetRow(
                 modifier = Modifier.padding(start = 10.dp, end = 4.dp)
             ) {
                 Text(
-                    text = "Swipe-Up",
+                    text = stringResource(R.string.extra_keys_target_swipe),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (swipeSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -481,7 +485,7 @@ private fun DisabledSwipeBanner(onEnable: () -> Unit) {
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Text(
-                text = "Swipe-Up nonaktif",
+                text = stringResource(R.string.extra_keys_swipe_disabled),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -490,7 +494,7 @@ private fun DisabledSwipeBanner(onEnable: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(32.dp)
             ) {
-                Text("Aktifkan", style = MaterialTheme.typography.labelSmall)
+                Text(stringResource(R.string.common_enable), style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -517,7 +521,7 @@ private fun ActiveMacroSequenceStrip(
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             if (activeTokens.isEmpty()) {
                 Text(
-                    text = "Belum ada tombol dipilih",
+                    text = stringResource(R.string.extra_keys_no_keys_selected),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -560,7 +564,7 @@ private fun ActiveMacroSequenceStrip(
                                         Spacer(modifier = Modifier.width(3.dp))
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Hapus $token",
+                                            contentDescription = stringResource(R.string.extra_keys_remove_token_cd, token),
                                             modifier = Modifier.size(11.dp),
                                             tint = if (isMod) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
                                         )
@@ -595,7 +599,7 @@ private fun ActiveMacroSequenceStrip(
                                 .height(26.dp)
                                 .testTag("macro_clear_tokens")
                         ) {
-                            Text("Reset", style = MaterialTheme.typography.labelSmall)
+                            Text(stringResource(R.string.common_reset), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -604,7 +608,7 @@ private fun ActiveMacroSequenceStrip(
             if (activeHasDanglingMod) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pilih 1 tombol pasangan setelah ${activeTokens.last()}",
+                    text = stringResource(R.string.extra_keys_pick_partner_key, activeTokens.last()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary
                 )
@@ -652,7 +656,7 @@ private fun MacroSourceTabSwitcher(
                         modifier = Modifier.padding(vertical = 7.dp)
                     ) {
                         Text(
-                            text = tab.label,
+                            text = stringResource(tab.labelRes),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -686,14 +690,14 @@ private fun MacroPresetTabContent(
             FilterChip(
                 selected = selectedPresetGroup == null,
                 onClick = { onSelectGroup(null) },
-                label = { Text("Populer", style = MaterialTheme.typography.labelSmall) }
+                label = { Text(stringResource(R.string.extra_keys_popular), style = MaterialTheme.typography.labelSmall) }
             )
         }
         items(MacroPresetGroup.entries) { group ->
             FilterChip(
                 selected = selectedPresetGroup == group,
                 onClick = { onSelectGroup(group) },
-                label = { Text(group.label, style = MaterialTheme.typography.labelSmall) }
+                label = { Text(stringResource(group.labelRes), style = MaterialTheme.typography.labelSmall) }
             )
         }
     }
@@ -739,7 +743,7 @@ private fun MacroBuilderKeysTabContent(
                 selected = selectedBuilderGroup == group,
                 onClick = { onSelectGroup(group) },
                 label = {
-                    Text(group.label, style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(group.labelRes), style = MaterialTheme.typography.labelSmall)
                 },
                 modifier = Modifier.testTag("builder_group_${group.name}")
             )
@@ -827,11 +831,9 @@ private fun MacroManualTabContent(
         label = { Text(stringResource(R.string.extra_keys_editor_key_or_macro)) },
         placeholder = {
             Text(
-                if (activeIsMacro) {
-                    "contoh: CTRL c, PASTE ENTER, CTRL b d"
-                } else {
-                    "contoh: ESC, F1, CTRL, PASTE, |"
-                }
+                stringResource(
+                    if (activeIsMacro) R.string.extra_keys_manual_macro_hint else R.string.extra_keys_manual_key_hint
+                )
             )
         },
         singleLine = true,
@@ -844,7 +846,7 @@ private fun MacroManualTabContent(
         value = activeDisplay,
         onValueChange = onDisplayChange,
         label = { Text(stringResource(R.string.extra_keys_editor_display_label)) },
-        placeholder = { Text("contoh: ^C, detach, ⎘↵, :wq") },
+        placeholder = { Text(stringResource(R.string.extra_keys_manual_display_hint)) },
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()

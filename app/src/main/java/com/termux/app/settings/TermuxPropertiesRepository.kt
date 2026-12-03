@@ -113,7 +113,7 @@ class TermuxPropertiesRepository(
             val parentDir = targetFile.parentFile
                 ?: error("Target file missing parent directory: ${targetFile.absolutePath}")
             if (!parentDir.exists() && !parentDir.mkdirs()) {
-                error("Gagal membuat direktori konfigurasi: ${parentDir.absolutePath}")
+                error("Failed to create configuration directory: ${parentDir.absolutePath}")
             }
 
             val existingContent = if (targetFile.isFile && targetFile.canRead()) {

@@ -205,7 +205,7 @@ class TerminalSplitContainerViewTest {
     }
 
     private fun collectHeaders(view: View, out: MutableList<View>) {
-        if ("Tutup panel" == view.contentDescription) {
+        if ("Close pane" == view.contentDescription) {
             (view.parent as? View)?.let { out.add(it) }
             return
         }

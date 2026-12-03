@@ -232,7 +232,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         if (activeSlotViews.isEmpty()) return
         activeSlotIndex = activeSlot.coerceIn(0, activeSlotViews.lastIndex)
         for (i in paneHosts.indices) {
-            val title = titles.getOrNull(i) ?: "Sesi ${i + 1}"
+            val title = titles.getOrNull(i) ?: context.getString(R.string.session_default_title, i + 1)
             paneHosts[i].bindState(
                 slotIndex = i,
                 title = title,
@@ -348,7 +348,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             host.applyToolbarConfiguration(toolbarVisibilityMode, toolbarStyleMode, dragSwapEnabled)
             host.bindState(
                 slotIndex = idx,
-                title = titles.getOrNull(idx) ?: "Sesi ${idx + 1}",
+                title = titles.getOrNull(idx) ?: context.getString(R.string.session_default_title, idx + 1),
                 isActive = (idx == activeSlot)
             )
             paneHosts.add(host)
@@ -608,7 +608,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
             maximizeButton = TextView(context).apply {
                 text = "⛶"
-                contentDescription = "Perbesar panel"
+                contentDescription = context.getString(R.string.split_pane_maximize_cd)
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener {
@@ -622,7 +622,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
             closeButton = TextView(context).apply {
                 text = "×"
-                contentDescription = "Tutup panel"
+                contentDescription = context.getString(R.string.split_pane_close_cd)
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setOnClickListener {
@@ -651,7 +651,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 visibility = View.GONE
             }
             dropLabel = TextView(context).apply {
-                text = "Lepas untuk tukar"
+                text = context.getString(R.string.split_pane_drop_to_swap)
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER

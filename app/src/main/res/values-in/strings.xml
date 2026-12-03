@@ -1,0 +1,678 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!DOCTYPE resources [
+    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+    <!ENTITY TERMUX_APP_NAME "Termux">
+    <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+    <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+    <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+    <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+    <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+    <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+    ]>
+
+<resources>
+
+    <string name="application_name">&TERMUX_APP_NAME;</string>
+    <string name="shared_user_label">Pengguna &TERMUX_APP_NAME;</string>
+
+
+
+    <!-- Termux RUN_COMMAND permission -->
+    <string name="permission_run_command_label">Jalankan perintah di lingkungan &TERMUX_APP_NAME;</string>
+    <string name="permission_run_command_description">menjalankan perintah sembarang di dalam lingkungan &TERMUX_APP_NAME; dan mengakses berkas</string>
+
+
+
+    <!-- Termux Bootstrap Packages Installation -->
+    <string name="bootstrap_installer_body">Memasang paket bootstrap…</string>
+    <string name="bootstrap_error_title">Gagal memasang bootstrap</string>
+    <string name="bootstrap_error_body">&TERMUX_APP_NAME; tidak dapat memasang paket bootstrap.</string>
+    <string name="bootstrap_error_abort">Batalkan</string>
+    <string name="bootstrap_error_try_again">Coba lagi</string>
+    <string name="bootstrap_error_not_primary_user_message">&TERMUX_APP_NAME; hanya dapat dijalankan sebagai pengguna utama.
+        \nBiner bootstrap yang dikompilasi untuk &TERMUX_APP_NAME; memiliki jalur $PREFIX tetap dan tidak dapat dipasang
+        di jalur selain:\n%1$s.</string>
+    <string name="bootstrap_error_installed_on_portable_sd">&TERMUX_APP_NAME; tidak dapat dipasang pada
+        kartu SD portabel/eksternal di perangkat Anda.
+        \nBiner bootstrap yang dikompilasi untuk &TERMUX_APP_NAME; memiliki jalur $PREFIX tetap dan tidak dapat dipasang
+        di jalur selain:\n%1$s.</string>
+
+
+
+    <!-- Terminal Sidebar and Shortcuts -->
+    <string name="action_new_session">Sesi baru</string>
+    <string name="action_new_session_failsafe">Failsafe</string>
+    <string name="title_max_terminals_reached">Batas terminal tercapai</string>
+    <string name="msg_max_terminals_reached">Tutup sesi yang ada sebelum membuat sesi baru.</string>
+
+    <string name="action_rename_session">Ubah nama sesi</string>
+    <string name="action_close_session">Tutup sesi</string>
+    <string name="title_confirm_close_session">Tutup sesi ini?</string>
+    <string name="title_rename_session">Atur nama sesi</string>
+    <string name="action_rename_session_confirm">Atur</string>
+    <string name="title_create_named_session">Buat sesi bernama</string>
+    <string name="action_create_named_session_confirm">Buat</string>
+
+    <string name="action_toggle_soft_keyboard">Keyboard</string>
+
+    <string name="msg_enabling_terminal_toolbar">Mengaktifkan bilah alat terminal</string>
+    <string name="msg_disabling_terminal_toolbar">Menonaktifkan bilah alat terminal</string>
+
+
+
+    <!-- Terminal Popup -->
+    <string name="action_select_url">Pilih URL</string>
+    <string name="title_select_url_dialog">Ketuk URL untuk menyalin atau tekan lama untuk membuka</string>
+    <string name="title_select_url_none_found">Tidak ada URL ditemukan di terminal.</string>
+    <string name="msg_select_url_copied_to_clipboard">URL disalin ke papan klip</string>
+
+    <string name="action_share_transcript">Bagikan transkrip</string>
+    <string name="title_share_transcript">Transkrip terminal</string>
+    <string name="title_share_transcript_with">Kirim transkrip ke:</string>
+
+    <string name="action_share_selected_text">Bagikan teks terpilih</string>
+    <string name="title_share_selected_text">Teks Terminal</string>
+    <string name="title_share_selected_text_with">Kirim teks terpilih ke:</string>
+
+    <string name="action_autofill_username">Isi otomatis nama pengguna</string>
+    <string name="action_autofill_password">Isi otomatis kata sandi</string>
+
+    <string name="action_reset_terminal">Setel Ulang</string>
+    <string name="msg_terminal_reset">Terminal disetel ulang</string>
+
+    <string name="action_kill_process">Hentikan proses (%d)</string>
+    <string name="title_confirm_kill_process">Hentikan sesi ini?</string>
+
+    <string name="action_style_terminal">Gaya</string>
+    <string name="action_extra_keys_editor">Extra Keys</string>
+    <string name="action_toggle_keep_screen_on">Layar tetap menyala</string>
+    <string name="action_open_help">Bantuan</string>
+    <string name="action_open_settings">Pengaturan</string>
+
+    <string name="action_report_issue">Laporkan Masalah</string>
+    <string name="msg_generating_report">Membuat Laporan</string>
+    <string name="msg_add_termux_debug_info">Sertakan informasi debug Termux ke laporan?</string>
+
+    <string name="error_styling_not_installed">Aplikasi plugin &TERMUX_STYLING_APP_NAME; belum terpasang.</string>
+    <string name="action_styling_install">Pasang</string>
+
+
+
+    <!-- Termux Notifications -->
+    <string name="notification_action_exit">Keluar</string>
+    <string name="notification_action_wake_lock">Aktifkan wakelock</string>
+    <string name="notification_action_wake_unlock">Lepaskan wakelock</string>
+
+
+
+    <!-- TermuxService -->
+    <string name="error_display_over_other_apps_permission_not_granted_to_start_terminal">&TERMUX_APP_NAME; memerlukan
+        izin \"Tampilkan di atas aplikasi lain\" untuk memulai sesi terminal dari latar belakang pada Android &gt;= 10.
+        Berikan melalui Setelan -&gt; Aplikasi -&gt; &TERMUX_APP_NAME; -&gt; Lanjutan</string>
+    <string name="error_termux_service_invalid_execution_command_runner">Pelaksana perintah eksekusi tidak valid untuk TermuxService: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_runner">Pelaksana perintah eksekusi tidak didukung oleh TermuxService: `%1$s`</string>
+    <string name="error_termux_service_unsupported_execution_command_shell_create_mode">Mode pembuatan shell tidak didukung oleh TermuxService: `%1$s`</string>
+    <string name="error_termux_service_execution_command_shell_name_unset">Nama shell belum diatur namun mode pembuatan shell `%1$s` diberikan</string>
+
+
+
+    <!-- Termux RunCommandService -->
+    <string name="error_run_command_service_invalid_intent_action">Aksi intent tidak valid untuk RunCommandService: `%1$s`</string>
+    <string name="error_run_command_service_invalid_execution_command_runner">Pelaksana perintah eksekusi tidak valid untuk RunCommandService: `%1$s`</string>
+    <string name="error_run_command_service_mandatory_extra_missing">Ekstra wajib tidak ada pada RunCommandService: \"%1$s\"</string>
+    <string name="error_run_command_service_api_help">Kunjungi %1$s untuk informasi penggunaan Intent RUN_COMMAND.</string>
+
+
+
+    <!-- Termux File Receiver -->
+    <string name="title_file_received">Simpan berkas di ~/downloads/</string>
+    <string name="action_file_received_edit">Sunting</string>
+    <string name="action_file_received_open_directory">Buka direktori</string>
+
+
+
+    <!-- Miscellaneous -->
+    <string name="error_termux_service_start_failed_general">Gagal memulai TermuxService. Periksa logcat untuk pesan pengecualian.</string>
+    <string name="error_termux_service_start_failed_bg">Gagal memulai TermuxService saat aplikasi berada di latar belakang karena pembatasan sistem Android.</string>
+
+
+
+    <!-- Termux Settings -->
+    <string name="title_activity_termux_settings">Pengaturan &TERMUX_APP_NAME;</string>
+    <string name="title_activity_termux_styling">Tampilan &TERMUX_APP_NAME;</string>
+    <string name="title_activity_extra_keys_editor">Editor Extra Keys</string>
+
+    <!-- Common UI -->
+    <string name="common_close">Tutup</string>
+    <string name="common_cancel">Batal</string>
+    <string name="common_save">Simpan</string>
+    <string name="common_clear">Hapus</string>
+    <string name="common_back">Kembali</string>
+    <string name="common_reset">Setel Ulang</string>
+    <string name="common_reset_to_defaults">Setel Ulang ke Bawaan</string>
+    <string name="common_create">Buat</string>
+    <string name="common_ok_got_it">Mengerti</string>
+    <string name="common_more">Lainnya</string>
+    <string name="common_enable">Aktifkan</string>
+    <string name="common_open">Buka</string>
+    <string name="common_copy">Salin</string>
+    <string name="common_paste">Tempel</string>
+    <string name="common_share">Bagikan</string>
+    <string name="common_insert">Sisipkan</string>
+    <string name="common_error">Galat</string>
+
+    <!-- Session Drawer & Dialogs -->
+    <string name="session_default_title">Sesi %1$d</string>
+    <string name="session_fallback_title">Sesi Terminal</string>
+    <string name="session_status_running">AKTIF</string>
+    <string name="session_status_exited">SELESAI</string>
+    <string name="session_exit_ok">selesai</string>
+    <string name="session_exit_error">galat %1$d</string>
+    <string name="session_options_cd">Opsi sesi %1$s</string>
+    <string name="session_drawer_empty">Tidak ada sesi aktif</string>
+    <string name="session_rename_title">Ubah Nama Sesi</string>
+    <string name="session_rename_placeholder">Misalnya: Server SSH, Dev, Build</string>
+    <string name="session_close_title">Tutup Sesi</string>
+    <string name="session_close_confirm_title">Tutup Sesi Ini?</string>
+    <string name="session_close_confirm_body">Sesi ini masih berjalan. Menutupnya akan menghentikan paksa seluruh proses di dalamnya (SIGKILL).</string>
+
+    <!-- Terminal Context Sheet & Floating Pills -->
+    <string name="terminal_context_select_url">Pilih URL</string>
+    <string name="terminal_context_transcript">Transkrip</string>
+    <string name="terminal_context_reset">Setel Ulang</string>
+    <string name="terminal_context_section_text_autofill">Teks &amp; Isi Otomatis</string>
+    <string name="terminal_context_share_selected">Bagikan Teks Terpilih</string>
+    <string name="terminal_context_autofill_username">Isi Otomatis Nama Pengguna</string>
+    <string name="terminal_context_autofill_password">Isi Otomatis Kata Sandi</string>
+    <string name="terminal_context_section_session">Kontrol Sesi</string>
+    <string name="terminal_context_keep_screen_on">Layar Tetap Menyala</string>
+    <string name="terminal_context_kill_process">Hentikan Proses</string>
+    <string name="terminal_context_kill_process_pid">Hentikan Proses (PID %1$d)</string>
+    <string name="terminal_pill_join">Gabung</string>
+    <string name="terminal_pill_line">1 Baris</string>
+    <string name="terminal_pill_block">Blok</string>
+    <string name="terminal_pill_block_active">Blok ✓</string>
+    <string name="terminal_pill_close_link_cd">Tutup Tautan</string>
+    <string name="terminal_pill_copy_path">Salin Jalur</string>
+    <string name="terminal_pill_select_text">Pilih Teks</string>
+    <string name="terminal_link_file_copied">Tautan file:// disalin ke papan klip</string>
+    <string name="terminal_share_link_label">Tautan</string>
+    <string name="terminal_share_path_label">Jalur</string>
+    <string name="terminal_share_link_title">Bagikan Tautan</string>
+    <string name="terminal_share_path_title">Bagikan Jalur</string>
+
+    <!-- Terminal Action Dialogs -->
+    <string name="dialog_urls_title">URL di Terminal</string>
+    <string name="dialog_urls_subtitle_hint">Ketuk untuk menyalin, tahan atau ketuk ikon untuk membuka</string>
+    <string name="dialog_urls_empty">Tidak ada URL yang terdeteksi pada transkrip sesi saat ini.</string>
+    <string name="dialog_urls_open_cd">Buka URL</string>
+    <string name="dialog_urls_share_cd">Bagikan URL</string>
+    <string name="dialog_kill_process_title">Hentikan Proses Sesi?</string>
+    <string name="dialog_kill_process_subtitle_pid">%1$s • PID %2$d</string>
+    <string name="dialog_kill_process_body">Sesi terminal aktif beserta seluruh proses yang berjalan di dalamnya akan dihentikan paksa.</string>
+    <string name="dialog_kill_process_confirm">Hentikan</string>
+    <string name="dialog_create_session_title">Buat Sesi Bernama</string>
+    <string name="dialog_create_session_placeholder">Misalnya: Server Build, SSH Prod</string>
+    <string name="dialog_create_session_failsafe">Failsafe</string>
+    <string name="dialog_report_issue_title">Laporkan Masalah</string>
+    <string name="dialog_report_issue_body">Sertakan informasi debug Termux serta status paket dan plugin ke dalam laporan?</string>
+    <string name="dialog_report_without_debug">Tanpa Debug</string>
+    <string name="dialog_report_include_debug">Sertakan</string>
+    <string name="dialog_max_sessions_title">Batas Sesi Tercapai</string>
+    <string name="dialog_max_sessions_subtitle">Maksimum %1$d sesi aktif</string>
+    <string name="dialog_max_sessions_body">Tutup sesi yang sudah selesai atau tidak digunakan di laci sesi sebelum membuat sesi baru.</string>
+
+    <!-- Split Window & Presets -->
+    <string name="split_picker_title">Bagi Layar</string>
+    <string name="split_pane_settings_cd">Pengaturan Panel</string>
+    <string name="split_action_single">1 Layar</string>
+    <string name="split_action_cycle">Pindah Panel</string>
+    <string name="split_action_close_pane">Tutup Panel</string>
+    <string name="split_action_customize_layouts">Atur Tata Letak (Maks. %1$d)</string>
+    <string name="split_zone_cd">Zona %1$s %2$d</string>
+    <string name="split_pane_maximize_cd">Perbesar panel</string>
+    <string name="split_pane_close_cd">Tutup panel</string>
+    <string name="split_pane_drop_to_swap">Lepas untuk menukar</string>
+    <string name="split_preset_single">1 Penuh</string>
+    <string name="split_preset_2_v">2 Atas-Bawah</string>
+    <string name="split_preset_2_h">2 Kiri-Kanan</string>
+    <string name="split_preset_2_top_big">2 Besar Atas</string>
+    <string name="split_preset_2_left_big">2 Besar Kiri</string>
+    <string name="split_preset_3_top">3 Fokus Atas</string>
+    <string name="split_preset_3_bottom">3 Fokus Bawah</string>
+    <string name="split_preset_3_left">3 Fokus Kiri</string>
+    <string name="split_preset_3_right">3 Fokus Kanan</string>
+    <string name="split_preset_3_rows">3 Baris Rata</string>
+    <string name="split_preset_3_cols">3 Kolom Rata</string>
+    <string name="split_preset_4_grid">4 Kisi 2×2</string>
+
+    <!-- Settings UI -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_section_terminal_controls">Terminal &amp; Kontrol</string>
+    <string name="settings_section_info_help">Informasi &amp; Bantuan</string>
+    <string name="settings_section_recovery">Pemulihan</string>
+    <string name="settings_appearance_title">Tampilan &amp; Terminal</string>
+    <string name="settings_styling_title">Tema &amp; Font</string>
+    <string name="settings_keyboard_title">Keyboard &amp; Tombol</string>
+    <string name="settings_extra_keys_title">Extra Keys</string>
+    <string name="settings_split_pane_title">Multi-Jendela &amp; Panel</string>
+    <string name="settings_gestures_title">Gestur &amp; Sentuhan</string>
+    <string name="settings_diagnostics_title">Diagnostik &amp; Notifikasi</string>
+    <string name="settings_help_title">Bantuan &amp; Dokumentasi</string>
+    <string name="settings_system_report_title">Laporan Sistem</string>
+    <string name="settings_about_title">Tentang Termux</string>
+    <string name="settings_about_version">Versi %1$s</string>
+    <string name="settings_donate_title">Donasi &amp; Komunitas</string>
+
+    <string name="settings_section_appearance_cursor">Tampilan &amp; Kursor</string>
+    <string name="settings_section_terminal_behavior">Perilaku Terminal</string>
+    <string name="settings_cursor_style">Gaya Kursor</string>
+    <string name="settings_cursor_blink">Kedipan Kursor</string>
+    <string name="settings_app_theme">Tema Antarmuka</string>
+    <string name="settings_fullscreen">Mode Layar Penuh</string>
+    <string name="settings_keep_screen_on">Layar Tetap Menyala</string>
+    <string name="settings_margin_adjustment">Penyesuaian Margin Terminal</string>
+    <string name="settings_margin_adjustment_desc">Sesuaikan margin bawah agar Extra Keys tidak tertutup keyboard</string>
+    <string name="settings_bell_behavior">Perilaku Bel</string>
+    <string name="settings_transcript_rows">Kapasitas Riwayat Baris</string>
+    <string name="settings_open_url_on_tap">Buka URL saat Diketuk</string>
+    <string name="settings_reset_appearance">Setel Ulang Tampilan &amp; Terminal</string>
+
+    <string name="settings_section_virtual_keyboard">Keyboard Virtual</string>
+    <string name="settings_section_hardware_shortcuts">Tombol Fisik &amp; Pintasan</string>
+    <string name="settings_enable_soft_keyboard">Aktifkan Keyboard Virtual</string>
+    <string name="settings_only_without_hardware_keyboard">Hanya Tanpa Keyboard Fisik</string>
+    <string name="settings_hide_keyboard_startup">Sembunyikan Keyboard saat Mulai</string>
+    <string name="settings_char_based_input">Masukan Berbasis Karakter</string>
+    <string name="settings_char_based_input_desc">Kirim karakter langsung tanpa penyangga kata IME (cocok untuk TUI/Vim)</string>
+    <string name="settings_keyboard_toggle_behavior">Perilaku Alih Keyboard</string>
+    <string name="settings_back_key">Fungsi Tombol Kembali</string>
+    <string name="settings_volume_keys">Fungsi Tombol Volume</string>
+    <string name="settings_disable_hw_shortcuts">Nonaktifkan Pintasan Keyboard Fisik</string>
+    <string name="settings_disable_hw_shortcuts_desc">Serahkan penanganan pintasan Ctrl+Alt langsung ke aplikasi terminal</string>
+    <string name="settings_ctrl_space_workaround">Penanganan Khusus Ctrl+Space</string>
+    <string name="settings_ctrl_space_workaround_desc">Perbaiki pengiriman karakter NUL dari Ctrl+Space pada sebagian keyboard</string>
+    <string name="settings_reset_keyboard">Setel Ulang Keyboard &amp; Tombol</string>
+
+    <string name="settings_section_tap_actions">Aksi Ketukan Terminal</string>
+    <string name="settings_section_response_nav">Respons &amp; Navigasi</string>
+    <string name="settings_section_mouse_sim">Simulasi Tetikus (Mode TUI)</string>
+    <string name="settings_section_tui_scroll">Gulir &amp; Navigasi (Mode TUI)</string>
+    <string name="settings_single_tap">Ketuk 1 Kali</string>
+    <string name="settings_double_tap">Ketuk 2 Kali</string>
+    <string name="settings_triple_tap">Ketuk 3 Kali</string>
+    <string name="settings_two_finger_tap">Ketuk 2 Jari</string>
+    <string name="settings_tap_response">Responsivitas Ketukan</string>
+    <string name="settings_pinch_zoom">Cubit untuk Zoom</string>
+    <string name="settings_two_finger_scroll">Gulir 2 Jari</string>
+    <string name="settings_gesture_haptics">Umpan Balik Haptik Gestur</string>
+    <string name="settings_touch_mouse">Simulasi Tetikus Sentuh</string>
+    <string name="settings_touch_mouse_desc">Ubah ketukan menjadi klik tetikus pada aplikasi TUI seperti nvim, tmux, atau htop</string>
+    <string name="settings_mouse_one_finger_tap">Ketuk 1 Jari (Mode Tetikus)</string>
+    <string name="settings_mouse_two_finger_tap">Ketuk 2 Jari (Mode Tetikus)</string>
+    <string name="settings_mouse_two_finger_anchor">Titik Klik 2 Jari</string>
+    <string name="settings_tui_one_finger_scroll">Gulir 1 Jari (TUI)</string>
+    <string name="settings_tui_two_finger_scroll">Gulir 2 Jari (TUI)</string>
+    <string name="settings_tui_scroll_speed">Kecepatan Gulir TUI</string>
+    <string name="settings_tui_scroll_invert">Balik Arah Gulir TUI</string>
+    <string name="settings_reset_gestures">Setel Ulang Gestur</string>
+
+    <string name="settings_section_logging">Pencatatan Log</string>
+    <string name="settings_section_notifications">Notifikasi &amp; Pesan Singkat</string>
+    <string name="settings_log_level">Tingkat Log</string>
+    <string name="settings_log_level_picker_title">Pilih Tingkat Log</string>
+    <string name="settings_key_logging">Catat Masukan Tombol Terminal</string>
+    <string name="settings_key_logging_desc">Catat kejadian keyboard dan IME ke logcat untuk keperluan debug</string>
+    <string name="settings_plugin_error_notif">Notifikasi Galat Plugin</string>
+    <string name="settings_crash_report_notif">Notifikasi Laporan Kerusakan</string>
+    <string name="settings_hide_session_toast">Sembunyikan Pesan Ganti Sesi</string>
+    <string name="settings_reset_diagnostics">Setel Ulang Diagnostik &amp; Notifikasi</string>
+
+    <string name="settings_section_split_toolbar">Bilah Alat Panel</string>
+    <string name="settings_section_pane_interaction">Interaksi Panel</string>
+    <string name="settings_toolbar_visibility">Tampilan Bilah Alat</string>
+    <string name="settings_toolbar_style">Gaya Bilah Alat</string>
+    <string name="settings_drag_swap">Seret untuk Menukar Posisi</string>
+    <string name="settings_drag_swap_desc">Seret pegangan panel (⋮⋮) ke panel lain untuk menukar posisi</string>
+    <string name="settings_snap_picker_layouts">Tata Letak di Menu Bagi Layar</string>
+    <string name="settings_snap_picker_count">%1$d / %2$d dipilih</string>
+    <string name="settings_reset_split_pane">Setel Ulang Pengaturan Panel</string>
+
+    <!-- Settings Picker Options -->
+    <string name="opt_cursor_bar">Garis</string>
+    <string name="opt_cursor_block">Blok</string>
+    <string name="opt_cursor_underline">Garis Bawah</string>
+    <string name="opt_blink_off">Mati (Statis)</string>
+    <string name="opt_blink_fast">Cepat (300 ms)</string>
+    <string name="opt_blink_normal">Normal (500 ms)</string>
+    <string name="opt_blink_slow">Lambat (800 ms)</string>
+    <string name="opt_blink_custom">Khusus (%1$d ms)</string>
+    <string name="opt_theme_system">Ikuti Sistem</string>
+    <string name="opt_theme_dark">Gelap</string>
+    <string name="opt_theme_light">Terang</string>
+    <string name="opt_bell_vibrate">Getar</string>
+    <string name="opt_bell_beep">Bunyi</string>
+    <string name="opt_bell_ignore">Abaikan</string>
+    <string name="opt_rows_2000">2.000 baris</string>
+    <string name="opt_rows_5000">5.000 baris</string>
+    <string name="opt_rows_10000">10.000 baris</string>
+    <string name="opt_rows_25000">25.000 baris</string>
+    <string name="opt_rows_50000">50.000 baris</string>
+    <string name="opt_rows_custom">%1$d baris</string>
+
+    <string name="opt_kbd_toggle_show_hide">Tampilkan / Sembunyikan</string>
+    <string name="opt_kbd_toggle_show_hide_desc">Membuka atau menutup keyboard tanpa menonaktifkannya</string>
+    <string name="opt_kbd_toggle_enable_disable">Aktifkan / Nonaktifkan</string>
+    <string name="opt_kbd_toggle_enable_disable_desc">Menonaktifkan pemicu keyboard virtual saat dimatikan</string>
+    <string name="opt_back_close">Kembali / Tutup</string>
+    <string name="opt_back_close_desc">Menutup hamparan, seleksi, laci sesi, atau aplikasi</string>
+    <string name="opt_back_escape">Kirim Escape</string>
+    <string name="opt_back_escape_desc">Mengirim tombol ESC ke terminal (berguna di Vim)</string>
+    <string name="opt_vol_virtual">Kontrol Terminal</string>
+    <string name="opt_vol_virtual_desc">Volume Naik = Ctrl, Volume Turun = tombol fungsi</string>
+    <string name="opt_vol_system">Volume Sistem</string>
+    <string name="opt_vol_system_desc">Tetap mengatur volume media dan sistem</string>
+
+    <string name="opt_gesture_show_keyboard">Tampilkan Keyboard</string>
+    <string name="opt_gesture_select_word">Pilih Kata</string>
+    <string name="opt_gesture_select_line">Pilih Baris</string>
+    <string name="opt_gesture_paste">Tempel</string>
+    <string name="opt_gesture_context_menu">Menu Konteks Terminal</string>
+    <string name="opt_gesture_toggle_toolbar">Alihkan Extra Keys</string>
+    <string name="opt_gesture_reset_zoom">Setel Ulang Zoom</string>
+    <string name="opt_gesture_none">Tidak Ada Aksi</string>
+
+    <string name="opt_tap_balanced">Seimbang (~200 ms)</string>
+    <string name="opt_tap_balanced_desc">Menunggu sejenak agar ketukan ganda akurat; mode tetikus tetap 0 ms</string>
+    <string name="opt_tap_instant">Instan (0 ms)</string>
+    <string name="opt_tap_instant_desc">Langsung memproses ketukan tunggal tanpa jeda</string>
+
+    <string name="opt_mouse_left_click">Klik Kiri</string>
+    <string name="opt_mouse_right_click">Klik Kanan</string>
+    <string name="opt_mouse_middle_click">Klik Tengah</string>
+    <string name="opt_mouse_shell_gesture">Ikuti Gestur Shell</string>
+    <string name="opt_mouse_none">Nonaktif</string>
+    <string name="opt_mouse_anchor_primary">Posisi Jari Pertama</string>
+    <string name="opt_mouse_anchor_midpoint">Titik Tengah 2 Jari</string>
+
+    <string name="opt_tui_1f_auto">Otomatis (Roda Tetikus / Panah)</string>
+    <string name="opt_tui_1f_auto_desc">Mengirim roda tetikus saat pelacakan aktif, atau tombol panah di layar alternatif</string>
+    <string name="opt_tui_1f_arrows">Selalu Panah Atas/Bawah</string>
+    <string name="opt_tui_1f_arrows_desc">Geser 1 jari selalu mengirim panah atas/bawah di TUI</string>
+    <string name="opt_tui_1f_page">Halaman (PageUp / PageDown)</string>
+    <string name="opt_tui_1f_page_desc">Gulir per halaman pada less, man, vim, htop, atau tmux</string>
+    <string name="opt_tui_1f_history">Paksa Riwayat Terminal</string>
+    <string name="opt_tui_1f_history_desc">Abaikan roda tetikus di shell biasa agar riwayat tetap bergulir</string>
+
+    <string name="opt_tui_2f_auto">Otomatis (Roda / Halaman / Riwayat)</string>
+    <string name="opt_tui_2f_auto_desc">Menggulir riwayat di shell, roda saat pelacakan aktif, PageUp/Down di TUI</string>
+    <string name="opt_tui_2f_page">Halaman (PageUp / PageDown)</string>
+    <string name="opt_tui_2f_page_desc">Selalu kirim PageUp/PageDown di TUI</string>
+    <string name="opt_tui_2f_arrows">Panah Atas/Bawah</string>
+    <string name="opt_tui_2f_arrows_desc">Mengirim tombol panah atas/bawah saat menggeser 2 jari di TUI</string>
+    <string name="opt_tui_2f_history">Riwayat Terminal</string>
+    <string name="opt_tui_2f_history_desc">Selalu menggulir riwayat terminal utama jika tersedia</string>
+
+    <string name="opt_tui_speed_slow">Lambat (0,6×)</string>
+    <string name="opt_tui_speed_normal">Normal (1,0×)</string>
+    <string name="opt_tui_speed_fast">Cepat (1,65×)</string>
+
+    <string name="opt_split_vis_always">Selalu Tampil</string>
+    <string name="opt_split_vis_auto_hide">Sembunyikan Otomatis (2,5 dtk)</string>
+    <string name="opt_split_vis_auto_hide_desc">Muncul saat berpindah panel atau menyentuh tepi atas</string>
+    <string name="opt_split_vis_hidden">Tersembunyi</string>
+    <string name="opt_split_vis_hidden_desc">Hanya menampilkan garis batas panel aktif</string>
+
+    <string name="opt_split_style_solid">Solid</string>
+    <string name="opt_split_style_compact">Ringkas</string>
+    <string name="opt_split_style_compact_desc">Bilah tipis 18 dp dengan tombol lebih kecil</string>
+    <string name="opt_split_style_transparent">Melayang (Transparan)</string>
+    <string name="opt_split_style_transparent_desc">Kapsul mini melayang tanpa mengurangi baris terminal</string>
+
+    <string name="opt_log_desc_0">Nonaktifkan pencatatan log</string>
+    <string name="opt_log_desc_1">Hanya galat kritis dan kegagalan fatal</string>
+    <string name="opt_log_desc_2">Galat dan peringatan penting</string>
+    <string name="opt_log_desc_3">Galat, peringatan, dan alur normal</string>
+    <string name="opt_log_desc_4">Log rinci untuk penelusuran bug</string>
+    <string name="opt_log_desc_5">Log paling lengkap termasuk jejak internal</string>
+
+    <!-- Styling Screen -->
+    <string name="styling_title">Tema &amp; Font</string>
+    <string name="styling_subtitle_counts">%1$d tema • %2$d font</string>
+    <string name="styling_reset_cd">Setel ulang ke bawaan</string>
+    <string name="styling_search_colors_placeholder">Cari tema warna…</string>
+    <string name="styling_search_fonts_placeholder">Cari font terminal…</string>
+    <string name="styling_empty_colors">Tidak ada tema warna yang cocok</string>
+    <string name="styling_empty_fonts">Tidak ada font yang cocok</string>
+    <string name="styling_tab_colors">Warna (%1$d)</string>
+    <string name="styling_tab_fonts">Font (%1$d)</string>
+    <string name="styling_clear_search_cd">Hapus pencarian</string>
+    <string name="styling_filter_all">Semua</string>
+    <string name="styling_filter_dark">Gelap</string>
+    <string name="styling_filter_light">Terang</string>
+    <string name="styling_badge_dark">GELAP</string>
+    <string name="styling_badge_light">TERANG</string>
+    <string name="styling_license_cd">Lisensi</string>
+    <string name="styling_active_cd">Aktif</string>
+    <string name="styling_custom_color">Khusus</string>
+    <string name="styling_custom_font">Font Khusus</string>
+    <string name="styling_custom_color_file">Khusus (colors.properties)</string>
+    <string name="styling_custom_font_file">Khusus (font.ttf)</string>
+    <string name="styling_default_color_label">Bawaan (OLED Black)</string>
+    <string name="styling_default_font_label">Bawaan (JetBrains Mono Nerd)</string>
+    <string name="styling_default_font_badge">Bawaan • Regular • v3.5.1</string>
+    <string name="styling_reset_dialog_title">Setel Ulang ke Bawaan</string>
+    <string name="styling_reset_colors_title">Setel Ulang Tema Warna</string>
+    <string name="styling_reset_colors_target">OLED Black</string>
+    <string name="styling_reset_font_title">Setel Ulang Font Terminal</string>
+    <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
+    <string name="styling_reset_both_title">Setel Ulang Warna &amp; Font</string>
+    <string name="styling_error_apply_color">Gagal menerapkan tema warna: %1$s</string>
+    <string name="styling_error_apply_font">Gagal menerapkan font: %1$s</string>
+    <string name="styling_error_load">Gagal memuat tema dan font: %1$s</string>
+    <string name="styling_error_search">Gagal mencari tema: %1$s</string>
+    <string name="styling_error_reset_color">Gagal menyetel ulang warna: %1$s</string>
+    <string name="styling_error_reset_font">Gagal menyetel ulang font: %1$s</string>
+
+    <!-- Extra Keys Editor -->
+    <string name="extra_keys_settings_title">Editor Extra Keys</string>
+    <string name="extra_keys_editor_subtitle">Tahan untuk menggeser • Ketuk untuk menyunting</string>
+    <string name="extra_keys_editor_save">Simpan</string>
+    <string name="extra_keys_editor_saving">Menyimpan…</string>
+    <string name="extra_keys_editor_reset_default">Setel Ulang Bawaan</string>
+    <string name="extra_keys_editor_add_row">Baris</string>
+    <string name="extra_keys_editor_presets">Prasetel</string>
+    <string name="extra_keys_editor_style_label">Gaya:</string>
+    <string name="extra_keys_editor_trash_drop">Lepas di sini untuk menghapus tombol</string>
+    <string name="extra_keys_editor_empty_row">Baris kosong — seret atau pilih tombol di bawah</string>
+    <string name="extra_keys_editor_saved_message">Extra keys disimpan ke termux.properties</string>
+    <string name="extra_keys_editor_catalog_title">Tambah Tombol</string>
+    <string name="extra_keys_editor_catalog_hint">Ketuk untuk menambah • Tahan &amp; seret ke slot</string>
+    <string name="extra_keys_editor_macro_title">Sunting Tombol &amp; Makro</string>
+    <string name="extra_keys_editor_tap_section">Aksi Ketuk</string>
+    <string name="extra_keys_editor_swipe_section">Aksi Geser ke Atas (Pop-up)</string>
+    <string name="extra_keys_editor_swipe_enable">Aktifkan makro geser ke atas</string>
+    <string name="extra_keys_editor_mode_single">1 Tombol</string>
+    <string name="extra_keys_editor_mode_macro">Makro Multitombol</string>
+    <string name="extra_keys_editor_key_or_macro">Nilai Tombol / Makro</string>
+    <string name="extra_keys_editor_display_label">Label Tombol (Opsional)</string>
+    <string name="extra_keys_editor_shell_command">Perintah Shell (ke makro)</string>
+    <string name="extra_keys_editor_convert_command">Ubah</string>
+    <string name="extra_keys_editor_swipe_presets">Prasetel Kombinasi</string>
+    <string name="extra_keys_editor_custom_button">Khusus</string>
+    <string name="extra_keys_editor_apply">Terapkan</string>
+    <string name="extra_keys_editor_cancel">Batal</string>
+    <string name="extra_keys_editor_duplicate">Duplikat</string>
+    <string name="extra_keys_editor_delete">Hapus</string>
+    <string name="extra_keys_editor_warning_dismiss">Tutup</string>
+    <string name="extra_keys_editor_inspector_hint">Ketuk tombol di kisi untuk menyunting dan mengatur makro</string>
+    <string name="extra_keys_editor_custom_key_title">Tambah Tombol / Makro Khusus</string>
+    <string name="extra_keys_editor_row_label">Baris %1$d</string>
+    <string name="extra_keys_editor_remove_row">Hapus Baris</string>
+
+    <string name="extra_keys_tab_presets">Prasetel</string>
+    <string name="extra_keys_tab_keys">Pilih Tombol</string>
+    <string name="extra_keys_tab_manual">Manual</string>
+    <string name="extra_keys_target_tap">Ketuk</string>
+    <string name="extra_keys_target_swipe">Geser ke Atas</string>
+    <string name="extra_keys_swipe_disabled">Geser ke atas nonaktif</string>
+    <string name="extra_keys_no_keys_selected">Belum ada tombol dipilih</string>
+    <string name="extra_keys_pick_partner_key">Pilih 1 tombol pasangan setelah %1$s</string>
+    <string name="extra_keys_remove_token_cd">Hapus %1$s</string>
+    <string name="extra_keys_popular">Populer</string>
+    <string name="extra_keys_manual_macro_hint">Misalnya: CTRL c, PASTE ENTER, CTRL b d</string>
+    <string name="extra_keys_manual_key_hint">Misalnya: ESC, F1, CTRL, PASTE, |</string>
+    <string name="extra_keys_manual_display_hint">Misalnya: ^C, detach, ⎘↵, :wq</string>
+    <string name="extra_keys_move_left_cd">Geser ke kiri</string>
+    <string name="extra_keys_move_right_cd">Geser ke kanan</string>
+    <string name="extra_keys_edit_macro_cd">Sunting tombol &amp; makro geser ke atas</string>
+    <string name="extra_keys_search_keys_cd">Cari tombol</string>
+    <string name="extra_keys_search_keys_placeholder">Cari tombol (F1, CTRL, tmux, pipe…)</string>
+
+    <string name="extra_keys_cat_modifiers">Kontrol</string>
+    <string name="extra_keys_cat_navigation">Navigasi</string>
+    <string name="extra_keys_cat_function">F1–F12</string>
+    <string name="extra_keys_cat_termux">Termux</string>
+    <string name="extra_keys_cat_macros">Makro</string>
+    <string name="extra_keys_cat_symbols">Simbol</string>
+
+    <string name="extra_keys_preset_group_shell">Kontrol &amp; Navigasi</string>
+    <string name="extra_keys_preset_group_tmux">Tmux</string>
+    <string name="extra_keys_preset_group_editor">Vim &amp; Nano</string>
+    <string name="extra_keys_preset_group_commands">Aksi &amp; Perintah</string>
+
+    <string name="extra_keys_builder_group_modifiers">Pengubah &amp; Kontrol</string>
+    <string name="extra_keys_builder_group_termux">Aksi Termux</string>
+    <string name="extra_keys_builder_group_function">F1–F12</string>
+    <string name="extra_keys_builder_group_navigation">Navigasi</string>
+    <string name="extra_keys_builder_group_letters">Huruf a–z</string>
+    <string name="extra_keys_builder_group_symbols">Simbol</string>
+
+    <string name="extra_keys_style_default">Bawaan</string>
+    <string name="extra_keys_style_default_desc">Kombinasi simbol dan teks standar Termux</string>
+    <string name="extra_keys_style_arrows_all">Semua Panah</string>
+    <string name="extra_keys_style_arrows_all_desc">Semua tombol khusus menggunakan ikon panah atau simbol</string>
+    <string name="extra_keys_style_arrows_only">Hanya Panah</string>
+    <string name="extra_keys_style_arrows_only_desc">Hanya tombol panah yang menggunakan ikon</string>
+    <string name="extra_keys_style_all">Semua Simbol</string>
+    <string name="extra_keys_style_all_desc">Gaya simbol ISO lengkap beserta panah</string>
+    <string name="extra_keys_style_none">Teks Saja</string>
+    <string name="extra_keys_style_none_desc">Tampilkan semua tombol sebagai teks biasa</string>
+
+    <string name="extra_keys_layout_default_title">Bawaan Termux</string>
+    <string name="extra_keys_layout_default_sub">Tata letak standar 2 baris Termux</string>
+    <string name="extra_keys_layout_dev_title">Pemrograman &amp; Tmux</string>
+    <string name="extra_keys_layout_dev_sub">Ctrl, /, |, ~, serta pintasan makro geser ke atas</string>
+    <string name="extra_keys_layout_fn_title">Keyboard + F1–F12</string>
+    <string name="extra_keys_layout_fn_sub">3 baris lengkap dengan F1–F12 untuk htop, mc, gdb</string>
+    <string name="extra_keys_layout_compact_title">Ringkas 1 Baris</string>
+    <string name="extra_keys_layout_compact_sub">Satu baris ringkas berisi tombol penting</string>
+    <string name="extra_keys_layout_macros_title">Kombinasi &amp; Makro</string>
+    <string name="extra_keys_layout_macros_sub">Baris makro siap pakai (^C, ^Z, :wq, tmux, Tempel+↵)</string>
+
+    <string name="extra_keys_error_empty_value">Nilai tombol atau makro tidak boleh kosong</string>
+    <string name="extra_keys_error_dangling_modifier">Pengubah (%1$s) di akhir makro memerlukan tombol pasangan (misalnya CTRL c, CTRL F2), atau pilih 1 Tombol</string>
+    <string name="extra_keys_error_min_one_row">Minimal harus ada 1 baris tombol sebelum menyimpan</string>
+    <string name="extra_keys_error_load">Gagal memuat konfigurasi extra keys</string>
+    <string name="extra_keys_error_save">Gagal menyimpan konfigurasi extra keys</string>
+    <string name="extra_keys_warning_invalid_config">Konfigurasi extra-keys sebelumnya tidak valid (%1$s); menampilkan tata letak bawaan.</string>
+
+    <!-- Termux App Preferences -->
+    <string name="termux_preferences_title">&TERMUX_APP_NAME;</string>
+    <string name="termux_preferences_summary">Preferensi aplikasi &TERMUX_APP_NAME;</string>
+
+        <!-- Debugging Preferences -->
+        <string name="termux_debugging_preferences_title">Debugging</string>
+        <string name="termux_debugging_preferences_summary">Preferensi untuk debugging</string>
+
+            <!-- Logging Category -->
+            <string name="termux_logging_header">Pencatatan Log</string>
+
+                <!-- Log Level -->
+                <string name="termux_log_level_title">Tingkat Log</string>
+
+                <!-- Terminal View Key Logging -->
+                <string name="termux_terminal_view_key_logging_enabled_title">Catat Masukan Tombol Terminal</string>
+                <string name="termux_terminal_view_key_logging_enabled_off">Log tidak akan mencatat masukan tombol tampilan terminal. (Bawaan)</string>
+                <string name="termux_terminal_view_key_logging_enabled_on">Logcat akan mencatat masukan tombol tampilan terminal.
+                    Catatan ini sangat rinci dan sebaiknya dinonaktifkan dalam kondisi normal agar tidak memengaruhi kinerja.</string>
+
+                <!-- Plugin Error Notifications -->
+                <string name="termux_plugin_error_notifications_enabled_title">Notifikasi Galat Plugin</string>
+                <string name="termux_plugin_error_notifications_enabled_off">Nonaktifkan notifikasi untuk galat plugin.</string>
+                <string name="termux_plugin_error_notifications_enabled_on">Tampilkan notifikasi untuk galat plugin. (Bawaan)</string>
+
+                <!-- Crash Report Notifications -->
+                <string name="termux_crash_report_notifications_enabled_title">Notifikasi Laporan Kerusakan</string>
+                <string name="termux_crash_report_notifications_enabled_off">Nonaktifkan notifikasi laporan kerusakan.</string>
+                <string name="termux_crash_report_notifications_enabled_on">Tampilkan notifikasi laporan kerusakan. (Bawaan)</string>
+
+
+        <!-- Terminal IO Preferences -->
+        <string name="termux_terminal_io_preferences_title">Terminal I/O</string>
+        <string name="termux_terminal_io_preferences_summary">Preferensi untuk Terminal I/O</string>
+
+            <!-- Keyboard Category -->
+            <string name="termux_keyboard_header">Keyboard</string>
+
+                <!-- Soft Keyboard -->
+                <string name="termux_soft_keyboard_enabled_title">Aktifkan Keyboard Virtual</string>
+                <string name="termux_soft_keyboard_enabled_off">Keyboard virtual akan dinonaktifkan.</string>
+                <string name="termux_soft_keyboard_enabled_on">Keyboard virtual akan diaktifkan. (Bawaan)</string>
+
+                <!-- Soft Keyboard Only If No Hardware-->
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_title">Keyboard Virtual Hanya Tanpa Keyboard Fisik</string>
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_off">Keyboard virtual tetap aktif meskipun
+                    keyboard fisik terhubung. (Bawaan)</string>
+                <string name="termux_soft_keyboard_enabled_only_if_no_hardware_on">Keyboard virtual hanya aktif jika
+                    tidak ada keyboard fisik yang terhubung.</string>
+
+
+        <!-- Terminal View Preferences -->
+        <string name="termux_terminal_view_preferences_title">Tampilan Terminal</string>
+        <string name="termux_terminal_view_preferences_summary">Preferensi tampilan terminal</string>
+
+            <!-- View Category -->
+            <string name="termux_terminal_view_view_header">Tampilan</string>
+
+                <!-- Terminal View Margin Adjustment -->
+                <string name="termux_terminal_view_terminal_margin_adjustment_title">Penyesuaian Margin Terminal</string>
+                <string name="termux_terminal_view_terminal_margin_adjustment_off">Penyesuaian margin terminal akan dinonaktifkan.</string>
+                <string name="termux_terminal_view_terminal_margin_adjustment_on">Penyesuaian margin terminal akan diaktifkan
+                    untuk mencegah keyboard virtual menutupi sebagian extra keys atau tampilan terminal.
+                    Jika menyebabkan kedipan layar pada perangkat Anda, silakan nonaktifkan. (Bawaan)</string>
+
+
+
+    <!-- Termux:API App Preferences -->
+    <string name="termux_api_preferences_title">&TERMUX_API_APP_NAME;</string>
+    <string name="termux_api_preferences_summary">Preferensi aplikasi &TERMUX_API_APP_NAME;</string>
+
+
+
+    <!-- Termux:Float App Preferences -->
+    <string name="termux_float_preferences_title">&TERMUX_FLOAT_APP_NAME;</string>
+    <string name="termux_float_preferences_summary">Preferensi aplikasi &TERMUX_FLOAT_APP_NAME;</string>
+
+
+
+    <!-- Termux:Tasker App Preferences -->
+    <string name="termux_tasker_preferences_title">&TERMUX_TASKER_APP_NAME;</string>
+    <string name="termux_tasker_preferences_summary">Preferensi aplikasi &TERMUX_TASKER_APP_NAME;</string>
+
+
+
+    <!-- Termux:Widget App Preferences -->
+    <string name="termux_widget_preferences_title">&TERMUX_WIDGET_APP_NAME;</string>
+    <string name="termux_widget_preferences_summary">Preferensi aplikasi &TERMUX_WIDGET_APP_NAME;</string>
+
+
+
+    <!-- About Preference -->
+    <string name="about_preference_title">Tentang</string>
+
+    <!-- Donate Preference -->
+    <string name="donate_preference_title">Donasi</string>
+
+</resources>

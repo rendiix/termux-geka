@@ -110,7 +110,7 @@ class ExtraKeysEditorViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(warningMessage = e.message ?: "Gagal memuat konfigurasi extra keys")
+                    it.copy(warningMessage = e.message ?: "Failed to load extra keys configuration")
                 }
             }
         }
@@ -430,7 +430,7 @@ class ExtraKeysEditorViewModel(
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            warningMessage = err.message ?: "Gagal menyimpan konfigurasi extra keys"
+                            warningMessage = err.message ?: "Failed to save extra keys configuration"
                         )
                     }
                     onFailure(err)

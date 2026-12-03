@@ -54,12 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.ui.components.ExpressiveDialogHeader
 import com.termux.app.ui.components.ExpressiveDialogSurface
 
@@ -82,8 +84,8 @@ fun UrlSelectionDialog(
                 icon = Icons.Default.Link,
                 iconTint = MaterialTheme.colorScheme.primary,
                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                title = "URL di Terminal",
-                subtitle = if (urls.isEmpty()) "Tidak ditemukan tautan pada transkrip" else "Ketuk untuk salin, tahan atau pilih ikon untuk buka",
+                title = stringResource(R.string.dialog_urls_title),
+                subtitle = if (urls.isEmpty()) null else stringResource(R.string.dialog_urls_subtitle_hint),
                 badgeText = if (urls.isNotEmpty()) "${urls.size}" else null
             )
 
@@ -97,7 +99,7 @@ fun UrlSelectionDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Tidak ada URL terdeteksi pada transkrip sesi terminal saat ini.",
+                        text = stringResource(R.string.dialog_urls_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(14.dp)
@@ -154,7 +156,7 @@ fun UrlSelectionDialog(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = "Buka URL",
+                                        contentDescription = stringResource(R.string.dialog_urls_open_cd),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -165,7 +167,7 @@ fun UrlSelectionDialog(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Share,
-                                        contentDescription = "Bagikan URL",
+                                        contentDescription = stringResource(R.string.dialog_urls_share_cd),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -183,7 +185,7 @@ fun UrlSelectionDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = "Tutup", fontWeight = FontWeight.Medium)
+                    Text(text = stringResource(R.string.common_close), fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -208,14 +210,14 @@ fun KillProcessConfirmDialog(
                 icon = Icons.Default.Warning,
                 iconTint = MaterialTheme.colorScheme.error,
                 iconContainer = MaterialTheme.colorScheme.errorContainer,
-                title = "Hentikan Proses Sesi?",
-                subtitle = if (pid > 0) "$sessionTitle • PID $pid" else sessionTitle
+                title = stringResource(R.string.dialog_kill_process_title),
+                subtitle = if (pid > 0) stringResource(R.string.dialog_kill_process_subtitle_pid, sessionTitle, pid) else sessionTitle
             )
 
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Sesi terminal aktif akan dihentikan paksa beserta proses yang sedang berjalan di dalamnya.",
+                text = stringResource(R.string.dialog_kill_process_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -227,7 +229,7 @@ fun KillProcessConfirmDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = "Batal")
+                    Text(text = stringResource(R.string.common_cancel))
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
@@ -241,7 +243,7 @@ fun KillProcessConfirmDialog(
                     ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(text = "Hentikan", fontWeight = FontWeight.SemiBold)
+                    Text(text = stringResource(R.string.dialog_kill_process_confirm), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -267,8 +269,7 @@ fun CreateNamedSessionDialog(
                 icon = Icons.Default.AddCircleOutline,
                 iconTint = MaterialTheme.colorScheme.primary,
                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                title = "Buat Sesi Bernama",
-                subtitle = "Beri label opsional atau jalankan mode Failsafe"
+                title = stringResource(R.string.dialog_create_session_title)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -276,7 +277,7 @@ fun CreateNamedSessionDialog(
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text("Contoh: Build Server, SSH Prod") },
+                placeholder = { Text(stringResource(R.string.dialog_create_session_placeholder)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
@@ -298,7 +299,7 @@ fun CreateNamedSessionDialog(
                         IconButton(onClick = { text = "" }) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
-                                contentDescription = "Hapus",
+                                contentDescription = stringResource(R.string.common_clear),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -319,7 +320,7 @@ fun CreateNamedSessionDialog(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Text(text = "Batal")
+                    Text(text = stringResource(R.string.common_cancel))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -330,7 +331,7 @@ fun CreateNamedSessionDialog(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(text = "Failsafe", fontWeight = FontWeight.Medium)
+                    Text(text = stringResource(R.string.dialog_create_session_failsafe), fontWeight = FontWeight.Medium)
                 }
                 Button(
                     onClick = {
@@ -341,7 +342,7 @@ fun CreateNamedSessionDialog(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(text = "Buat", fontWeight = FontWeight.SemiBold)
+                    Text(text = stringResource(R.string.common_create), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -364,14 +365,13 @@ fun ReportIssueConfirmDialog(
                 icon = Icons.Default.BugReport,
                 iconTint = MaterialTheme.colorScheme.tertiary,
                 iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
-                title = "Laporkan Masalah",
-                subtitle = "Siapkan laporan transkrip & info diagnostik"
+                title = stringResource(R.string.dialog_report_issue_title)
             )
 
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Sertakan info debug Termux dan status paket/plugin agar analisis masalah lebih lengkap?",
+                text = stringResource(R.string.dialog_report_issue_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -387,7 +387,7 @@ fun ReportIssueConfirmDialog(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(text = "Batal")
+                    Text(text = stringResource(R.string.common_cancel))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -396,7 +396,7 @@ fun ReportIssueConfirmDialog(
                     },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(text = "Tanpa Debug")
+                    Text(text = stringResource(R.string.dialog_report_without_debug))
                 }
                 Button(
                     onClick = {
@@ -405,7 +405,7 @@ fun ReportIssueConfirmDialog(
                     },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(text = "Sertakan", fontWeight = FontWeight.SemiBold)
+                    Text(text = stringResource(R.string.dialog_report_include_debug), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -428,14 +428,14 @@ fun MaxSessionsReachedDialog(
                 icon = Icons.Default.Warning,
                 iconTint = MaterialTheme.colorScheme.tertiary,
                 iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
-                title = "Batas Sesi Tercapai",
-                subtitle = "Maksimum $maxSessions sesi aktif"
+                title = stringResource(R.string.dialog_max_sessions_title),
+                subtitle = stringResource(R.string.dialog_max_sessions_subtitle, maxSessions)
             )
 
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Tutup sesi yang sudah selesai atau tidak digunakan di laci sesi terlebih dahulu sebelum membuat sesi baru.",
+                text = stringResource(R.string.dialog_max_sessions_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -447,7 +447,7 @@ fun MaxSessionsReachedDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = "Mengerti", fontWeight = FontWeight.SemiBold)
+                    Text(text = stringResource(R.string.common_ok_got_it), fontWeight = FontWeight.SemiBold)
                 }
             }
         }

@@ -73,7 +73,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
 
     private fun openUrlSafely(target: String) {
         if (target.startsWith("file://", ignoreCase = true)) {
-            ShareUtils.copyTextToClipboard(activity, target, "Link file:// disalin ke clipboard")
+            ShareUtils.copyTextToClipboard(activity, target, activity.getString(R.string.terminal_link_file_copied))
         } else {
             ShareUtils.openUrl(activity, target)
         }
@@ -155,9 +155,9 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                 dismissLinkTargetPill()
                 ShareUtils.shareText(
                     activity,
-                    if (isUrl) "Link" else "Path",
+                    activity.getString(if (isUrl) R.string.terminal_share_link_label else R.string.terminal_share_path_label),
                     target,
-                    if (isUrl) "Share Link" else "Share Path"
+                    activity.getString(if (isUrl) R.string.terminal_share_link_title else R.string.terminal_share_path_title)
                 )
             },
             onDismiss = { dismissLinkTargetPill() }
@@ -236,7 +236,12 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                     },
                     onShareUrl = { url ->
                         if (activeDialog === dialog) activeDialog = null
-                        ShareUtils.shareText(activity, "Link", url, "Share Link")
+                        ShareUtils.shareText(
+                            activity,
+                            activity.getString(R.string.terminal_share_link_label),
+                            url,
+                            activity.getString(R.string.terminal_share_link_title)
+                        )
                     },
                     onDismiss = { if (activeDialog === dialog) activeDialog = null }
                 )
@@ -418,7 +423,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                 .orEmpty()
             val title = session.mSessionName?.takeIf { it.isNotBlank() }
                 ?: session.title?.takeIf { it.isNotBlank() }
-                ?: "Termux Session"
+                ?: activity.getString(R.string.session_fallback_title)
             val keepOn = activity.preferences?.shouldKeepScreenOn() ?: terminalView.keepScreenOn
             contextSheetState = TerminalContextSheetState(
                 sessionTitle = title,
@@ -461,7 +466,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         runOnMain {
             val title = session.mSessionName?.takeIf { it.isNotBlank() }
                 ?: session.title?.takeIf { it.isNotBlank() }
-                ?: "Termux Session"
+                ?: activity.getString(R.string.session_fallback_title)
             activeDialog = OverlayDialog.KillProcess(session, session.pid, title)
         }
     }

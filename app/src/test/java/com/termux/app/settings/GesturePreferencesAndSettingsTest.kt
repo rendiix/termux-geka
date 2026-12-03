@@ -166,49 +166,49 @@ class GesturePreferencesAndSettingsTest {
             }
         }
 
-        composeRule.onNodeWithText("Gesture & Sentuhan").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Double Tap (2x Ketuk)").assertIsDisplayed().performClick()
-        composeRule.onNode(hasText("Tempel Clipboard (Paste)") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Gestures & Touch").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Double Tap").assertIsDisplayed().performClick()
+        composeRule.onNode(hasText("Paste") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_ACTION_PASTE, selectedDoubleTap)
 
-        composeRule.onNodeWithText("Responsivitas Ketukan").performScrollTo().performClick()
-        composeRule.onNodeWithText("Instan (0ms)").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Tap Response").performScrollTo().performClick()
+        composeRule.onNodeWithText("Instant (0ms)").assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_TAP_RESPONSE_INSTANT, selectedResponse)
 
         composeRule.onNodeWithText("Pinch-to-Zoom").performScrollTo().performClick()
         assertEquals(false, toggledPinch)
 
-        composeRule.onNodeWithText("Tap 1 Jari (Mode Mouse)").performScrollTo().performClick()
-        composeRule.onNode(hasText("Klik Tengah Mouse") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("One-Finger Tap (Mouse)").performScrollTo().performClick()
+        composeRule.onNode(hasText("Middle Click") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_MOUSE_ACTION_MIDDLE_CLICK, selectedMouseSingleTap)
 
-        composeRule.onNodeWithText("Ketuk 2 Jari (Mode Mouse)").performScrollTo().performClick()
-        composeRule.onNode(hasText("Ikuti Gestur Shell Biasa") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Two-Finger Tap (Mouse)").performScrollTo().performClick()
+        composeRule.onNode(hasText("Follow Shell Gesture") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE, selectedMouseTwoFingerTap)
 
-        composeRule.onNodeWithText("Titik Klik 2 Jari").performScrollTo().performClick()
-        composeRule.onNode(hasText("Titik Tengah 2 Jari") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Two-Finger Click Anchor").performScrollTo().performClick()
+        composeRule.onNode(hasText("Midpoint") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_MOUSE_ANCHOR_MIDPOINT, selectedMouseAnchor)
 
-        composeRule.onNodeWithText("Aktifkan Simulasi Mouse Sentuh").performScrollTo().performClick()
+        composeRule.onNodeWithText("Touch Mouse Simulation").performScrollTo().performClick()
         assertEquals(false, toggledTouchMouse)
 
-        composeRule.onNodeWithText("Scroll 1 Jari (TUI)").performScrollTo().performClick()
-        composeRule.onNode(hasText("Halaman (PageUp / PageDown)") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("One-Finger Scroll (TUI)").performScrollTo().performClick()
+        composeRule.onNode(hasText("Page (PageUp / PageDown)") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_TUI_SCROLL_MODE_PAGE, selectedTuiScrollMode)
 
-        composeRule.onNodeWithText("Scroll 2 Jari (TUI)").performScrollTo().performClick()
-        composeRule.onNode(hasText("Panah Atas/Bawah") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Two-Finger Scroll (TUI)").performScrollTo().performClick()
+        composeRule.onNode(hasText("Up/Down Arrows") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_TUI_SCROLL_MODE_ARROWS, selectedTuiTwoFingerScrollMode)
 
-        composeRule.onNodeWithText("Kecepatan Scroll TUI").performScrollTo().performClick()
-        composeRule.onNode(hasText("Cepat") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("TUI Scroll Speed").performScrollTo().performClick()
+        composeRule.onNode(hasText("Fast (1.65×)") and hasAnyAncestor(isDialog())).assertIsDisplayed().performClick()
         assertEquals(TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_FAST, selectedTuiScrollSpeed)
 
-        composeRule.onNodeWithText("Balik Arah Scroll TUI").performScrollTo().performClick()
+        composeRule.onNodeWithText("Invert TUI Scroll Direction").performScrollTo().performClick()
         assertEquals(true, toggledTuiScrollInvert)
 
-        composeRule.onNodeWithText("Reset Gesture ke Default").performScrollTo().performClick()
+        composeRule.onNodeWithText("Reset Gestures").performScrollTo().performClick()
         assertTrue(resetCalled)
     }
 }

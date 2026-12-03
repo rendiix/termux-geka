@@ -50,12 +50,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.ui.components.StatusPill
 import kotlin.math.max
 import kotlin.math.min
@@ -123,36 +125,38 @@ fun TextSelectionFloatingPill(
                 ) {
                     FloatingPillChip(
                         icon = Icons.Default.ContentCopy,
-                        label = "Salin",
+                        label = stringResource(R.string.common_copy),
                         highlighted = true,
                         onClick = onCopy
                     )
                     if (state.isMultiLine) {
                         FloatingPillChip(
                             icon = Icons.AutoMirrored.Filled.WrapText,
-                            label = "Gabung",
+                            label = stringResource(R.string.terminal_pill_join),
                             onClick = onCopyJoined
                         )
                     }
                     FloatingPillChip(
                         icon = Icons.Default.ContentPaste,
-                        label = "Tempel",
+                        label = stringResource(R.string.common_paste),
                         onClick = onPaste
                     )
                     FloatingPillChip(
                         icon = Icons.Default.SelectAll,
-                        label = "1 Baris",
+                        label = stringResource(R.string.terminal_pill_line),
                         onClick = onSelectLine
                     )
                     FloatingPillChip(
                         icon = Icons.Default.GridView,
-                        label = if (state.isBlockMode) "Blok ✓" else "Blok",
+                        label = stringResource(
+                            if (state.isBlockMode) R.string.terminal_pill_block_active else R.string.terminal_pill_block
+                        ),
                         activeToggle = state.isBlockMode,
                         onClick = onToggleBlock
                     )
                     FloatingPillIconButton(
                         icon = Icons.Default.MoreHoriz,
-                        contentDescription = "Lainnya",
+                        contentDescription = stringResource(R.string.common_more),
                         onClick = onMore
                     )
                 }
@@ -241,7 +245,7 @@ fun LinkTargetFloatingPill(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "Tutup Link",
+                                        contentDescription = stringResource(R.string.terminal_pill_close_link_cd),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -258,38 +262,38 @@ fun LinkTargetFloatingPill(
                             if (active.isUrl) {
                                 FloatingPillChip(
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                    label = "Buka",
+                                    label = stringResource(R.string.common_open),
                                     highlighted = true,
                                     onClick = { onOpenUrl(active.target) }
                                 )
                                 FloatingPillChip(
                                     icon = Icons.Default.ContentCopy,
-                                    label = "Salin",
+                                    label = stringResource(R.string.common_copy),
                                     onClick = { onCopyTarget(active.target) }
                                 )
                             } else {
                                 FloatingPillChip(
                                     icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                                    label = "Sisipkan",
+                                    label = stringResource(R.string.common_insert),
                                     highlighted = true,
                                     onClick = { onInsertPath(active.target) }
                                 )
                                 FloatingPillChip(
                                     icon = Icons.Default.ContentCopy,
-                                    label = "Salin Path",
+                                    label = stringResource(R.string.terminal_pill_copy_path),
                                     onClick = { onCopyTarget(active.target) }
                                 )
                             }
                             if (active.includeSelectText) {
                                 FloatingPillChip(
                                     icon = Icons.Default.TextFields,
-                                    label = "Pilih Teks",
+                                    label = stringResource(R.string.terminal_pill_select_text),
                                     onClick = onSelectText
                                 )
                             }
                             FloatingPillIconButton(
                                 icon = Icons.Default.Share,
-                                contentDescription = "Bagikan",
+                                contentDescription = stringResource(R.string.common_share),
                                 onClick = { onShareTarget(active.target, active.isUrl) }
                             )
                         }

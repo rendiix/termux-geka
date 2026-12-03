@@ -21,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import com.termux.R
 import com.termux.shared.logger.Logger
 
 /**
@@ -58,12 +60,12 @@ fun TermuxExpressiveSettingsScreen(
             TopAppBar(
                 title = {
                     val topTitle = when (currentRoute) {
-                        SettingsRoute.MAIN -> "Pengaturan"
-                        SettingsRoute.APPEARANCE_TERMINAL -> "Tampilan & Terminal"
-                        SettingsRoute.KEYBOARD_INPUT -> "Keyboard & Tombol"
-                        SettingsRoute.EXTRA_KEYS_SPLIT_PANE -> "Multi-Window & Pane"
-                        SettingsRoute.GESTURES -> "Gesture & Sentuhan"
-                        SettingsRoute.DIAGNOSTICS -> "Diagnostik & Notifikasi"
+                        SettingsRoute.MAIN -> stringResource(R.string.settings_title)
+                        SettingsRoute.APPEARANCE_TERMINAL -> stringResource(R.string.settings_appearance_title)
+                        SettingsRoute.KEYBOARD_INPUT -> stringResource(R.string.settings_keyboard_title)
+                        SettingsRoute.EXTRA_KEYS_SPLIT_PANE -> stringResource(R.string.settings_split_pane_title)
+                        SettingsRoute.GESTURES -> stringResource(R.string.settings_gestures_title)
+                        SettingsRoute.DIAGNOSTICS -> stringResource(R.string.settings_diagnostics_title)
                     }
                     Text(
                         text = topTitle,
@@ -83,7 +85,7 @@ fun TermuxExpressiveSettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.common_back)
                         )
                     }
                 },
@@ -186,17 +188,17 @@ private fun SettingsPickerDialogs(
 
     if (showLogLevelDialog) {
         val context = LocalContext.current
-        val logLevelOptions = remember(context) {
-            val levels = Logger.getLogLevelsArray()
-            val labels = Logger.getLogLevelLabelsArray(context, levels, true)
-            levels.mapIndexedNotNull { idx, rawVal ->
-                val levelInt = rawVal.toString().toIntOrNull() ?: return@mapIndexedNotNull null
-                val label = labels.getOrNull(idx)?.toString() ?: rawVal.toString()
-                SettingsPickerOption(levelInt, label, logLevelDescription(levelInt))
-            }
+        val levels = remember { Logger.getLogLevelsArray() }
+        val labels = remember(context, levels) {
+            Logger.getLogLevelLabelsArray(context, levels, true)
+        }
+        val logLevelOptions = levels.mapIndexedNotNull { idx, rawVal ->
+            val levelInt = rawVal.toString().toIntOrNull() ?: return@mapIndexedNotNull null
+            val label = labels.getOrNull(idx)?.toString() ?: rawVal.toString()
+            SettingsPickerOption(levelInt, label, logLevelDescription(levelInt))
         }
         SettingsOptionPickerDialog(
-            title = "Pilih Level Log",
+            title = stringResource(R.string.settings_log_level_picker_title),
             options = logLevelOptions,
             selectedValue = corePrefs.logLevel,
             onDismiss = onDismissLogLevel,
@@ -215,8 +217,8 @@ private fun SettingsPickerDialogs(
             GestureActionTarget.TWO_FINGER_TAP -> gesturePrefs.twoFingerTapAction
         }
         SettingsOptionPickerDialog(
-            title = target.title,
-            options = gestureActionOptions,
+            title = stringResource(target.titleRes),
+            options = gestureActionOptions(),
             selectedValue = currentAction,
             onDismiss = onDismissGestureTarget,
             onSelect = { selected ->
@@ -233,8 +235,8 @@ private fun SettingsPickerDialogs(
 
     if (showTapResponseDialog) {
         SettingsOptionPickerDialog(
-            title = "Responsivitas Ketukan",
-            options = tapResponseModeOptions,
+            title = stringResource(R.string.settings_tap_response),
+            options = tapResponseModeOptions(),
             selectedValue = gesturePrefs.tapResponseMode,
             onDismiss = onDismissTapResponse,
             onSelect = { selected ->
@@ -248,8 +250,8 @@ private fun SettingsPickerDialogs(
         val props = corePrefs.properties
         when (target) {
             AppearancePickerTarget.CURSOR_STYLE -> SettingsOptionPickerDialog(
-                title = "Gaya Kursor",
-                options = cursorStyleOptions,
+                title = stringResource(R.string.settings_cursor_style),
+                options = cursorStyleOptions(),
                 selectedValue = props.cursorStyle,
                 onDismiss = onDismissAppearanceTarget,
                 onSelect = {
@@ -258,8 +260,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             AppearancePickerTarget.CURSOR_BLINK_RATE -> SettingsOptionPickerDialog(
-                title = "Kedipan Kursor",
-                options = cursorBlinkRateOptions,
+                title = stringResource(R.string.settings_cursor_blink),
+                options = cursorBlinkRateOptions(),
                 selectedValue = props.cursorBlinkRate,
                 onDismiss = onDismissAppearanceTarget,
                 onSelect = {
@@ -268,8 +270,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             AppearancePickerTarget.NIGHT_MODE -> SettingsOptionPickerDialog(
-                title = "Tema Antarmuka",
-                options = nightModeOptions,
+                title = stringResource(R.string.settings_app_theme),
+                options = nightModeOptions(),
                 selectedValue = props.nightMode,
                 onDismiss = onDismissAppearanceTarget,
                 onSelect = {
@@ -278,8 +280,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             AppearancePickerTarget.BELL_BEHAVIOUR -> SettingsOptionPickerDialog(
-                title = "Karakter Bell",
-                options = bellBehaviourOptions,
+                title = stringResource(R.string.settings_bell_behavior),
+                options = bellBehaviourOptions(),
                 selectedValue = props.bellBehaviour,
                 onDismiss = onDismissAppearanceTarget,
                 onSelect = {
@@ -288,8 +290,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             AppearancePickerTarget.TRANSCRIPT_ROWS -> SettingsOptionPickerDialog(
-                title = "Kapasitas Riwayat Baris",
-                options = transcriptRowsOptions,
+                title = stringResource(R.string.settings_transcript_rows),
+                options = transcriptRowsOptions(),
                 selectedValue = props.transcriptRows,
                 onDismiss = onDismissAppearanceTarget,
                 onSelect = {
@@ -304,8 +306,8 @@ private fun SettingsPickerDialogs(
         val props = corePrefs.properties
         when (target) {
             KeyboardPickerTarget.SOFT_KEYBOARD_TOGGLE -> SettingsOptionPickerDialog(
-                title = "Perilaku Toggle Keyboard",
-                options = softKeyboardToggleOptions,
+                title = stringResource(R.string.settings_keyboard_toggle_behavior),
+                options = softKeyboardToggleOptions(),
                 selectedValue = props.softKeyboardToggleBehaviour,
                 onDismiss = onDismissKeyboardTarget,
                 onSelect = {
@@ -314,8 +316,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             KeyboardPickerTarget.BACK_KEY -> SettingsOptionPickerDialog(
-                title = "Fungsi Tombol Back",
-                options = backKeyOptions,
+                title = stringResource(R.string.settings_back_key),
+                options = backKeyOptions(),
                 selectedValue = props.backKeyBehaviour,
                 onDismiss = onDismissKeyboardTarget,
                 onSelect = {
@@ -324,8 +326,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             KeyboardPickerTarget.VOLUME_KEYS -> SettingsOptionPickerDialog(
-                title = "Fungsi Tombol Volume",
-                options = volumeKeysOptions,
+                title = stringResource(R.string.settings_volume_keys),
+                options = volumeKeysOptions(),
                 selectedValue = props.volumeKeysBehaviour,
                 onDismiss = onDismissKeyboardTarget,
                 onSelect = {
@@ -339,8 +341,8 @@ private fun SettingsPickerDialogs(
     activeMouseTarget?.let { target ->
         when (target) {
             MousePickerTarget.MOUSE_SINGLE_TAP -> SettingsOptionPickerDialog(
-                title = "Tap 1 Jari (Mode Mouse)",
-                options = mouseClickActionOptions,
+                title = stringResource(R.string.settings_mouse_one_finger_tap),
+                options = mouseClickActionOptions(),
                 selectedValue = gesturePrefs.mouseSingleTapAction,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -349,8 +351,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             MousePickerTarget.MOUSE_TWO_FINGER_TAP -> SettingsOptionPickerDialog(
-                title = "Ketuk 2 Jari (Mode Mouse)",
-                options = mouseClickActionOptions,
+                title = stringResource(R.string.settings_mouse_two_finger_tap),
+                options = mouseClickActionOptions(),
                 selectedValue = gesturePrefs.mouseTwoFingerTapAction,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -359,8 +361,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             MousePickerTarget.MOUSE_TWO_FINGER_ANCHOR -> SettingsOptionPickerDialog(
-                title = "Titik Klik 2 Jari",
-                options = mouseTwoFingerAnchorOptions,
+                title = stringResource(R.string.settings_mouse_two_finger_anchor),
+                options = mouseTwoFingerAnchorOptions(),
                 selectedValue = gesturePrefs.mouseTwoFingerAnchor,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -369,8 +371,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             MousePickerTarget.TUI_SCROLL_MODE -> SettingsOptionPickerDialog(
-                title = "Scroll 1 Jari (TUI)",
-                options = tuiOneFingerScrollModeOptions,
+                title = stringResource(R.string.settings_tui_one_finger_scroll),
+                options = tuiOneFingerScrollModeOptions(),
                 selectedValue = gesturePrefs.tuiScrollMode,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -379,8 +381,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             MousePickerTarget.TUI_TWO_FINGER_SCROLL_MODE -> SettingsOptionPickerDialog(
-                title = "Scroll 2 Jari (TUI)",
-                options = tuiTwoFingerScrollModeOptions,
+                title = stringResource(R.string.settings_tui_two_finger_scroll),
+                options = tuiTwoFingerScrollModeOptions(),
                 selectedValue = gesturePrefs.tuiTwoFingerScrollMode,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -389,8 +391,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             MousePickerTarget.TUI_SCROLL_SPEED -> SettingsOptionPickerDialog(
-                title = "Kecepatan Scroll TUI",
-                options = tuiScrollSpeedOptions,
+                title = stringResource(R.string.settings_tui_scroll_speed),
+                options = tuiScrollSpeedOptions(),
                 selectedValue = gesturePrefs.tuiScrollSpeed,
                 onDismiss = onDismissMouseTarget,
                 onSelect = {
@@ -404,8 +406,8 @@ private fun SettingsPickerDialogs(
     activeSplitPaneTarget?.let { target ->
         when (target) {
             SplitPanePickerTarget.TOOLBAR_VISIBILITY -> SettingsOptionPickerDialog(
-                title = "Tampilan Toolbar Panel",
-                options = splitToolbarVisibilityOptions,
+                title = stringResource(R.string.settings_toolbar_visibility),
+                options = splitToolbarVisibilityOptions(),
                 selectedValue = splitPanePrefs.toolbarVisibility,
                 onDismiss = onDismissSplitPaneTarget,
                 onSelect = {
@@ -414,8 +416,8 @@ private fun SettingsPickerDialogs(
                 }
             )
             SplitPanePickerTarget.TOOLBAR_STYLE -> SettingsOptionPickerDialog(
-                title = "Gaya Toolbar Panel",
-                options = splitToolbarStyleOptions,
+                title = stringResource(R.string.settings_toolbar_style),
+                options = splitToolbarStyleOptions(),
                 selectedValue = splitPanePrefs.toolbarStyle,
                 onDismiss = onDismissSplitPaneTarget,
                 onSelect = {

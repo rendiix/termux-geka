@@ -61,7 +61,7 @@ fun ExpressiveDialogHeader(
     iconTint: Color,
     iconContainer: Color,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     badgeText: String? = null,
     iconBoxSize: Dp = 38.dp,
     iconBoxCornerRadius: Dp = 12.dp,
@@ -103,13 +103,15 @@ fun ExpressiveDialogHeader(
                     StatusPill(label = badgeText, badgeColor = iconTint)
                 }
             }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

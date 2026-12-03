@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.termux.BuildConfig
+import com.termux.R
 import com.termux.app.models.UserAction
 import com.termux.app.ui.settings.SettingsViewModel
 import com.termux.app.ui.settings.TermuxExpressiveSettingsScreen
@@ -115,7 +116,7 @@ class SettingsActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val reportInfo = withContext(Dispatchers.IO) {
-                    val title = "About"
+                    val title = getString(R.string.about_preference_title)
                     val aboutString = buildString {
                         append("## Termux Geka\n\n")
                         append("Unofficial personal fork of `termux/termux-app` (modified 2026).\n\n")
@@ -162,7 +163,7 @@ class SettingsActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val reportInfo = withContext(Dispatchers.IO) {
-                    val title = "System Report"
+                    val title = getString(R.string.settings_system_report_title)
                     val userActionName = UserAction.REPORT_ISSUE_FROM_TRANSCRIPT.getName()
                     ReportInfo(userActionName, TermuxConstants.TERMUX_APP.TERMUX_SETTINGS_ACTIVITY_NAME, title).apply {
                         reportString = TermuxUtils.getReportIssueMarkdownString(this@SettingsActivity)

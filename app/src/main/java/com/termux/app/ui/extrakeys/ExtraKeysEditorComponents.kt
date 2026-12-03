@@ -253,10 +253,10 @@ internal fun SelectedKeyInspectorBar(
             }
 
             IconButton(onClick = onNudgeLeft, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Move left", modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.extra_keys_move_left_cd), modifier = Modifier.size(18.dp))
             }
             IconButton(onClick = onNudgeRight, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Move right", modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.extra_keys_move_right_cd), modifier = Modifier.size(18.dp))
             }
             IconButton(
                 onClick = { onEditMacro(selectedKey) },
@@ -266,7 +266,7 @@ internal fun SelectedKeyInspectorBar(
             ) {
                 Icon(
                     Icons.Default.Edit,
-                    contentDescription = "Edit key & swipe-up macro",
+                    contentDescription = stringResource(R.string.extra_keys_edit_macro_cd),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(17.dp)
                 )
@@ -396,11 +396,12 @@ internal fun Modifier.tapOrLongPressDrag(
         }
 }
 
+@Composable
 internal fun categoryLabel(category: ExtraKeyCategory): String = when (category) {
-    ExtraKeyCategory.MODIFIERS -> "Kontrol"
-    ExtraKeyCategory.NAVIGATION -> "Navigasi"
-    ExtraKeyCategory.FUNCTION -> "F1–F12"
-    ExtraKeyCategory.TERMUX -> "Termux"
-    ExtraKeyCategory.MACROS -> "Makro"
-    ExtraKeyCategory.SYMBOLS -> "Simbol"
+    ExtraKeyCategory.MODIFIERS -> stringResource(R.string.extra_keys_cat_modifiers)
+    ExtraKeyCategory.NAVIGATION -> stringResource(R.string.extra_keys_cat_navigation)
+    ExtraKeyCategory.FUNCTION -> stringResource(R.string.extra_keys_cat_function)
+    ExtraKeyCategory.TERMUX -> stringResource(R.string.extra_keys_cat_termux)
+    ExtraKeyCategory.MACROS -> stringResource(R.string.extra_keys_cat_macros)
+    ExtraKeyCategory.SYMBOLS -> stringResource(R.string.extra_keys_cat_symbols)
 }

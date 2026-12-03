@@ -1,5 +1,8 @@
 package com.termux.app.terminal.split
 
+import androidx.annotation.StringRes
+import com.termux.R
+
 /**
  * Windows 11-style Snap Layout presets for Termux multi-window split panes.
  * Up to [MAX_ENABLED_PRESETS] presets can be active in the quick Snap Picker at once.
@@ -8,20 +11,21 @@ enum class SplitLayoutPreset(
     val id: String,
     val slotCount: Int,
     val label: String,
+    @StringRes val labelRes: Int,
     val shortLabel: String
 ) {
-    SINGLE("single", 1, "1 Penuh", "1"),
-    SPLIT_2_VERTICAL("split_2_v", 2, "2 Atas-Bawah", "2V"),
-    SPLIT_2_HORIZONTAL("split_2_h", 2, "2 Kanan-Kiri", "2H"),
-    SPLIT_2_TOP_BIG("split_2_top_big", 2, "2 Besar Atas", "2T+"),
-    SPLIT_2_LEFT_BIG("split_2_left_big", 2, "2 Besar Kiri", "2L+"),
-    SPLIT_3_TOP_WIDE("split_3_top", 3, "3 Fokus Atas", "1+2"),
-    SPLIT_3_BOTTOM_WIDE("split_3_bottom", 3, "3 Fokus Bawah", "2+1"),
-    SPLIT_3_LEFT_WIDE("split_3_left", 3, "3 Fokus Kiri", "1|2"),
-    SPLIT_3_RIGHT_WIDE("split_3_right", 3, "3 Fokus Kanan", "2|1"),
-    SPLIT_3_ROWS("split_3_rows", 3, "3 Baris Rata", "3V"),
-    SPLIT_3_COLS("split_3_cols", 3, "3 Kolom Rata", "3H"),
-    SPLIT_4_GRID("split_4_grid", 4, "4 Grid 2×2", "2×2");
+    SINGLE("single", 1, "Single", R.string.split_preset_single, "1"),
+    SPLIT_2_VERTICAL("split_2_v", 2, "2 Stacked", R.string.split_preset_2_v, "2V"),
+    SPLIT_2_HORIZONTAL("split_2_h", 2, "2 Side-by-Side", R.string.split_preset_2_h, "2H"),
+    SPLIT_2_TOP_BIG("split_2_top_big", 2, "2 Top Focus", R.string.split_preset_2_top_big, "2T+"),
+    SPLIT_2_LEFT_BIG("split_2_left_big", 2, "2 Left Focus", R.string.split_preset_2_left_big, "2L+"),
+    SPLIT_3_TOP_WIDE("split_3_top", 3, "3 Top Wide", R.string.split_preset_3_top, "1+2"),
+    SPLIT_3_BOTTOM_WIDE("split_3_bottom", 3, "3 Bottom Wide", R.string.split_preset_3_bottom, "2+1"),
+    SPLIT_3_LEFT_WIDE("split_3_left", 3, "3 Left Wide", R.string.split_preset_3_left, "1|2"),
+    SPLIT_3_RIGHT_WIDE("split_3_right", 3, "3 Right Wide", R.string.split_preset_3_right, "2|1"),
+    SPLIT_3_ROWS("split_3_rows", 3, "3 Equal Rows", R.string.split_preset_3_rows, "3V"),
+    SPLIT_3_COLS("split_3_cols", 3, "3 Equal Columns", R.string.split_preset_3_cols, "3H"),
+    SPLIT_4_GRID("split_4_grid", 4, "4 Grid 2×2", R.string.split_preset_4_grid, "2×2");
 
     companion object {
         const val MAX_ENABLED_PRESETS = 6

@@ -43,11 +43,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.R
 import com.termux.app.styling.ColorFilter
 import com.termux.app.styling.ColorThemeItem
 import com.termux.app.styling.FontItem
@@ -74,14 +76,14 @@ internal fun StylingTabSwitcher(
                 .padding(4.dp)
         ) {
             TabPillButton(
-                label = "Warna ($colorCount)",
+                label = stringResource(R.string.styling_tab_colors, colorCount),
                 icon = Icons.Default.Palette,
                 selected = selectedTab == StylingTab.COLORS,
                 onClick = { onSelectTab(StylingTab.COLORS) },
                 modifier = Modifier.weight(1f)
             )
             TabPillButton(
-                label = "Font ($fontCount)",
+                label = stringResource(R.string.styling_tab_fonts, fontCount),
                 icon = Icons.Default.FontDownload,
                 selected = selectedTab == StylingTab.FONTS,
                 onClick = { onSelectTab(StylingTab.FONTS) },
@@ -190,7 +192,7 @@ internal fun StylingSearchField(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Hapus pencarian",
+                        contentDescription = stringResource(R.string.styling_clear_search_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -210,17 +212,17 @@ internal fun ColorFilterRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         FilterChipPill(
-            label = "Semua",
+            label = stringResource(R.string.styling_filter_all),
             selected = selectedFilter == ColorFilter.ALL,
             onClick = { onSelectFilter(ColorFilter.ALL) }
         )
         FilterChipPill(
-            label = "Gelap",
+            label = stringResource(R.string.styling_filter_dark),
             selected = selectedFilter == ColorFilter.DARK,
             onClick = { onSelectFilter(ColorFilter.DARK) }
         )
         FilterChipPill(
-            label = "Terang",
+            label = stringResource(R.string.styling_filter_light),
             selected = selectedFilter == ColorFilter.LIGHT,
             onClick = { onSelectFilter(ColorFilter.LIGHT) }
         )
@@ -345,7 +347,7 @@ internal fun ColorThemeRow(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     StatusPill(
-                        label = if (item.isDark) "GELAP" else "TERANG",
+                        label = stringResource(if (item.isDark) R.string.styling_badge_dark else R.string.styling_badge_light),
                         badgeColor = if (item.isDark) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -500,7 +502,7 @@ private fun StylingRowTrailingActions(
         ) {
             Icon(
                 imageVector = Icons.Default.Info,
-                contentDescription = "Lisensi",
+                contentDescription = stringResource(R.string.styling_license_cd),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
@@ -517,7 +519,7 @@ private fun StylingRowTrailingActions(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Check,
-                    contentDescription = "Aktif",
+                    contentDescription = stringResource(R.string.styling_active_cd),
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(14.dp)
                 )
@@ -555,39 +557,32 @@ internal fun ResetStylingDialog(
         shape = RoundedCornerShape(24.dp),
         title = {
             Text(
-                text = "Reset ke Default",
+                text = stringResource(R.string.styling_reset_dialog_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Pilih pengaturan tampilan terminal yang ingin dikembalikan ke bawaan:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ResetOptionRow(
-                    title = "Reset Tema Warna",
-                    subtitle = "Kembali ke OLED Black default",
+                    title = stringResource(R.string.styling_reset_colors_title),
+                    subtitle = stringResource(R.string.styling_reset_colors_target),
                     onClick = onResetColors
                 )
                 ResetOptionRow(
-                    title = "Reset Font Terminal",
-                    subtitle = "Kembali ke JetBrains Mono Nerd (5 style • v3.5.1)",
+                    title = stringResource(R.string.styling_reset_font_title),
+                    subtitle = stringResource(R.string.styling_reset_font_target),
                     onClick = onResetFont
                 )
                 ResetOptionRow(
-                    title = "Reset Warna & Font",
-                    subtitle = "Kembalikan keduanya ke bawaan",
+                    title = stringResource(R.string.styling_reset_both_title),
                     onClick = onResetAll
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal")
+                Text(stringResource(R.string.common_cancel))
             }
         }
     )
@@ -596,7 +591,7 @@ internal fun ResetStylingDialog(
 @Composable
 internal fun ResetOptionRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -607,19 +602,21 @@ internal fun ResetOptionRow(
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (subtitle.isNullOrBlank()) 12.dp else 9.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
         }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.termux.R
 import com.termux.app.styling.ColorFilter
 import com.termux.app.styling.ColorPalettePreview
 import com.termux.app.styling.ColorThemeItem
@@ -86,7 +87,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                     state.copy(
                         isApplyingColor = if (isStillLatest) false else state.isApplyingColor,
                         statusMessage = result.exceptionOrNull()?.let { err ->
-                            "Gagal menerapkan warna: ${err.localizedMessage ?: "Error"}"
+                            val app = getApplication<Application>()
+                            app.getString(
+                                R.string.styling_error_apply_color,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
                         } ?: state.statusMessage
                     )
                 }
@@ -114,7 +119,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                         previewFontFamily = if (isStillLatest && typeface != null) FontFamily(typeface) else state.previewFontFamily,
                         isApplyingFont = if (isStillLatest) false else state.isApplyingFont,
                         statusMessage = applyResult.exceptionOrNull()?.let { err ->
-                            "Gagal menerapkan font: ${err.localizedMessage ?: "Error"}"
+                            val app = getApplication<Application>()
+                            app.getString(
+                                R.string.styling_error_apply_font,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
                         } ?: state.statusMessage
                     )
                 }
@@ -147,10 +156,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                         ?: customPalette
                         ?: colors.firstOrNull()?.palette
                         ?: ColorPalettePreview.fromScheme(TerminalColorScheme())
+                    val app = getApplication<Application>()
                     val initialColorLabel = when {
                         activeColorItem != null -> activeColorItem.displayName
-                        activeColorId == STYLING_CUSTOM_ID -> "Kustom (colors.properties)"
-                        else -> TermuxStylingRepository.DEFAULT_COLOR_LABEL
+                        activeColorId == STYLING_CUSTOM_ID -> app.getString(R.string.styling_custom_color_file)
+                        else -> app.getString(R.string.styling_default_color_label)
                     }
 
                     val activeFontItem = fonts.firstOrNull { it.id == activeFontId }
@@ -161,8 +171,8 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                     }
                     val initialFontLabel = when {
                         activeFontItem != null -> activeFontItem.displayName
-                        resolvedActiveFontId == STYLING_CUSTOM_ID -> "Kustom (font.ttf)"
-                        else -> TermuxStylingRepository.DEFAULT_FONT_LABEL
+                        resolvedActiveFontId == STYLING_CUSTOM_ID -> app.getString(R.string.styling_custom_font_file)
+                        else -> app.getString(R.string.styling_default_font_label)
                     }
 
                     val previewTypeface = repository.loadPreviewTypeface(activeFontItem, resolvedActiveFontId)
@@ -200,9 +210,13 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 throw e
             } catch (e: Exception) {
                 _uiState.update { state ->
+                    val app = getApplication<Application>()
                     state.copy(
                         isLoading = false,
-                        statusMessage = "Gagal memuat tema & font: ${e.localizedMessage ?: "Error"}"
+                        statusMessage = app.getString(
+                            R.string.styling_error_load,
+                            e.localizedMessage ?: app.getString(R.string.common_error)
+                        )
                     )
                 }
             }
@@ -246,7 +260,13 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 throw e
             } catch (e: Exception) {
                 _uiState.update { state ->
-                    state.copy(statusMessage = "Gagal mencari tema: ${e.localizedMessage ?: "Error"}")
+                    val app = getApplication<Application>()
+                    state.copy(
+                        statusMessage = app.getString(
+                            R.string.styling_error_search,
+                            e.localizedMessage ?: app.getString(R.string.common_error)
+                        )
+                    )
                 }
             }
         }
@@ -292,9 +312,13 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 throw e
             } catch (e: Exception) {
                 _uiState.update { state ->
+                    val app = getApplication<Application>()
                     state.copy(
                         isApplyingColor = false,
-                        statusMessage = "Gagal mereset warna: ${e.localizedMessage ?: "Error"}"
+                        statusMessage = app.getString(
+                            R.string.styling_error_reset_color,
+                            e.localizedMessage ?: app.getString(R.string.common_error)
+                        )
                     )
                 }
             }
