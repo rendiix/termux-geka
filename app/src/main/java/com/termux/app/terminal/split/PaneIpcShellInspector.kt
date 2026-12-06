@@ -86,6 +86,8 @@ internal object PaneIpcShellInspector {
         return TermuxPaneIpcServer.ShellFlavor.POSIX
     }
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     private fun readTpgid(statFile: File): Int {
         val line = try {
             if (!statFile.isFile) return -1
@@ -95,7 +97,7 @@ internal object PaneIpcShellInspector {
         }
         val rparen = line.lastIndexOf(')')
         if (rparen < 0 || rparen + 1 >= line.length) return -1
-        val fields = line.substring(rparen + 1).trim().split(Regex("\\s+"))
+        val fields = line.substring(rparen + 1).trim().split(WHITESPACE_REGEX)
         if (fields.size <= 5) return -1
         return fields[5].toIntOrNull() ?: -1
     }
@@ -161,10 +163,27 @@ internal object PaneIpcShellInspector {
 
     fun tailLines(text: String, maxLines: Int): String {
         if (text.isEmpty() || maxLines <= 0) return ""
-        val trimmed = text.trimEnd('\n', '\r')
-        if (trimmed.isEmpty()) return ""
-        val lines = trimmed.split('\n')
-        val from = maxOf(0, lines.size - maxLines)
-        return lines.subList(from, lines.size).joinToString("\n") { it.trimEnd('\r') }
+        var end = text.length
+        while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r')) {
+            end--
+        }
+        if (end == 0) return ""
+        var count = 1
+        var scan = end - 1
+        var start = 0
+        while (scan >= 0) {
+            if (text[scan] == '\n') {
+                if (count >= maxLines) {
+                    start = scan + 1
+                    break
+                }
+                count++
+            }
+            scan--
+        }
+        val slice = text.substring(start, end)
+        if (slice.indexOf('\r') < 0) return slice
+        val lines = slice.split('\n')
+        return lines.joinToString("\n") { it.trimEnd('\r') }
     }
 }

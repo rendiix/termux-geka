@@ -1,6 +1,7 @@
 package com.termux.app.terminal.io;
 
 import android.graphics.Rect;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -22,10 +23,12 @@ public class FullScreenWorkAround {
     private final WeakReference<TermuxActivity> mActivityRef;
     private final View mChildOfContent;
     private int mUsableHeightPrevious;
+    private final Rect mVisibleRect = new Rect();
     private final ViewGroup.LayoutParams mViewGroupLayoutParams;
     private final ViewTreeObserver.OnGlobalLayoutListener mLayoutListener = this::possiblyResizeChildOfContent;
 
     public static void apply(TermuxActivity activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return;
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         ViewGroup content = activity.findViewById(android.R.id.content);
         if (content == null || content.getChildCount() == 0) return;
@@ -63,6 +66,8 @@ public class FullScreenWorkAround {
     }
 
     private void possiblyResizeChildOfContent() {
+        TermuxActivity activity = mActivityRef.get();
+        if (activity == null || !activity.isVisible()) return;
         if (!mChildOfContent.isAttachedToWindow() || mViewGroupLayoutParams == null) return;
         View rootView = mChildOfContent.getRootView();
         if (rootView == null) return;
@@ -91,9 +96,8 @@ public class FullScreenWorkAround {
     }
 
     private int computeUsableHeight() {
-        Rect r = new Rect();
-        mChildOfContent.getWindowVisibleDisplayFrame(r);
-        return (r.bottom - r.top);
+        mChildOfContent.getWindowVisibleDisplayFrame(mVisibleRect);
+        return (mVisibleRect.bottom - mVisibleRect.top);
     }
 
 }

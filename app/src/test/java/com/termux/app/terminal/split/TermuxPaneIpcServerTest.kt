@@ -575,4 +575,15 @@ class TermuxPaneIpcServerTest {
         assertEquals(200, closeEmptyCode)
         assertEquals("closed 0\n", closeEmptyBody)
     }
+
+    @Test
+    fun tailLines_handlesEmptyTrailingNewlinesAndBounds() {
+        assertEquals("", PaneIpcShellInspector.tailLines("", 5))
+        assertEquals("", PaneIpcShellInspector.tailLines("\n\r\n", 5))
+        assertEquals("", PaneIpcShellInspector.tailLines("a\nb", 0))
+        assertEquals("a\nb", PaneIpcShellInspector.tailLines("a\nb\n", 5))
+        assertEquals("b\nc", PaneIpcShellInspector.tailLines("a\r\nb\r\nc\r\n", 2))
+        assertEquals("c", PaneIpcShellInspector.tailLines("a\nb\nc\n", 1))
+        assertEquals("line1\nline2", PaneIpcShellInspector.tailLines("line1\nline2", 2))
+    }
 }

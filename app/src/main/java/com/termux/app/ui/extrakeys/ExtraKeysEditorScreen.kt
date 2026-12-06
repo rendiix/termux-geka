@@ -1,6 +1,7 @@
 package com.termux.app.ui.extrakeys
 
-import android.widget.Toast
+import com.termux.shared.ui.TermuxToastBus
+import com.termux.shared.ui.ToastTone
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -196,7 +197,7 @@ fun ExtraKeysEditorScreen(
                 onSave = {
                     viewModel.save(
                         onSuccess = {
-                            Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
+                            TermuxToastBus.show(savedMessage, false, ToastTone.SUCCESS)
                             onNavigateBack()
                         },
                         onFailure = { err ->

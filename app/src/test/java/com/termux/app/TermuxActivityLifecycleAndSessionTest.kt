@@ -10,7 +10,6 @@ import android.content.res.Configuration
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
-import android.view.ContextMenu
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
@@ -18,7 +17,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.PopupMenu
-import java.lang.reflect.Proxy
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.viewpager.widget.ViewPager
@@ -35,6 +33,7 @@ import com.termux.shared.shell.command.ExecutionCommand
 import com.termux.shared.termux.shell.TermuxShellManager
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession
+import com.termux.shared.ui.TermuxToastBus
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import org.junit.After
@@ -54,7 +53,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 class TermuxActivityLifecycleAndSessionTest {
@@ -65,11 +63,12 @@ class TermuxActivityLifecycleAndSessionTest {
     fun setUp() {
         app = RuntimeEnvironment.getApplication()
         clearShellManager()
-        ShadowToast.reset()
+        TermuxToastBus.dismiss()
     }
 
     @After
     fun tearDown() {
+        TermuxToastBus.dismiss()
         clearShellManager()
     }
 
@@ -342,15 +341,15 @@ class TermuxActivityLifecycleAndSessionTest {
         TermuxShellManager.getShellManager().mTermuxSessions.add(ts1)
         TermuxShellManager.getShellManager().mTermuxSessions.add(ts2)
         client.setCurrentSession(ts1.terminalSession)
-        ShadowToast.reset()
+        TermuxToastBus.dismiss()
 
-        // Background session exits with code 2 -> stays in list and shows exit toast
+        // Background session exits with code 2 -> stays in list and shows floating pill toast
         client.onSessionFinished(ts2.terminalSession)
         assertEquals(2, service.termuxSessionsSize)
         assertFalse(activity.isFinishing)
-        val toastText = ShadowToast.getTextOfLatestToast()
+        val toastText = TermuxToastBus.currentToast.value?.message
         assertNotNull(toastText)
-        assertTrue(toastText.contains("bg"))
+        assertTrue(toastText!!.contains("bg"))
         assertTrue(toastText.contains("exited"))
 
         activityController.pause().stop().destroy()
@@ -417,27 +416,15 @@ class TermuxActivityLifecycleAndSessionTest {
         prefsField.isAccessible = true
         prefsField.set(activity, null)
 
-        // toggleTerminalToolbar and toggleKeepScreenOn must not crash when mPreferences / mTerminalView are null
+        // toggleTerminalToolbar, setKeepScreenOnEnabled, showToast and resetTerminalSession must not crash when null
         activity.toggleTerminalToolbar()
-        val toggleKeepMethod = TermuxActivity::class.java.getDeclaredMethod("toggleKeepScreenOn")
-        toggleKeepMethod.isAccessible = true
-        toggleKeepMethod.invoke(activity)
+        activity.setKeepScreenOnEnabled(true)
+        activity.showToast("test", false)
+        activity.resetTerminalSession(null)
 
         // Menu hooks with null clients / mTerminalView must not crash
         val menu = PopupMenu(activity, activity.window.decorView).menu
-        val contextMenu = Proxy.newProxyInstance(
-            ContextMenu::class.java.classLoader,
-            arrayOf(ContextMenu::class.java)
-        ) { _, method, _ ->
-            when (method.returnType) {
-                Boolean::class.javaPrimitiveType -> false
-                Int::class.javaPrimitiveType -> 0
-                else -> null
-            }
-        } as ContextMenu
         activity.onCreateOptionsMenu(menu)
-        activity.onCreateContextMenu(contextMenu, activity.window.decorView, null)
-        activity.onContextMenuClosed(menu)
 
         // Drawer open + back press with GravityCompat.START still closes drawer safely
         val drawer = activity.drawer

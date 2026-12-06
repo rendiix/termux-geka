@@ -68,6 +68,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private var paletteBgColor: Int = Color.BLACK
     private var paletteFgColor: Int = Color.WHITE
     private var paletteAccentColor: Int = Color.CYAN
+    private var hasAppliedPalette: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val showInterpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
@@ -170,9 +171,20 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     }
 
     fun updatePalette(bgColor: Int, fgColor: Int, accentColor: Int) {
-        paletteBgColor = Color.argb(255, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor))
-        paletteFgColor = Color.argb(255, Color.red(fgColor), Color.green(fgColor), Color.blue(fgColor))
-        paletteAccentColor = Color.argb(255, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        val nextBg = Color.argb(255, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor))
+        val nextFg = Color.argb(255, Color.red(fgColor), Color.green(fgColor), Color.blue(fgColor))
+        val nextAccent = Color.argb(255, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        if (hasAppliedPalette
+            && paletteBgColor == nextBg
+            && paletteFgColor == nextFg
+            && paletteAccentColor == nextAccent
+        ) {
+            return
+        }
+        hasAppliedPalette = true
+        paletteBgColor = nextBg
+        paletteFgColor = nextFg
+        paletteAccentColor = nextAccent
         applyPaletteToPanes()
     }
 
@@ -233,13 +245,15 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         activeSlotIndex = activeSlot.coerceIn(0, activeSlotViews.lastIndex)
         for (i in paneHosts.indices) {
             val title = titles.getOrNull(i) ?: context.getString(R.string.session_default_title, i + 1)
-            paneHosts[i].bindState(
+            val activeChanged = paneHosts[i].bindState(
                 slotIndex = i,
                 title = title,
                 isActive = (i == activeSlotIndex)
             )
+            if (activeChanged) {
+                paneHosts[i].applyPalette(paletteBgColor, paletteFgColor, paletteAccentColor)
+            }
         }
-        applyPaletteToPanes()
     }
 
     private fun revealOnlyPaneToolbarIfAutoHide(targetSlot: Int) {
@@ -1015,11 +1029,17 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
         }
 
-        fun bindState(slotIndex: Int, title: String, isActive: Boolean) {
+        fun bindState(slotIndex: Int, title: String, isActive: Boolean): Boolean {
             this.slotIndex = slotIndex
+            val activeChanged = (this.isPaneActive != isActive)
             this.isPaneActive = isActive
-            titleText.text = title
-            titleText.setTypeface(Typeface.MONOSPACE, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+            if (!TextUtils.equals(titleText.text, title)) {
+                titleText.text = title
+            }
+            if (activeChanged) {
+                titleText.setTypeface(Typeface.MONOSPACE, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+            }
+            return activeChanged
         }
 
         fun applyPalette(bgColor: Int, fgColor: Int, accentColor: Int) {

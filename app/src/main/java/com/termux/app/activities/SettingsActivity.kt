@@ -9,10 +9,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.termux.BuildConfig
@@ -32,6 +35,7 @@ import com.termux.shared.models.ReportInfo
 import com.termux.shared.termux.TermuxConstants
 import com.termux.shared.termux.TermuxUtils
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
+import com.termux.shared.ui.ExpressiveToastHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -92,12 +96,15 @@ class SettingsActivity : ComponentActivity() {
             }
 
             TermuxTheme(darkTheme = darkTheme) {
-                TermuxExpressiveSettingsScreen(
-                    appVersion = BuildConfig.VERSION_NAME,
-                    uiState = uiState,
-                    callbacks = callbacks,
-                    initialRouteName = initialRouteName
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    TermuxExpressiveSettingsScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        uiState = uiState,
+                        callbacks = callbacks,
+                        initialRouteName = initialRouteName
+                    )
+                    ExpressiveToastHost()
+                }
             }
         }
     }

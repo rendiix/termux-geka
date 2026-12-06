@@ -221,6 +221,10 @@ public final class ExtraKeysView extends GridLayout {
     protected int mContainerBackgroundColor;
     protected int mButtonRippleColor;
     private int mFixedToolbarHeightPx = 0;
+    private boolean mHasAppliedTerminalPalette = false;
+    private int mLastTerminalBg = 0;
+    private int mLastTerminalFg = 0;
+    private int mLastTerminalCursor = 0;
     private final Typeface mButtonTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private ColorStateList mButtonTextTintList;
     private ColorStateList mNormalBgTintList;
@@ -322,6 +326,16 @@ public final class ExtraKeysView extends GridLayout {
      * active terminal background/foreground palette and updates existing child buttons live.
      */
     public void applyTerminalPalette(int terminalBg, int terminalFg, int terminalCursor) {
+        if (mHasAppliedTerminalPalette
+                && mLastTerminalBg == terminalBg
+                && mLastTerminalFg == terminalFg
+                && mLastTerminalCursor == terminalCursor) {
+            return;
+        }
+        mHasAppliedTerminalPalette = true;
+        mLastTerminalBg = terminalBg;
+        mLastTerminalFg = terminalFg;
+        mLastTerminalCursor = terminalCursor;
         int[] palette = computeToolbarPalette(terminalBg, terminalFg, terminalCursor);
         mContainerBackgroundColor = palette[0];
         mButtonRippleColor = palette[5];
@@ -354,6 +368,7 @@ public final class ExtraKeysView extends GridLayout {
     }
 
     public void initDynamicThemeColors(Context context) {
+        mHasAppliedTerminalPalette = false;
         Context dynamicContext = DynamicColors.wrapContextIfAvailable(context);
         boolean isNight = ThemeUtils.isNightModeEnabled(context);
 
@@ -447,7 +462,10 @@ public final class ExtraKeysView extends GridLayout {
                 ViewGroup.LayoutParams rawLp = getChildAt(i).getLayoutParams();
                 if (rawLp instanceof GridLayout.LayoutParams) {
                     GridLayout.LayoutParams lp = (GridLayout.LayoutParams) rawLp;
-                    lp.height = Math.max(1, rowSlotHeight - lp.topMargin - lp.bottomMargin);
+                    int targetHeight = Math.max(1, rowSlotHeight - lp.topMargin - lp.bottomMargin);
+                    if (lp.height != targetHeight) {
+                        lp.height = targetHeight;
+                    }
                 }
             }
         }
@@ -1000,7 +1018,7 @@ public final class ExtraKeysView extends GridLayout {
         button.setTypeface(mButtonTypeface);
         button.setGravity(Gravity.CENTER);
         button.setPadding(0, 0, 0, 0);
-        button.setCornerRadius((int) (8 * density));
+        button.setCornerRadius((int) (12 * density));
         button.setInsetTop(0);
         button.setInsetBottom(0);
         button.setMinHeight(0);
@@ -1122,6 +1140,7 @@ public final class ExtraKeysView extends GridLayout {
      * when a button defines a `popup` key or macro.
      */
     private static final class PopupHintMaterialButton extends MaterialButton {
+        private static final Typeface POPUP_HINT_TYPEFACE = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final Paint mPopupPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float mDensity;
         private final float mCachedAscent;
@@ -1133,7 +1152,7 @@ public final class ExtraKeysView extends GridLayout {
             mDensity = context.getResources().getDisplayMetrics().density;
             mPopupPaint.setTextSize(8f * mDensity);
             mPopupPaint.setTextAlign(Paint.Align.RIGHT);
-            mPopupPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            mPopupPaint.setTypeface(POPUP_HINT_TYPEFACE);
             mCachedAscent = mPopupPaint.getFontMetrics().ascent;
         }
 

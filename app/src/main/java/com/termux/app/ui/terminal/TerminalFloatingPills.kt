@@ -178,11 +178,12 @@ fun LinkTargetFloatingPill(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var lastState by remember { mutableStateOf(state) }
+    class PillStateRef<T>(var value: T)
+    val lastStateRef = remember { PillStateRef(state) }
     if (state != null) {
-        lastState = state
+        lastStateRef.value = state
     }
-    val active = lastState
+    val active = lastStateRef.value
     val anchorX = active?.anchorX ?: 0
     val anchorY = active?.anchorY ?: 0
     AnchoredOverlayBox(

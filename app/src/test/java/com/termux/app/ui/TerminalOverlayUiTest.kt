@@ -23,6 +23,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.termux.app.ui.terminal.BootstrapErrorDialog
+import com.termux.app.ui.terminal.BootstrapProgressDialog
 import com.termux.app.ui.terminal.CreateNamedSessionDialog
 import com.termux.app.ui.terminal.KillProcessConfirmDialog
 import com.termux.app.ui.terminal.LinkPillUiState
@@ -36,6 +38,9 @@ import com.termux.app.ui.terminal.TerminalContextSheetState
 import com.termux.app.ui.terminal.TextSelectionFloatingPill
 import com.termux.app.ui.terminal.UrlSelectionDialog
 import com.termux.app.ui.theme.TermuxTheme
+import com.termux.shared.ui.ExpressiveToastHost
+import com.termux.shared.ui.TermuxToastBus
+import com.termux.shared.ui.ToastTone
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -440,5 +445,62 @@ class TerminalOverlayUiTest {
         assertTrue(view.showContextMenu())
         assertTrue(view.showContextMenu(10f, 20f))
         assertEquals(2, intercepted)
+    }
+
+    @Test
+    fun expressiveToastHost_showsPillToastReplacesPreviousAndDismisses() {
+        TermuxToastBus.dismiss()
+        composeRule.setContent {
+            TermuxTheme(darkTheme = true, dynamicColor = false) {
+                Box(modifier = Modifier.width(420.dp).height(640.dp)) {
+                    ExpressiveToastHost()
+                }
+            }
+        }
+
+        TermuxToastBus.show("First toast", longDuration = false, tone = ToastTone.INFO)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("First toast").assertIsDisplayed()
+
+        TermuxToastBus.show("Second toast", longDuration = false, tone = ToastTone.SUCCESS)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("First toast").assertCountEquals(0)
+        composeRule.onNodeWithText("Second toast").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Second toast").assertCountEquals(0)
+    }
+
+    @Test
+    fun bootstrapProgressAndErrorDialogs_renderAndInvokeCallbacks() {
+        var showProgress by mutableStateOf(true)
+        var retried = false
+        var aborted = false
+
+        composeRule.setContent {
+            TermuxTheme(darkTheme = true, dynamicColor = false) {
+                if (showProgress) {
+                    BootstrapProgressDialog(message = "Installing bootstrap...")
+                } else {
+                    BootstrapErrorDialog(
+                        title = "Bootstrap Error",
+                        message = "Extraction failed",
+                        canRetry = true,
+                        onRetry = { retried = true },
+                        onDismissOrAbort = { aborted = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Installing bootstrap...").assertIsDisplayed()
+
+        showProgress = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Bootstrap Error").assertIsDisplayed()
+        composeRule.onNodeWithText("Extraction failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").performClick()
+        assertTrue(retried)
+        composeRule.onNodeWithText("Abort").performClick()
+        assertTrue(aborted)
     }
 }

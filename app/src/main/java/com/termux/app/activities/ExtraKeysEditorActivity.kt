@@ -6,7 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.termux.app.extrakeys.ExtraKeysRepository
 import com.termux.app.ui.extrakeys.ExtraKeysEditorScreen
@@ -14,6 +17,7 @@ import com.termux.app.ui.extrakeys.ExtraKeysEditorViewModel
 import com.termux.app.ui.theme.TermuxTheme
 import com.termux.app.ui.theme.isTermuxDarkThemeActive
 import com.termux.app.ui.theme.shouldUseTermuxDarkTheme
+import com.termux.shared.ui.ExpressiveToastHost
 
 /**
  * Interactive Material 3 Expressive editor for customizing Termux Extra Keys
@@ -49,10 +53,13 @@ class ExtraKeysEditorActivity : ComponentActivity() {
                 factory = ExtraKeysEditorViewModel.Factory(repository)
             )
             TermuxTheme(darkTheme = darkTheme) {
-                ExtraKeysEditorScreen(
-                    viewModel = viewModel,
-                    onNavigateBack = { finish() }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ExtraKeysEditorScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { finish() }
+                    )
+                    ExpressiveToastHost()
+                }
             }
         }
     }

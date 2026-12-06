@@ -10,6 +10,7 @@ import androidx.annotation.NonNull;
 
 import com.termux.shared.R;
 import com.termux.shared.data.DataUtils;
+import com.termux.shared.ui.TermuxToastBus;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -21,6 +22,16 @@ import java.util.List;
 public class Logger {
 
     private static String DEFAULT_LOG_TAG = "Logger";
+
+    public interface ToastHandler {
+        boolean onShowToast(Context context, String toastText, boolean longDuration);
+    }
+
+    private static volatile ToastHandler sToastHandler;
+
+    public static void setToastHandler(ToastHandler handler) {
+        sToastHandler = handler;
+    }
 
     public static final int LOG_LEVEL_OFF = 0; // log nothing
     public static final int LOG_LEVEL_NORMAL = 1; // start logging error, warn and info messages and stacktraces
@@ -397,6 +408,15 @@ public class Logger {
 
     public static void showToast(final Context context, final String toastText, boolean longDuration) {
         if (context == null || DataUtils.isNullOrEmpty(toastText)) return;
+
+        ToastHandler handler = sToastHandler;
+        if (handler != null && handler.onShowToast(context, toastText, longDuration)) {
+            return;
+        }
+        if (TermuxToastBus.hasActiveHost()) {
+            TermuxToastBus.show(toastText, longDuration);
+            return;
+        }
 
         new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(context, toastText, longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show());
     }

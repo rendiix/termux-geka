@@ -2,7 +2,6 @@ package com.termux.app.terminal;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -20,7 +19,6 @@ import androidx.annotation.Nullable;
 import com.termux.R;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
-import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.app.TermuxActivity;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
 import com.termux.shared.termux.TermuxConstants;
@@ -85,6 +83,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     });
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private boolean mSplitHeaderRefreshScheduled = false;
+    private final Runnable mSplitHeaderRefreshRunnable = this::refreshSplitHeadersDeferred;
+
+    private void refreshSplitHeadersDeferred() {
+        mSplitHeaderRefreshScheduled = false;
+        if (isActivityActive() && mActivity.isVisible()) {
+            mActivity.refreshSplitPaneHeaders();
+        }
+    }
     private final AtomicInteger mFontLoadGeneration = new AtomicInteger(0);
     private volatile long mLastFontSignature = 0L;
     private volatile boolean mHasAppliedFont = false;
@@ -147,6 +154,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * Should be called when mActivity.onStop() is called
      */
     public void onStop() {
+        mMainHandler.removeCallbacks(mSplitHeaderRefreshRunnable);
+        mSplitHeaderRefreshScheduled = false;
         TermuxService service = mActivity.getTermuxService();
         if (service == null || service.getTermuxTerminalSessionClient() == this) {
             updateSessionsForegroundState(false);
@@ -232,7 +241,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             }
         }
 
-        mActivity.refreshSplitPaneHeaders();
+        if (mActivity.isSplitPaneVisibleForSession(updatedSession) && !mSplitHeaderRefreshScheduled) {
+            mSplitHeaderRefreshScheduled = true;
+            mMainHandler.postDelayed(mSplitHeaderRefreshRunnable, 100L);
+        }
         termuxSessionListNotifyUpdated();
     }
 
@@ -450,7 +462,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /** Release mBellSoundPool resources */
-    private synchronized void releaseBellSoundPool() {
+    public synchronized void releaseBellSoundPool() {
         mBellSoundLoaded = false;
         mPendingBellPlay = false;
         if (mBellSoundPool != null) {
@@ -542,19 +554,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             setCurrentSession(termuxSession.getTerminalSession());
     }
 
-    @SuppressLint("InflateParams")
     public void renameSession(final TerminalSession sessionToRename) {
         if (sessionToRename == null) return;
 
         com.termux.app.ui.terminal.TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         if (bridge != null) {
             bridge.showRenameSessionDialog(sessionToRename);
-            return;
         }
-
-        TextInputDialogUtils.textInput(mActivity, R.string.title_rename_session, sessionToRename.mSessionName, R.string.action_rename_session_confirm, text -> {
-            setSessionName(sessionToRename, text);
-        }, -1, null, -1, null, null);
     }
 
     public void setSessionName(TerminalSession sessionToRename, String text) {
@@ -566,7 +572,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (termuxSession != null)
                 termuxSession.getExecutionCommand().shellName = text;
         }
-        mActivity.refreshSplitPaneHeaders();
+        if (mActivity.isSplitPaneVisibleForSession(sessionToRename)) {
+            mActivity.refreshSplitPaneHeaders();
+        }
         termuxSessionListNotifyUpdated();
     }
 
@@ -653,9 +661,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 com.termux.app.ui.terminal.TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
                 if (bridge != null) {
                     bridge.showMaxSessionsDialog(MAX_SESSIONS);
-                } else {
-                    new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
-                        .setPositiveButton(android.R.string.ok, null).show();
                 }
             }
         } else {

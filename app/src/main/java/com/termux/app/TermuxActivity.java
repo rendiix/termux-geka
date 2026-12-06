@@ -1,8 +1,8 @@
 package com.termux.app;
 
 import android.animation.ValueAnimator;
-import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks2;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -14,11 +14,9 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.view.ContextMenu;
-import android.view.ContextMenu.ContextMenuInfo;
-import android.view.Gravity;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -26,7 +24,6 @@ import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import android.widget.Toast;
 
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
@@ -41,10 +38,7 @@ import com.termux.shared.android.PermissionUtils;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
-import com.termux.app.activities.ExtraKeysEditorActivity;
-import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
-import com.termux.app.activities.TermuxStylingActivity;
 import com.termux.app.styling.TermuxStylingManager;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.app.settings.TermuxPropertiesRepository;
@@ -186,11 +180,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private final BroadcastReceiver mTermuxActivityBroadcastReceiver = new TermuxActivityBroadcastReceiver();
 
     /**
-     * The last toast shown, used cancel current toast before showing new in {@link #showToast(String, boolean)}.
-     */
-    Toast mLastToast;
-
-    /**
      * If between onResume() and onStop(). Note that only one session is in the foreground of the terminal view at the
      * time, so if the session causing a change is not in the foreground it should probably be treated as background.
      */
@@ -214,6 +203,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsInvalidState;
 
     private boolean mIsBroadcastReceiverRegistered = false;
+    private boolean mIsRootViewGlobalLayoutListenerRegistered = false;
+    private static final AtomicBoolean sCrashLogCheckedForProcess = new AtomicBoolean(false);
 
     private int mNavBarHeight;
 
@@ -227,21 +218,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private long mAppliedExtraKeysGeneration = -1L;
     private long mAppliedPropertiesGeneration = -1L;
     private boolean mLastImeVisibleInFullscreen = false;
-
-
-    private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
-    private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
-    private static final int CONTEXT_MENU_SHARE_SELECTED_TEXT = 10;
-    private static final int CONTEXT_MENU_AUTOFILL_USERNAME = 11;
-    private static final int CONTEXT_MENU_AUTOFILL_PASSWORD = 2;
-    private static final int CONTEXT_MENU_RESET_TERMINAL_ID = 3;
-    private static final int CONTEXT_MENU_KILL_PROCESS_ID = 4;
-    private static final int CONTEXT_MENU_STYLING_ID = 5;
-    private static final int CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON = 6;
-    private static final int CONTEXT_MENU_HELP_ID = 7;
-    private static final int CONTEXT_MENU_SETTINGS_ID = 8;
-    private static final int CONTEXT_MENU_REPORT_ID = 9;
-    private static final int CONTEXT_MENU_EXTRA_KEYS_ID = 12;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -269,9 +245,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // Delete ReportInfo serialized object files from cache older than 14 days
         ReportActivity.deleteReportInfoFilesOlderThanXDays(this, 14, false);
 
-        // Load Termux app SharedProperties from disk
+        // Load Termux app SharedProperties from disk unless TermuxApplication just loaded it on cold start
         mProperties = TermuxAppSharedProperties.getProperties();
-        reloadProperties();
+        if (!mProperties.wasLoadedFromDiskRecently(2000L)) {
+            reloadProperties();
+        }
 
         setActivityTheme();
 
@@ -419,8 +397,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStart();
 
-        updateMarginAdjustmentListenerState();
-
         registerTermuxActivityBroadcastReceiver();
     }
 
@@ -432,7 +408,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mIsInvalidState) return;
 
-        syncPendingStylingChanges();
+        if (!mIsOnResumeAfterOnCreate) {
+            syncPendingStylingChanges();
+        }
 
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onResume();
@@ -440,9 +418,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onResume();
 
-        // Check if a crash happened on last run of the app or if a plugin crashed and show a
-        // notification with the crash details if it did
-        TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
+        // Check if a crash happened on last run of the app or if a plugin crashed once per process
+        if (sCrashLogCheckedForProcess.compareAndSet(false, true)) {
+            TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
+        }
 
         mIsOnResumeAfterOnCreate = false;
     }
@@ -496,6 +475,26 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (mIsInvalidState) return;
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            if (mTerminalView != null) {
+                mTerminalView.trimMemoryOnBackground(true);
+            }
+            for (TerminalView view : getAllVisibleTerminalViews()) {
+                view.trimMemoryOnBackground(true);
+            }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                    && mTermuxTerminalSessionActivityClient != null) {
+                mTermuxTerminalSessionActivityClient.releaseBellSoundPool();
+            }
+        }
+    }
+
+    @Override
     public void onDestroy() {
         super.onDestroy();
 
@@ -523,11 +522,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         unregisterTermuxActivityBroadcastReceiver();
-
-        if (mLastToast != null) {
-            mLastToast.cancel();
-            mLastToast = null;
-        }
 
         if (mTermuxService != null) {
             // Only detach if this activity's client is still the active one registered with the service.
@@ -797,13 +791,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public void addTermuxActivityRootViewGlobalLayoutListener() {
         TermuxActivityRootView rootView = getTermuxActivityRootView();
-        if (rootView != null)
+        if (rootView != null && !mIsRootViewGlobalLayoutListenerRegistered) {
+            rootView.getViewTreeObserver().removeOnGlobalLayoutListener(rootView);
             rootView.getViewTreeObserver().addOnGlobalLayoutListener(rootView);
+            mIsRootViewGlobalLayoutListenerRegistered = true;
+        }
     }
 
     public void removeTermuxActivityRootViewGlobalLayoutListener() {
-        if (getTermuxActivityRootView() != null)
-            getTermuxActivityRootView().getViewTreeObserver().removeOnGlobalLayoutListener(getTermuxActivityRootView());
+        TermuxActivityRootView rootView = getTermuxActivityRootView();
+        if (rootView != null) {
+            rootView.getViewTreeObserver().removeOnGlobalLayoutListener(rootView);
+        }
+        mIsRootViewGlobalLayoutListenerRegistered = false;
     }
 
 
@@ -1062,128 +1062,26 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
-    /** Show a toast and dismiss the last one if still visible. */
+    /** Show a floating expressive toast, replacing any visible toast. */
     public void showToast(String text, boolean longDuration) {
         if (text == null || text.isEmpty()) return;
-        if (mLastToast != null) mLastToast.cancel();
-        mLastToast = Toast.makeText(TermuxActivity.this, text, longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
-        mLastToast.setGravity(Gravity.TOP, 0, 0);
-        mLastToast.show();
+        com.termux.shared.ui.TermuxToastBus.show(text, longDuration);
     }
 
-
-
-    @Override
-    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo) {
-        TerminalSession currentSession = getCurrentSession();
-        if (currentSession == null || mTerminalView == null) return;
-
-        boolean autoFillEnabled = mTerminalView.isAutoFillEnabled();
-
-        menu.add(Menu.NONE, CONTEXT_MENU_SELECT_URL_ID, Menu.NONE, R.string.action_select_url);
-        menu.add(Menu.NONE, CONTEXT_MENU_SHARE_TRANSCRIPT_ID, Menu.NONE, R.string.action_share_transcript);
-        if (!DataUtils.isNullOrEmpty(mTerminalView.getStoredSelectedText()))
-            menu.add(Menu.NONE, CONTEXT_MENU_SHARE_SELECTED_TEXT, Menu.NONE, R.string.action_share_selected_text);
-        if (autoFillEnabled)
-            menu.add(Menu.NONE, CONTEXT_MENU_AUTOFILL_USERNAME, Menu.NONE, R.string.action_autofill_username);
-        if (autoFillEnabled)
-            menu.add(Menu.NONE, CONTEXT_MENU_AUTOFILL_PASSWORD, Menu.NONE, R.string.action_autofill_password);
-        menu.add(Menu.NONE, CONTEXT_MENU_RESET_TERMINAL_ID, Menu.NONE, R.string.action_reset_terminal);
-        menu.add(Menu.NONE, CONTEXT_MENU_KILL_PROCESS_ID, Menu.NONE, getResources().getString(R.string.action_kill_process, currentSession.getPid())).setEnabled(currentSession.isRunning());
-        menu.add(Menu.NONE, CONTEXT_MENU_STYLING_ID, Menu.NONE, R.string.action_style_terminal);
-        menu.add(Menu.NONE, CONTEXT_MENU_EXTRA_KEYS_ID, Menu.NONE, R.string.action_extra_keys_editor);
-        menu.add(Menu.NONE, CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON, Menu.NONE, R.string.action_toggle_keep_screen_on).setCheckable(true).setChecked(mPreferences != null && mPreferences.shouldKeepScreenOn());
-        menu.add(Menu.NONE, CONTEXT_MENU_HELP_ID, Menu.NONE, R.string.action_open_help);
-        menu.add(Menu.NONE, CONTEXT_MENU_SETTINGS_ID, Menu.NONE, R.string.action_open_settings);
-        menu.add(Menu.NONE, CONTEXT_MENU_REPORT_ID, Menu.NONE, R.string.action_report_issue);
-    }
-
-    /** Hook system menu to show modern context sheet instead. */
+    /** Hook system menu to show modern Compose context sheet. */
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         if (mTerminalUiOverlayBridge != null) {
             mTerminalUiOverlayBridge.showContextSheet();
-        } else if (mTerminalView != null) {
-            mTerminalView.showContextMenu();
         }
         return false;
     }
 
-    @Override
-    public boolean onContextItemSelected(MenuItem item) {
-        TerminalSession session = getCurrentSession();
-
-        switch (item.getItemId()) {
-            case CONTEXT_MENU_SELECT_URL_ID:
-                if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.showUrlSelection();
-                return true;
-            case CONTEXT_MENU_SHARE_TRANSCRIPT_ID:
-                if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.shareSessionTranscript();
-                return true;
-            case CONTEXT_MENU_SHARE_SELECTED_TEXT:
-                if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.shareSelectedText();
-                return true;
-            case CONTEXT_MENU_AUTOFILL_USERNAME:
-                if (mTerminalView != null) mTerminalView.requestAutoFillUsername();
-                return true;
-            case CONTEXT_MENU_AUTOFILL_PASSWORD:
-                if (mTerminalView != null) mTerminalView.requestAutoFillPassword();
-                return true;
-            case CONTEXT_MENU_RESET_TERMINAL_ID:
-                onResetTerminalSession(session);
-                return true;
-            case CONTEXT_MENU_KILL_PROCESS_ID:
-                showKillSessionDialog(session);
-                return true;
-            case CONTEXT_MENU_STYLING_ID:
-                showStylingDialog();
-                return true;
-            case CONTEXT_MENU_EXTRA_KEYS_ID:
-                showExtraKeysEditorDialog();
-                return true;
-            case CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON:
-                toggleKeepScreenOn();
-                return true;
-            case CONTEXT_MENU_HELP_ID:
-                ActivityUtils.startActivity(this, new Intent(this, HelpActivity.class));
-                return true;
-            case CONTEXT_MENU_SETTINGS_ID:
-                ActivityUtils.startActivity(this, new Intent(this, SettingsActivity.class));
-                return true;
-            case CONTEXT_MENU_REPORT_ID:
-                if (mTermuxTerminalViewClient != null) mTermuxTerminalViewClient.reportIssueFromTranscript();
-                return true;
-            default:
-                return super.onContextItemSelected(item);
-        }
-    }
-
-    @Override
-    public void onContextMenuClosed(Menu menu) {
-        super.onContextMenuClosed(menu);
-        // onContextMenuClosed() is triggered twice if back button is pressed to dismiss instead of tap for some reason
-        if (mTerminalView != null) {
-            mTerminalView.onContextMenuClosed(menu);
-        }
-    }
-
     private void showKillSessionDialog(TerminalSession session) {
         if (session == null || isFinishing() || isDestroyed()) return;
-
         if (mTerminalUiOverlayBridge != null) {
             mTerminalUiOverlayBridge.showKillProcessDialog(session);
-            return;
         }
-
-        final AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setIcon(android.R.drawable.ic_dialog_alert);
-        b.setMessage(R.string.title_confirm_kill_process);
-        b.setPositiveButton(android.R.string.yes, (dialog, id) -> {
-            dialog.dismiss();
-            session.finishIfRunning();
-        });
-        b.setNegativeButton(android.R.string.no, null);
-        b.show();
     }
 
     public void resetTerminalSession(TerminalSession session) {
@@ -1198,14 +1096,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (mTermuxTerminalSessionActivityClient != null)
                 mTermuxTerminalSessionActivityClient.onResetTerminalSession();
         }
-    }
-
-    private void showStylingDialog() {
-        ActivityUtils.startActivity(this, new Intent(this, TermuxStylingActivity.class));
-    }
-
-    private void showExtraKeysEditorDialog() {
-        ActivityUtils.startActivity(this, new Intent(this, ExtraKeysEditorActivity.class));
     }
 
     private void reloadExtraKeys() {
@@ -1420,11 +1310,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             view.setKeepScreenOn(enabled);
         }
         mPreferences.setKeepScreenOn(enabled);
-    }
-
-    private void toggleKeepScreenOn() {
-        if (mTerminalView == null || mPreferences == null) return;
-        setKeepScreenOnEnabled(!mTerminalView.getKeepScreenOn());
     }
 
 
@@ -1960,6 +1845,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return;
         }
         applySplitState(nextState, false);
+    }
+
+    public boolean isSplitPaneVisibleForSession(@Nullable TerminalSession session) {
+        return session != null
+            && mSplitContainer != null
+            && mSplitState.isSplitMode()
+            && mSplitContainer.isSessionVisible(session);
     }
 
     public void refreshSplitPaneHeaders() {

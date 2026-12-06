@@ -1,7 +1,6 @@
 package com.termux.app.terminal;
 
 import android.annotation.SuppressLint;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Environment;
@@ -11,7 +10,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.ListView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -24,7 +22,6 @@ import com.termux.app.TermuxService;
 import com.termux.app.ui.terminal.TerminalUiOverlayBridge;
 import com.termux.view.TerminalView;
 import com.termux.shared.file.FileUtils;
-import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.shell.ShellUtils;
 import com.termux.shared.termux.TermuxBootstrap;
@@ -364,11 +361,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     private void computeOverlayOffset(@NonNull TerminalView terminalView, @NonNull int[] outOffset) {
         View overlayView = mActivity.findViewById(R.id.terminal_overlay_compose_view);
-        if (overlayView != null) {
+        View anchorView = (overlayView != null && overlayView.getVisibility() == View.VISIBLE)
+            ? overlayView
+            : (overlayView != null && overlayView.getParent() instanceof View ? (View) overlayView.getParent() : null);
+        if (anchorView != null) {
             int[] tvLoc = new int[2];
             int[] ovLoc = new int[2];
             terminalView.getLocationInWindow(tvLoc);
-            overlayView.getLocationInWindow(ovLoc);
+            anchorView.getLocationInWindow(ovLoc);
             if (tvLoc[0] != 0 || tvLoc[1] != 0 || ovLoc[0] != 0 || ovLoc[1] != 0) {
                 outOffset[0] = tvLoc[0] - ovLoc[0];
                 outOffset[1] = tvLoc[1] - ovLoc[1];
@@ -572,8 +572,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             case TERMUX_APP.GESTURE_ACTION_PASTE:
                 doPaste();
                 return true;
-            case TERMUX_APP.GESTURE_ACTION_CONTEXT_MENU:
-                return terminalView != null && terminalView.showContextMenu();
+            case TERMUX_APP.GESTURE_ACTION_CONTEXT_MENU: {
+                TerminalUiOverlayBridge overlayBridge = mActivity.getTerminalUiOverlayBridge();
+                if (overlayBridge != null) {
+                    overlayBridge.showContextSheet();
+                    return true;
+                }
+                return false;
+            }
             case TERMUX_APP.GESTURE_ACTION_TOGGLE_TOOLBAR:
                 mActivity.toggleTerminalToolbar();
                 return true;
@@ -662,8 +668,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             } else if (unicodeChar == 'k'/* keyboard */) {
                 onToggleSoftKeyboardRequest();
             } else if (unicodeChar == 'm'/* menu */) {
-                TerminalView terminalView = mActivity.getTerminalView();
-                if (terminalView != null) terminalView.showContextMenu();
+                if (bridge != null) bridge.showContextSheet();
             } else if (unicodeChar == 'r'/* rename */) {
                 mTermuxTerminalSessionActivityClient.renameSession(currentSession);
             } else if (unicodeChar == 'c'/* create */) {
@@ -1171,31 +1176,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         if (bridge != null) {
             bridge.showUrlSelectionDialog(urls);
-            return;
         }
-
-        if (urls.isEmpty()) {
-            new AlertDialog.Builder(mActivity).setMessage(R.string.title_select_url_none_found).show();
-            return;
-        }
-
-        final CharSequence[] urlArray = urls.toArray(new CharSequence[0]);
-        final AlertDialog dialog = new AlertDialog.Builder(mActivity).setItems(urlArray, (di, which) -> {
-            String url = (String) urlArray[which];
-            ShareUtils.copyTextToClipboard(mActivity, url, mActivity.getString(R.string.msg_select_url_copied_to_clipboard));
-        }).setTitle(R.string.title_select_url_dialog).create();
-
-        dialog.setOnShowListener(di -> {
-            ListView lv = dialog.getListView();
-            lv.setOnItemLongClickListener((parent, view, position, id) -> {
-                dialog.dismiss();
-                String url = (String) urlArray[position];
-                ShareUtils.openUrl(mActivity, url);
-                return true;
-            });
-        });
-
-        dialog.show();
     }
 
     public void reportIssueFromTranscript() {
@@ -1209,14 +1190,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         if (bridge != null) {
             bridge.showReportIssueDialog(includeDebugInfo -> reportIssueFromTranscript(transcriptText, includeDebugInfo));
-            return;
         }
-
-        MessageDialogUtils.showMessage(mActivity, TermuxConstants.TERMUX_APP_NAME + " Report Issue",
-            mActivity.getString(R.string.msg_add_termux_debug_info),
-            mActivity.getString(com.termux.shared.R.string.action_yes), (dialog, which) -> reportIssueFromTranscript(transcriptText, true),
-            mActivity.getString(com.termux.shared.R.string.action_no), (dialog, which) -> reportIssueFromTranscript(transcriptText, false),
-            null);
     }
 
     private void reportIssueFromTranscript(String transcriptText, boolean addTermuxDebugInfo) {

@@ -16,6 +16,7 @@ import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
+import com.termux.shared.ui.TermuxToastBus;
 
 public class TermuxApplication extends Application {
 
@@ -31,6 +32,14 @@ public class TermuxApplication extends Application {
 
         // Set log config for the app
         setLogConfig(context);
+
+        Logger.setToastHandler((ctx, text, longDuration) -> {
+            if (TermuxToastBus.hasActiveHost()) {
+                TermuxToastBus.show(text, longDuration);
+                return true;
+            }
+            return false;
+        });
 
         Logger.logDebug("Starting Application");
 

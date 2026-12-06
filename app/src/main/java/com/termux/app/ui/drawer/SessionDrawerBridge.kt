@@ -106,11 +106,11 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
         )
         composeView.setContent {
-            // Read updateTick to trigger recomposition when sessions are added/removed/renamed/switched
-            @Suppress("UNUSED_VARIABLE")
-            val tick = updateTick
-
             TermuxTheme {
+                // Read updateTick inside TermuxTheme so session updates don't re-evaluate dynamic colors
+                @Suppress("UNUSED_VARIABLE")
+                val tick = updateTick
+
                 val service = activity.termuxService
                 val rawSessions = service?.termuxSessions ?: emptyList()
                 val currentSession = activity.currentSession

@@ -100,6 +100,10 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     @Volatile
     private var workerPool: ExecutorService? = null
 
+    private var lastInstalledPrefixPath: String? = null
+    private var lastInstalledPort: Int = -1
+    private var lastInstalledToken: String? = null
+
     val port: Int
         get() = serverSocket?.localPort ?: -1
 
@@ -149,6 +153,9 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     @Synchronized
     fun stop() {
         running.set(false)
+        lastInstalledPrefixPath = null
+        lastInstalledPort = -1
+        lastInstalledToken = null
         try {
             serverSocket?.close()
         } catch (_: Throwable) {
@@ -166,10 +173,28 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     @Synchronized
     fun ensureFilesInstalled(targetPrefixDir: File = prefixDir) {
         val currentPort = port
+        val prefixPath = targetPrefixDir.absolutePath
+        if (currentPort > 0
+            && prefixPath == lastInstalledPrefixPath
+            && currentPort == lastInstalledPort
+            && token == lastInstalledToken
+            && File(targetPrefixDir, "var/run/termux-pane.env").isFile
+            && File(targetPrefixDir, "bin/termux-pane").isFile
+        ) {
+            return
+        }
         if (currentPort > 0) {
             PaneIpcCliInstaller.writeEnvFile(targetPrefixDir, currentPort, token)
         }
         PaneIpcCliInstaller.writeCliScriptIfReady(targetPrefixDir)
+        if (currentPort > 0
+            && File(targetPrefixDir, "var/run/termux-pane.env").isFile
+            && File(targetPrefixDir, "bin/termux-pane").isFile
+        ) {
+            lastInstalledPrefixPath = prefixPath
+            lastInstalledPort = currentPort
+            lastInstalledToken = token
+        }
     }
 
     private fun acceptLoop(socket: ServerSocket, pool: ExecutorService) {

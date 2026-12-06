@@ -35,11 +35,17 @@ fun ExpressiveDialogSurface(
     imeAware: Boolean = false,
     verticalPadding: Dp = 16.dp,
     borderAlpha: Float = 0.55f,
+    dismissOnBackPress: Boolean = true,
+    dismissOnClickOutside: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = dismissOnBackPress,
+            dismissOnClickOutside = dismissOnClickOutside
+        )
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),

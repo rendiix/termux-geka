@@ -1,6 +1,7 @@
 package com.termux.shared.termux.settings.properties;
 
 import android.content.Context;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 
@@ -26,6 +27,7 @@ public abstract class TermuxSharedProperties {
     protected final SharedPropertiesParser mSharedPropertiesParser;
     protected File mPropertiesFile;
     protected SharedProperties mSharedProperties;
+    private volatile long mLastDiskLoadUptimeMs = 0L;
 
     public static final String LOG_TAG = "TermuxSharedProperties";
 
@@ -51,8 +53,14 @@ public abstract class TermuxSharedProperties {
         mSharedProperties = new SharedProperties(mContext, mPropertiesFile, mPropertiesList, mSharedPropertiesParser);
 
         mSharedProperties.loadPropertiesFromDisk();
+        mLastDiskLoadUptimeMs = SystemClock.uptimeMillis();
         dumpPropertiesToLog();
         dumpInternalPropertiesToLog();
+    }
+
+    public boolean wasLoadedFromDiskRecently(long windowMs) {
+        long last = mLastDiskLoadUptimeMs;
+        return last > 0L && (SystemClock.uptimeMillis() - last) <= windowMs;
     }
 
 

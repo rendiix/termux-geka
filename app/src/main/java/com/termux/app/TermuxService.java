@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
@@ -119,6 +120,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     volatile boolean mWantsToStop = false;
 
+    private boolean mIsForeground = false;
+    private int mLastNotifSessionCount = -1;
+    private int mLastNotifTaskCount = -1;
+    private boolean mLastNotifWakeLockHeld = false;
+
     private static final String LOG_TAG = "TermuxService";
 
     @Override
@@ -153,8 +159,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public int onStartCommand(Intent intent, int flags, int startId) {
         Logger.logDebug(LOG_TAG, "onStartCommand");
 
-        // Run again in case service is already started and onCreate() is not called
-        runStartForeground();
+        // Run again only if not yet foregrounded
+        if (!mIsForeground) {
+            runStartForeground();
+        }
 
         String action = null;
         if (intent != null) {
@@ -241,17 +249,54 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return false;
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (mDestroyed.get() || mShellManager == null) return;
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            boolean trimForeground = (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+            List<TermuxSession> sessions;
+            synchronized (mShellManager.mTermuxSessions) {
+                sessions = new ArrayList<>(mShellManager.mTermuxSessions);
+            }
+            for (int i = 0; i < sessions.size(); i++) {
+                TerminalSession ts = sessions.get(i).getTerminalSession();
+                if (ts == null) continue;
+                if (trimForeground || !ts.isForeground()) {
+                    TerminalEmulator emu = ts.getEmulator();
+                    if (emu != null) {
+                        emu.trimMemory(true);
+                    }
+                }
+            }
+        }
+    }
+
     /** Make service run in foreground mode. */
     private void runStartForeground() {
         setupNotificationChannel();
-        Notification notification = buildNotification();
+        int sessionCount = getTermuxSessionsSize();
+        int taskCount;
+        synchronized (mShellManager.mTermuxTasks) {
+            taskCount = mShellManager.mTermuxTasks.size();
+        }
+        boolean wakeLockHeld = mWakeLock != null;
+        Notification notification = buildNotification(sessionCount, taskCount, wakeLockHeld);
         if (notification != null) {
             startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, notification);
+            mIsForeground = true;
+            mLastNotifSessionCount = sessionCount;
+            mLastNotifTaskCount = taskCount;
+            mLastNotifWakeLockHeld = wakeLockHeld;
         }
     }
 
     /** Make service leave foreground mode. */
     private void runStopForeground() {
+        mIsForeground = false;
+        mLastNotifSessionCount = -1;
         stopForeground(true);
     }
 
@@ -1010,7 +1055,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
 
 
-    private Notification buildNotification() {
+    private Notification buildNotification(int sessionCount, int taskCount, boolean wakeLockHeld) {
         Resources res = getResources();
         int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT
             | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
@@ -1021,17 +1066,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
 
         // Set notification text
-        int sessionCount = getTermuxSessionsSize();
-        int taskCount;
-        synchronized (mShellManager.mTermuxTasks) {
-            taskCount = mShellManager.mTermuxTasks.size();
-        }
         String notificationText = sessionCount + " session" + (sessionCount == 1 ? "" : "s");
         if (taskCount > 0) {
             notificationText += ", " + taskCount + " task" + (taskCount == 1 ? "" : "s");
         }
 
-        final boolean wakeLockHeld = mWakeLock != null;
         if (wakeLockHeld) notificationText += " (wake lock held)";
 
 
@@ -1084,22 +1123,29 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
-        boolean sessionsEmpty;
-        synchronized (mShellManager.mTermuxSessions) {
-            sessionsEmpty = mShellManager.mTermuxSessions.isEmpty();
-        }
-        boolean tasksEmpty;
+        int sessionCount = getTermuxSessionsSize();
+        int taskCount;
         synchronized (mShellManager.mTermuxTasks) {
-            tasksEmpty = mShellManager.mTermuxTasks.isEmpty();
+            taskCount = mShellManager.mTermuxTasks.size();
         }
-        if (mWakeLock == null && sessionsEmpty && tasksEmpty) {
+        boolean wakeLockHeld = mWakeLock != null;
+        if (!wakeLockHeld && sessionCount == 0 && taskCount == 0) {
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {
+            if (mIsForeground
+                    && sessionCount == mLastNotifSessionCount
+                    && taskCount == mLastNotifTaskCount
+                    && wakeLockHeld == mLastNotifWakeLockHeld) {
+                return;
+            }
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            Notification notification = buildNotification();
+            Notification notification = buildNotification(sessionCount, taskCount, wakeLockHeld);
             if (nm != null && notification != null) {
                 nm.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, notification);
+                mLastNotifSessionCount = sessionCount;
+                mLastNotifTaskCount = taskCount;
+                mLastNotifWakeLockHeld = wakeLockHeld;
             }
         }
     }

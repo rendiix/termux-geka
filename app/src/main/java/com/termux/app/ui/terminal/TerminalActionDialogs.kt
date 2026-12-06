@@ -29,11 +29,14 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -448,6 +451,119 @@ fun MaxSessionsReachedDialog(
             ) {
                 Button(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
                     Text(text = stringResource(R.string.common_ok_got_it), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BootstrapProgressDialog(message: String) {
+    ExpressiveDialogSurface(
+        onDismiss = {},
+        widthFraction = 0.86f,
+        dismissOnBackPress = false,
+        dismissOnClickOutside = false
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 20.dp)
+        ) {
+            CircularProgressIndicator(
+                strokeWidth = 3.dp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(R.string.application_name),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BootstrapErrorDialog(
+    title: String,
+    message: String,
+    canRetry: Boolean,
+    onRetry: (() -> Unit)?,
+    onDismissOrAbort: () -> Unit
+) {
+    ExpressiveDialogSurface(
+        onDismiss = onDismissOrAbort,
+        dismissOnBackPress = !canRetry,
+        dismissOnClickOutside = false
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            ExpressiveDialogHeader(
+                icon = if (canRetry) Icons.Default.Download else Icons.Default.ErrorOutline,
+                iconTint = MaterialTheme.colorScheme.error,
+                iconContainer = MaterialTheme.colorScheme.errorContainer,
+                title = title
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (canRetry && onRetry != null) {
+                    TextButton(
+                        onClick = onDismissOrAbort,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(text = stringResource(R.string.bootstrap_error_abort))
+                    }
+                    Button(
+                        onClick = onRetry,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bootstrap_error_try_again),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onDismissOrAbort,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(android.R.string.ok),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
