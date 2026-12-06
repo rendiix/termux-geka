@@ -307,11 +307,83 @@ pub fn kill_child(pid: libc::pid_t, signal: i32) {
     }
 }
 
-pub fn wait_child_cancellable(pid: libc::pid_t, cancelled: &std::sync::atomic::AtomicBool) -> Option<i32> {
+#[allow(dead_code)]
+pub fn wait_child_cancellable(
+    pid: libc::pid_t,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Option<i32> {
+    wait_child_cancellable_with_wake(pid, cancelled, None)
+}
+
+pub fn wait_child_cancellable_with_wake(
+    pid: libc::pid_t,
+    cancelled: &std::sync::atomic::AtomicBool,
+    wake_read_fd: Option<libc::c_int>,
+) -> Option<i32> {
     if pid <= 0 {
         return Some(0);
     }
     let mut status: libc::c_int = 0;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Some(wfd) = wake_read_fd {
+        if wfd >= 0 {
+            let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) as libc::c_int };
+            if pidfd >= 0 {
+                loop {
+                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                        unsafe { libc::close(pidfd); }
+                        return None;
+                    }
+                    let rc = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                    if rc == pid {
+                        unsafe { libc::close(pidfd); }
+                        return Some(decode_wait_status(status));
+                    }
+                    if rc < 0 {
+                        let err = std::io::Error::last_os_error().raw_os_error();
+                        if err == Some(libc::EINTR) {
+                            continue;
+                        }
+                        unsafe { libc::close(pidfd); }
+                        return Some(0);
+                    }
+                    let mut pfds = [
+                        libc::pollfd {
+                            fd: pidfd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                        libc::pollfd {
+                            fd: wfd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                    ];
+                    let poll_rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+                    if poll_rc < 0 {
+                        let err = std::io::Error::last_os_error().raw_os_error();
+                        if err == Some(libc::EINTR) {
+                            continue;
+                        }
+                        break;
+                    }
+                    if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+                        && cancelled.load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        unsafe { libc::close(pidfd); }
+                        return None;
+                    }
+                    if (pfds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP)) != 0 {
+                        continue;
+                    }
+                }
+                unsafe { libc::close(pidfd); }
+            }
+        }
+    }
+
+    let _ = wake_read_fd;
     let mut sleep_ms = 5u64;
     loop {
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
@@ -329,14 +401,19 @@ pub fn wait_child_cancellable(pid: libc::pid_t, cancelled: &std::sync::atomic::A
             return Some(0);
         }
         std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        sleep_ms = (sleep_ms * 2).min(200);
+        sleep_ms = (sleep_ms * 2).min(2000);
     }
+    Some(decode_wait_status(status))
+}
+
+#[inline]
+fn decode_wait_status(status: libc::c_int) -> i32 {
     if libc::WIFEXITED(status) {
-        Some(libc::WEXITSTATUS(status))
+        libc::WEXITSTATUS(status)
     } else if libc::WIFSIGNALED(status) {
-        Some(-libc::WTERMSIG(status))
+        -libc::WTERMSIG(status)
     } else {
-        Some(0)
+        0
     }
 }
 

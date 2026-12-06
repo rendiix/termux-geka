@@ -15,17 +15,19 @@ final class TerminalFlingRunnable implements Runnable {
     private MotionEvent mE2Copy = null;
     private boolean mMouseTrackingAtStart = false;
     private boolean mAltBufferAtStart = false;
+    private int mRouteAtStart = TerminalInputUtils.SCROLL_ROUTE_NONE;
 
     TerminalFlingRunnable(TerminalView view) {
         mView = view;
     }
 
-    public void start(MotionEvent e2, boolean mouseTracking, boolean altBuffer) {
+    public void start(MotionEvent e2, boolean mouseTracking, boolean altBuffer, int routeAtStart) {
         stop();
         mLastY = 0;
         mPixelRemainder = 0f;
         mMouseTrackingAtStart = mouseTracking;
         mAltBufferAtStart = altBuffer;
+        mRouteAtStart = routeAtStart;
         mE2Copy = (e2 != null) ? MotionEvent.obtain(e2) : null;
         mView.postOnAnimation(this);
     }
@@ -36,6 +38,7 @@ final class TerminalFlingRunnable implements Runnable {
             mE2Copy.recycle();
             mE2Copy = null;
         }
+        mView.onFlingStopped();
     }
 
     @Override
@@ -47,14 +50,25 @@ final class TerminalFlingRunnable implements Runnable {
             stop();
             return;
         }
+        boolean isHardwareMouse = mE2Copy != null && mE2Copy.isFromSource(InputDevice.SOURCE_MOUSE);
+        int currentRoute = TerminalInputUtils.resolveScrollRoute(
+            mView.isSelectingText(),
+            mAltBufferAtStart,
+            mMouseTrackingAtStart,
+            isHardwareMouse,
+            mView.mTouchMouseSimulationEnabled,
+            mView.mTuiScrollMode);
+        if (currentRoute == TerminalInputUtils.SCROLL_ROUTE_NONE || currentRoute != mRouteAtStart) {
+            mView.mScroller.abortAnimation();
+            stop();
+            return;
+        }
         if (mView.mScroller.isFinished()) {
             stop();
             return;
         }
         boolean more = mView.mScroller.computeScrollOffset();
-        boolean isHardwareMouse = mE2Copy != null && mE2Copy.isFromSource(InputDevice.SOURCE_MOUSE);
-        boolean tuiTarget = mAltBufferAtStart
-            || (mMouseTrackingAtStart && (isHardwareMouse || (mView.mTouchMouseSimulationEnabled && mView.mTuiScrollMode != TerminalView.TUI_SCROLL_MODE_HISTORY)));
+        boolean tuiTarget = (mRouteAtStart == TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI);
         if (tuiTarget) {
             int newY = mView.mScroller.getCurrY();
             int pixelDiff = newY - mLastY;

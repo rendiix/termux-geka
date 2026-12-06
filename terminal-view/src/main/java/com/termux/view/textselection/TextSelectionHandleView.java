@@ -41,6 +41,11 @@ public class TextSelectionHandleView extends View {
     private float mTouchOffsetY;
     private int mLastParentX;
     private int mLastParentY;
+    private int mLastWindowX = Integer.MIN_VALUE;
+    private int mLastWindowY = Integer.MIN_VALUE;
+    private int mLastPopupWidth = Integer.MIN_VALUE;
+    private int mLastPopupHeight = Integer.MIN_VALUE;
+    private boolean mLastPopupShowing = false;
 
     private int mHandleHeight;
     private int mHandleWidth;
@@ -66,6 +71,10 @@ public class TextSelectionHandleView extends View {
     }
 
     private void initHandle() {
+        if (mHandle != null) {
+            mHandle.setContentView(this);
+            return;
+        }
         mHandle = new PopupWindow(terminalView.getContext(), null,
             android.R.attr.textSelectHandleWindowStyle);
         mHandle.setSplitTouchEnabled(true);
@@ -133,6 +142,11 @@ public class TextSelectionHandleView extends View {
         if (mHandle != null) {
             try {
                 mHandle.showAtLocation(terminalView, 0, coords[0], coords[1]);
+                mLastWindowX = coords[0];
+                mLastWindowY = coords[1];
+                mLastPopupWidth = getWidth() > 0 ? getWidth() : -1;
+                mLastPopupHeight = getHeight() > 0 ? getHeight() : -1;
+                mLastPopupShowing = true;
             } catch (WindowManager.BadTokenException ignored) {
                 hide();
             }
@@ -141,13 +155,15 @@ public class TextSelectionHandleView extends View {
 
     public void hide() {
         mIsDragging = false;
+        mLastPopupShowing = false;
+        mLastWindowX = Integer.MIN_VALUE;
+        mLastWindowY = Integer.MIN_VALUE;
 
         if (mHandle != null) {
             mHandle.dismiss();
 
             // We remove handle from its parent, otherwise it may still be shown in some cases even after the dismiss call
             removeFromParent();
-            mHandle = null;  // garbage collect the handle
         }
         invalidate();
     }
@@ -181,7 +197,16 @@ public class TextSelectionHandleView extends View {
                 if (mHandle != null) {
                     int w = getWidth() > 0 ? getWidth() : -1;
                     int h = getHeight() > 0 ? getHeight() : -1;
-                    mHandle.update(x1, y1, w, h);
+                    if (forceOrientationCheck || !mLastPopupShowing
+                            || x1 != mLastWindowX || y1 != mLastWindowY
+                            || w != mLastPopupWidth || h != mLastPopupHeight) {
+                        mHandle.update(x1, y1, w, h);
+                        mLastWindowX = x1;
+                        mLastWindowY = y1;
+                        mLastPopupWidth = w;
+                        mLastPopupHeight = h;
+                        mLastPopupShowing = true;
+                    }
                 }
             } else {
                 show();

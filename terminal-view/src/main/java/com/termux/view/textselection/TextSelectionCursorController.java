@@ -2,6 +2,7 @@ package com.termux.view.textselection;
 
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.ActionMode;
 import android.view.HapticFeedbackConstants;
 import android.view.Menu;
@@ -54,6 +55,7 @@ public class TextSelectionCursorController implements CursorController {
     private int mAutoScrollX;
     private int mAutoScrollY;
     private static final long AUTO_SCROLL_INTERVAL_MS = 35L;
+    private long mAutoScrollLastStepUptimeMs = 0L;
     private final Runnable mAutoScrollRunnable = new Runnable() {
         @Override
         public void run() {
@@ -65,15 +67,23 @@ public class TextSelectionCursorController implements CursorController {
                 mAutoScrollDir = 0;
                 return;
             }
-            int scrollRows = terminalView.mEmulator.getActiveTranscriptRows();
-            int topRow = terminalView.getTopRow();
-            int nextTop = Math.max(-scrollRows, Math.min(0, topRow + mAutoScrollDir));
-            if (nextTop != topRow) {
-                terminalView.setTopRow(nextTop);
-                updatePositionInternal(mAutoScrollHandle, mAutoScrollX, mAutoScrollY, false);
-                terminalView.postDelayed(this, AUTO_SCROLL_INTERVAL_MS);
+            long now = SystemClock.uptimeMillis();
+            long elapsed = now - mAutoScrollLastStepUptimeMs;
+            int steps = (int) (elapsed / AUTO_SCROLL_INTERVAL_MS);
+            if (steps > 0) {
+                mAutoScrollLastStepUptimeMs += steps * AUTO_SCROLL_INTERVAL_MS;
+                int scrollRows = terminalView.mEmulator.getActiveTranscriptRows();
+                int topRow = terminalView.getTopRow();
+                int nextTop = Math.max(-scrollRows, Math.min(0, topRow + mAutoScrollDir * steps));
+                if (nextTop != topRow) {
+                    terminalView.setTopRow(nextTop);
+                    updatePositionInternal(mAutoScrollHandle, mAutoScrollX, mAutoScrollY, false);
+                    terminalView.postOnAnimation(this);
+                } else {
+                    mAutoScrollDir = 0;
+                }
             } else {
-                mAutoScrollDir = 0;
+                terminalView.postOnAnimation(this);
             }
         }
     };
@@ -136,7 +146,7 @@ public class TextSelectionCursorController implements CursorController {
         }
     }
 
-    private void stopAutoScroll() {
+    public void stopAutoScroll() {
         mAutoScrollDir = 0;
         mAutoScrollHandle = null;
         terminalView.removeCallbacks(mAutoScrollRunnable);
@@ -607,8 +617,9 @@ public class TextSelectionCursorController implements CursorController {
             if (desiredDir != 0) {
                 if (mAutoScrollDir != desiredDir) {
                     mAutoScrollDir = desiredDir;
+                    mAutoScrollLastStepUptimeMs = SystemClock.uptimeMillis();
                     terminalView.removeCallbacks(mAutoScrollRunnable);
-                    terminalView.postDelayed(mAutoScrollRunnable, AUTO_SCROLL_INTERVAL_MS);
+                    terminalView.postOnAnimation(mAutoScrollRunnable);
                 }
             } else if (mAutoScrollDir != 0) {
                 stopAutoScroll();

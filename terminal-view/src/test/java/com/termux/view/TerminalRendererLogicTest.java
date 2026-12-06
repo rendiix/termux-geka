@@ -1,5 +1,8 @@
 package com.termux.view;
 
+import android.os.PowerManager;
+import android.view.View;
+
 import com.termux.terminal.TerminalFontMetrics;
 import com.termux.terminal.TextStyle;
 
@@ -289,5 +292,41 @@ public class TerminalRendererLogicTest {
         Assert.assertEquals(6L, TerminalView.computeFrameIntervalMs(165f));
         Assert.assertEquals(16L, TerminalView.computeFrameIntervalMs(0f));
         Assert.assertEquals(16L, TerminalView.computeFrameIntervalMs(Float.NaN));
+    }
+
+    @Test
+    public void testComputeEffectiveFrameIntervalMsRespectsPowerSaveAndThermal() {
+        Assert.assertEquals(16L, TerminalView.computeEffectiveFrameIntervalMs(120f, false, 0));
+        Assert.assertEquals(16L, TerminalView.computeEffectiveFrameIntervalMs(60f, false, 0));
+        Assert.assertEquals(33L, TerminalView.computeEffectiveFrameIntervalMs(30f, false, 0));
+        Assert.assertEquals(33L, TerminalView.computeEffectiveFrameIntervalMs(120f, true, 0));
+        Assert.assertEquals(33L, TerminalView.computeEffectiveFrameIntervalMs(120f, false, PowerManager.THERMAL_STATUS_MODERATE));
+        Assert.assertEquals(50L, TerminalView.computeEffectiveFrameIntervalMs(120f, false, PowerManager.THERMAL_STATUS_SEVERE));
+        Assert.assertEquals(50L, TerminalView.computeEffectiveFrameIntervalMs(120f, true, PowerManager.THERMAL_STATUS_SEVERE));
+    }
+
+    @Test
+    public void testShouldPauseCursorBlinkForIdle() {
+        long timeout = TerminalView.CURSOR_BLINK_IDLE_TIMEOUT_MS;
+        Assert.assertFalse(TerminalView.shouldPauseCursorBlinkForIdle(0L, 60_000L, timeout));
+        Assert.assertFalse(TerminalView.shouldPauseCursorBlinkForIdle(10_000L, 10_000L + timeout - 1L, timeout));
+        Assert.assertTrue(TerminalView.shouldPauseCursorBlinkForIdle(10_000L, 10_000L + timeout, timeout));
+        Assert.assertTrue(TerminalView.shouldPauseCursorBlinkForIdle(10_000L, 100_000L, timeout));
+    }
+
+    @Test
+    public void testApi35FrameRateCategoryResolution() {
+        Assert.assertEquals(0, Float.compare(
+            View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT,
+            TerminalView.Api35FrameRateHelper.resolveCategory(false, false)));
+        Assert.assertEquals(0, Float.compare(
+            View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT,
+            TerminalView.Api35FrameRateHelper.resolveCategory(true, false)));
+        Assert.assertEquals(0, Float.compare(
+            View.REQUESTED_FRAME_RATE_CATEGORY_HIGH,
+            TerminalView.Api35FrameRateHelper.resolveCategory(false, true)));
+        Assert.assertEquals(0, Float.compare(
+            View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL,
+            TerminalView.Api35FrameRateHelper.resolveCategory(true, true)));
     }
 }

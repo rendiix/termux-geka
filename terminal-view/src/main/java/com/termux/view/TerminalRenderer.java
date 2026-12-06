@@ -43,6 +43,15 @@ public final class TerminalRenderer {
     public final boolean mHasRealItalic;
     public final boolean mHasRealBoldItalic;
     public final boolean mHasRealThin;
+    private final boolean mBoldMatchesRegularAdvance;
+    private final boolean mItalicMatchesRegularAdvance;
+    private final boolean mBoldItalicMatchesRegularAdvance;
+    private final boolean mThinMatchesRegularAdvance;
+
+    private int mCachedLinkColorBg = 0;
+    private int mCachedLinkColorPaletteId = 0;
+    private int mCachedLinkColorValue = 0;
+    private boolean mHasCachedLinkColor = false;
 
     private final Paint mTextPaint = new Paint();
     private final Paint mLigaturePaint = new Paint();
@@ -395,6 +404,12 @@ public final class TerminalRenderer {
         float measuredX = mIsProportionalFont ? Math.max(asciiMeasures['X'], asciiMeasures['0']) : asciiMeasures['X'];
         mFontWidth = (measuredX > 0f) ? measuredX : Math.max(1f, textSize * 0.6f);
 
+        mBoldMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealBold, mTypefaceBold, mMeasurePaint, mFontWidth);
+        mItalicMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealItalic, mTypefaceItalic, mMeasurePaint, mFontWidth);
+        mBoldItalicMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealBoldItalic, mTypefaceBoldItalic, mMeasurePaint, mFontWidth);
+        mThinMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealThin, mTypefaceThin, mMeasurePaint, mFontWidth);
+        mMeasurePaint.setTypeface(mTypefaceRegular);
+
         if (fontHeight > mFontLineSpacing) {
             fontHeight = mFontLineSpacing;
         }
@@ -411,6 +426,14 @@ public final class TerminalRenderer {
         mDashedPathEffect = new DashPathEffect(new float[]{mFontWidth * 0.4f, mFontWidth * 0.3f}, 0);
 
         Arrays.fill(mMeasureCacheKeys, -1);
+    }
+
+    private static boolean typefaceMatchesWidth(boolean hasStyle, Typeface tf, Paint paint, float refWidth) {
+        if (!hasStyle || tf == null || refWidth <= 0f) return true;
+        paint.setTypeface(tf);
+        char[] probe = new char[] { 'X' };
+        float adv = measureExactAdvance(paint, probe, 0, 1);
+        return adv > 0f && Math.abs(adv - refWidth) <= refWidth * 0.005f;
     }
 
     static float measureExactAdvance(Paint paint, char[] text, int index, int count) {
@@ -652,9 +675,17 @@ public final class TerminalRenderer {
     }
 
     public void trimMemoryOnBackground() {
-        mGraphicsRenderer.trimBitmapPool();
+        trimMemoryOnBackground(false);
+    }
+
+    public void trimMemoryOnBackground(boolean aggressive) {
+        mGraphicsRenderer.trimMemoryOnBackground(aggressive);
         if (mApi29RowCache != null) {
-            mApi29RowCache.invalidateAll();
+            if (aggressive) {
+                mApi29RowCache.invalidateAll();
+            } else {
+                mApi29RowCache.discardDisplayLists();
+            }
         }
         mCachedRowMetaValid = false;
     }
@@ -749,11 +780,7 @@ public final class TerminalRenderer {
             ? (mActivePalette[4] ^ (mActivePalette[12] * 31) ^ (mActivePalette[14] * 131))
             : 0;
 
-        if (reverseVideo) {
-            canvas.drawColor(defaultFg, PorterDuff.Mode.SRC);
-        } else if (defaultBg != mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]) {
-            canvas.drawColor(defaultBg, PorterDuff.Mode.SRC);
-        }
+        canvas.drawColor(canvasClearColor, PorterDuff.Mode.SRC);
 
         final int cellsStartInt = 16;
         if (cellsStartInt + columns * rows * 4 > totalInts) {
@@ -940,11 +967,12 @@ public final class TerminalRenderer {
         Canvas beginRecord(long key, int epoch, int widthPx, int heightPx);
         void endRecord(Canvas drawTarget, float cellTop);
         void invalidateAll();
+        void discardDisplayLists();
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private static final class Api29RowCache implements RowCache {
-        private static final int CACHE_SETS = 128;
+        private static final int CACHE_SETS = 64;
         private static final int CACHE_WAYS = 4;
         private static final int CACHE_WAYS_SHIFT = 2;
         private static final int CACHE_SLOTS = CACHE_SETS * CACHE_WAYS;
@@ -994,6 +1022,21 @@ public final class TerminalRenderer {
                 if (n != null) {
                     n.discardDisplayList();
                     mNodes[i] = null;
+                }
+            }
+            Arrays.fill(mEpochs, 0);
+            Arrays.fill(mKeys, 0L);
+            Arrays.fill(mLastUsedFrame, 0);
+            Arrays.fill(mAccessStamp, 0);
+            mAccessClock = 0;
+        }
+
+        @Override
+        public void discardDisplayLists() {
+            for (int i = 0; i < CACHE_SLOTS; i++) {
+                RenderNode n = mNodes[i];
+                if (n != null) {
+                    n.discardDisplayList();
                 }
             }
             Arrays.fill(mEpochs, 0);
@@ -1489,11 +1532,12 @@ public final class TerminalRenderer {
             if (snap == null) return;
             int totalInts = snap.remaining() >>> 2;
             int[] ints = ensureSnapshotInts(snap);
-            mLastSnapshotEmulator = null;
+            if (ints == null) return;
+            mLastSnapshotEmulator = mEmulator;
+            mLastSnapshotTotalInts = totalInts;
             mLastSnapshotVersion = 0L;
             mLastParsedCombining = 0;
             mCachedRowMetaValid = false;
-            if (ints == null) return;
 
             final int columns = ints[2];
             final int rows = ints[3];
@@ -1605,7 +1649,7 @@ public final class TerminalRenderer {
         final boolean hasExplicitUnderlineStyle = underline;
 
         if (isUrl) {
-            foreColor = resolveLinkColor(resolvedBg, mActivePalette);
+            foreColor = resolveLinkColorCached(resolvedBg, mActivePalette);
             underline = true;
         }
 
@@ -1717,6 +1761,21 @@ public final class TerminalRenderer {
         double hi = Math.max(lum1, lum2);
         double lo = Math.min(lum1, lum2);
         return (hi + 0.05) / (lo + 0.05);
+    }
+
+    private int resolveLinkColorCached(int resolvedBg, int[] palette) {
+        int paletteId = (palette != null && palette.length >= 15)
+            ? (palette[4] ^ (palette[12] * 31) ^ (palette[14] * 131))
+            : 0;
+        if (mHasCachedLinkColor && mCachedLinkColorBg == resolvedBg && mCachedLinkColorPaletteId == paletteId) {
+            return mCachedLinkColorValue;
+        }
+        int color = resolveLinkColor(resolvedBg, palette);
+        mCachedLinkColorBg = resolvedBg;
+        mCachedLinkColorPaletteId = paletteId;
+        mCachedLinkColorValue = color;
+        mHasCachedLinkColor = true;
+        return color;
     }
 
     static int resolveLinkColor(int resolvedBg, int[] palette) {
@@ -1869,7 +1928,21 @@ public final class TerminalRenderer {
                 }
             } else {
                 float effectiveMes = mes;
-                if ((fakeBold || targetTypeface != mTypefaceRegular || paint == mLigaturePaint) && mFontWidth > 0f) {
+                boolean needsShapeCheck = fakeBold || mIsProportionalFont;
+                if (!needsShapeCheck && targetTypeface != mTypefaceRegular) {
+                    if (targetTypeface == mTypefaceBold) {
+                        needsShapeCheck = !mBoldMatchesRegularAdvance;
+                    } else if (targetTypeface == mTypefaceItalic) {
+                        needsShapeCheck = !mItalicMatchesRegularAdvance;
+                    } else if (targetTypeface == mTypefaceBoldItalic) {
+                        needsShapeCheck = !mBoldItalicMatchesRegularAdvance;
+                    } else if (targetTypeface == mTypefaceThin) {
+                        needsShapeCheck = !mThinMatchesRegularAdvance;
+                    } else {
+                        needsShapeCheck = true;
+                    }
+                }
+                if (needsShapeCheck && mFontWidth > 0f) {
                     float shapedW = measureExactAdvance(paint, text, startCharIndex, runWidthChars);
                     if (shapedW > 0f) {
                         effectiveMes = shapedW / mFontWidth;
@@ -1968,7 +2041,7 @@ public final class TerminalRenderer {
     }
 
     private void drawUndercurl(Canvas canvas, float left, float right, float y, float cellWidth, float cellBottom) {
-        mUnderlinePath.reset();
+        mUnderlinePath.rewind();
         float waveHeight = Math.max(1.5f, Math.min(mFontLineSpacing * 0.12f, Math.max(1.5f, (cellBottom - y) * 0.75f)));
         float step = cellWidth > 0 ? cellWidth : 10f;
         mUnderlinePath.moveTo(left, y);

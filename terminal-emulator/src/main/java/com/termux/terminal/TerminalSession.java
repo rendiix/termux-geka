@@ -531,7 +531,7 @@ public final class TerminalSession extends TerminalOutput {
             onColorsChanged();
         }
         mEmulator.dispatchPendingCursorStateChange();
-        if (screenDirty || mPendingScrollMode.get() != null) {
+        if (mIsForeground && (screenDirty || mPendingScrollMode.get() != null)) {
             notifyScreenUpdate();
         }
 

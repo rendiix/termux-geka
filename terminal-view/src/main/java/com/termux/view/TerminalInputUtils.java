@@ -165,4 +165,33 @@ final class TerminalInputUtils {
         return dimsChanged || cellPxChanged;
     }
 
+    static final int SCROLL_ROUTE_NONE = 0;
+    static final int SCROLL_ROUTE_LOCAL_HISTORY = 1;
+    static final int SCROLL_ROUTE_REMOTE_TUI = 2;
+
+    /**
+     * Decide whether a scroll gesture/wheel event should be ignored, scrolled in local transcript
+     * history, or forwarded as wheel/key events to a TUI application.
+     */
+    static int resolveScrollRoute(boolean isSelectingText,
+                                  boolean isAlternateBuffer,
+                                  boolean isMouseTracking,
+                                  boolean isHardwareMouse,
+                                  boolean touchMouseSimulationEnabled,
+                                  int tuiScrollMode) {
+        if (isSelectingText) {
+            return isAlternateBuffer ? SCROLL_ROUTE_NONE : SCROLL_ROUTE_LOCAL_HISTORY;
+        }
+        if (isHardwareMouse) {
+            return (isMouseTracking || isAlternateBuffer)
+                ? SCROLL_ROUTE_REMOTE_TUI
+                : SCROLL_ROUTE_LOCAL_HISTORY;
+        }
+        boolean touchMouse = isMouseTracking && touchMouseSimulationEnabled;
+        if (!isAlternateBuffer && (!touchMouse || tuiScrollMode == TerminalView.TUI_SCROLL_MODE_HISTORY)) {
+            return SCROLL_ROUTE_LOCAL_HISTORY;
+        }
+        return SCROLL_ROUTE_REMOTE_TUI;
+    }
+
 }

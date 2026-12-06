@@ -12,18 +12,22 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::engine::{default_xterm_palette, TerminalEngine, SYNC_UPDATE_TIMEOUT_MS};
 use crate::events::{AtomicEventFlags, PendingEvents, TermuxEventProxy};
-use crate::pty::{kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable};
+use crate::pty::{
+    kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable_with_wake,
+};
 
 const DEFAULT_FG_FRAME_INTERVAL_MS: u64 = 16;
 const MIN_FG_FRAME_INTERVAL_MS: u64 = 4;
-const MAX_FG_FRAME_INTERVAL_MS: u64 = 33;
+const MAX_FG_FRAME_INTERVAL_MS: u64 = 100;
 static FG_FRAME_INTERVAL_MS: AtomicU64 = AtomicU64::new(DEFAULT_FG_FRAME_INTERVAL_MS);
 
+#[inline]
+fn clamp_fg_frame_interval_ms(ms: u64) -> u64 {
+    ms.clamp(MIN_FG_FRAME_INTERVAL_MS, MAX_FG_FRAME_INTERVAL_MS)
+}
+
 pub fn set_fg_frame_interval_ms(ms: u64) {
-    FG_FRAME_INTERVAL_MS.store(
-        ms.clamp(MIN_FG_FRAME_INTERVAL_MS, MAX_FG_FRAME_INTERVAL_MS),
-        Ordering::Relaxed,
-    );
+    FG_FRAME_INTERVAL_MS.store(clamp_fg_frame_interval_ms(ms), Ordering::Relaxed);
 }
 
 pub fn fg_frame_interval_ms() -> u128 {
@@ -36,6 +40,39 @@ const WRITE_QUEUE_INITIAL_CAP: usize = 4096;
 const WRITE_QUEUE_SHRINK_THRESHOLD: usize = 65_536;
 const WRITE_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const PROCESS_CHUNK_BYTES: usize = 32_768;
+const PARSE_BATCH_INITIAL_BYTES: usize = 16_384;
+const PARSE_BATCH_MAX_BYTES: usize = 262_144;
+const PARSE_BATCH_IDLE_SHRINK_MS: u128 = 5_000;
+
+fn maybe_grow_parse_batch(buf: &mut Vec<u8>, bytes_read: usize) {
+    if bytes_read == buf.len() && buf.len() < PARSE_BATCH_MAX_BYTES {
+        let next_len = (buf.len() * 2).min(PARSE_BATCH_MAX_BYTES);
+        buf.resize(next_len, 0);
+    }
+}
+
+fn maybe_shrink_parse_batch(buf: &mut Vec<u8>) {
+    if buf.capacity() > PARSE_BATCH_INITIAL_BYTES {
+        buf.resize(PARSE_BATCH_INITIAL_BYTES, 0);
+        buf.shrink_to(PARSE_BATCH_INITIAL_BYTES);
+    }
+}
+
+#[inline]
+fn compute_idle_shrink_timeout_ms(timeout_ms: i32, parse_batch_cap: usize, elapsed_ms: u128) -> (i32, bool) {
+    if timeout_ms == -1 && parse_batch_cap > PARSE_BATCH_INITIAL_BYTES {
+        if elapsed_ms >= PARSE_BATCH_IDLE_SHRINK_MS {
+            (-1, true)
+        } else {
+            let wait_ms = (PARSE_BATCH_IDLE_SHRINK_MS - elapsed_ms)
+                .max(1)
+                .min(i32::MAX as u128) as i32;
+            (wait_ms, false)
+        }
+    } else {
+        (timeout_ms, false)
+    }
+}
 
 fn monotonic_approx_ms() -> u64 {
     static MONOTONIC_START: OnceLock<Instant> = OnceLock::new();
@@ -54,6 +91,7 @@ type SharedWriteQueue = Arc<(Mutex<WriteQueue>, Condvar)>;
 struct LifecycleHandles {
     master_fd_owner: Option<Arc<OwnedFd>>,
     wake_write_fd: RawFd,
+    writer_wake_write_fd: RawFd,
     write_queue: Option<SharedWriteQueue>,
     reader_handle: Option<JoinHandle<()>>,
     writer_handle: Option<JoinHandle<()>>,
@@ -63,6 +101,8 @@ pub struct NativeSession {
     pub engine: Arc<Mutex<TerminalEngine>>,
     pub events: Arc<Mutex<PendingEvents>>,
     pub flags: Arc<AtomicEventFlags>,
+    pub snapshot_version: Arc<AtomicU64>,
+    pub sync_active: Arc<AtomicBool>,
     _window_size: Arc<AtomicU64>,
     last_pty_size: Mutex<(u16, u16, u16, u16)>,
     master_fd_owner: Option<Arc<OwnedFd>>,
@@ -153,7 +193,9 @@ impl NativeSession {
             window_size.clone(),
             palette.clone(),
         );
-        let engine = Arc::new(Mutex::new(TerminalEngine::new(
+        let snapshot_version = Arc::new(AtomicU64::new(1));
+        let sync_active = Arc::new(AtomicBool::new(false));
+        let mut eng = TerminalEngine::new(
             cols,
             rows,
             cell_w,
@@ -161,7 +203,9 @@ impl NativeSession {
             transcript_rows,
             proxy,
             palette.clone(),
-        )));
+        );
+        eng.attach_shared_atomics(snapshot_version.clone(), sync_active.clone());
+        let engine = Arc::new(Mutex::new(eng));
 
         let rows_u16 = rows.max(1).min(u16::MAX as usize) as u16;
         let cols_u16 = cols.max(2).min(u16::MAX as usize) as u16;
@@ -170,6 +214,8 @@ impl NativeSession {
             engine,
             events,
             flags,
+            snapshot_version,
+            sync_active,
             _window_size: window_size,
             last_pty_size: Mutex::new((rows_u16, cols_u16, cell_w, cell_h)),
             master_fd_owner: None,
@@ -184,6 +230,7 @@ impl NativeSession {
             lifecycle: Mutex::new(LifecycleHandles {
                 master_fd_owner: None,
                 wake_write_fd: -1,
+                writer_wake_write_fd: -1,
                 write_queue: None,
                 reader_handle: None,
                 writer_handle: None,
@@ -206,9 +253,15 @@ impl NativeSession {
         callback: Option<GlobalRef>,
     ) -> Result<Self, String> {
         let mut wake_fds = [-1 as RawFd; 2];
+        let mut writer_wake_fds = [-1 as RawFd; 2];
         unsafe {
             if libc::pipe2(wake_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) != 0 {
                 return Err("pipe2 failed".to_string());
+            }
+            if libc::pipe2(writer_wake_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) != 0 {
+                libc::close(wake_fds[0]);
+                libc::close(wake_fds[1]);
+                return Err("writer pipe2 failed".to_string());
             }
         }
 
@@ -227,6 +280,8 @@ impl NativeSession {
                 unsafe {
                     libc::close(wake_fds[0]);
                     libc::close(wake_fds[1]);
+                    libc::close(writer_wake_fds[0]);
+                    libc::close(writer_wake_fds[1]);
                 }
                 return Err(e);
             },
@@ -258,7 +313,9 @@ impl NativeSession {
             window_size.clone(),
             palette.clone(),
         );
-        let engine = Arc::new(Mutex::new(TerminalEngine::new(
+        let snapshot_version = Arc::new(AtomicU64::new(1));
+        let sync_active = Arc::new(AtomicBool::new(false));
+        let mut eng = TerminalEngine::new(
             cols,
             rows,
             cell_w,
@@ -266,7 +323,9 @@ impl NativeSession {
             transcript_rows,
             proxy,
             palette.clone(),
-        )));
+        );
+        eng.attach_shared_atomics(snapshot_version.clone(), sync_active.clone());
+        let engine = Arc::new(Mutex::new(eng));
 
         let foreground = Arc::new(AtomicBool::new(true));
         let destroyed = Arc::new(AtomicBool::new(false));
@@ -285,6 +344,8 @@ impl NativeSession {
         let child_pid = proc.child_pid;
         let wake_read_fd = wake_fds[0];
         let wake_write_fd = wake_fds[1];
+        let writer_wake_read_fd = writer_wake_fds[0];
+        let writer_wake_write_fd = writer_wake_fds[1];
 
         let destroyed_w = destroyed.clone();
         let eof_w = eof_reached.clone();
@@ -292,7 +353,12 @@ impl NativeSession {
         let wq_w = Arc::clone(&write_queue);
         let writer_handle = match thread::Builder::new()
             .name(format!("termux-pty-w-{child_pid}"))
-            .spawn(move || Self::writer_loop(master_w, wq_w, destroyed_w, eof_w))
+            .spawn(move || {
+                Self::writer_loop(master_w, writer_wake_read_fd, wq_w, destroyed_w, eof_w);
+                unsafe {
+                    libc::close(writer_wake_read_fd);
+                }
+            })
         {
             Ok(h) => Some(h),
             Err(e) => {
@@ -300,6 +366,8 @@ impl NativeSession {
                 unsafe {
                     libc::close(wake_read_fd);
                     libc::close(wake_write_fd);
+                    libc::close(writer_wake_read_fd);
+                    libc::close(writer_wake_write_fd);
                 }
                 drop(master_fd_owner);
                 kill_child(child_pid, libc::SIGKILL);
@@ -355,6 +423,11 @@ impl NativeSession {
                     lock.lock().closed = true;
                     cvar.notify_all();
                 }
+                unsafe {
+                    let b = [1u8; 1];
+                    libc::write(writer_wake_write_fd, b.as_ptr().cast(), 1);
+                    libc::close(writer_wake_write_fd);
+                }
                 if let Some(h) = writer_handle {
                     let _ = h.join();
                 }
@@ -376,6 +449,8 @@ impl NativeSession {
             engine,
             events,
             flags,
+            snapshot_version,
+            sync_active,
             _window_size: window_size,
             last_pty_size: Mutex::new((rows_u16, cols_u16, cell_w, cell_h)),
             master_fd_owner: Some(Arc::clone(&master_fd_owner)),
@@ -390,6 +465,7 @@ impl NativeSession {
             lifecycle: Mutex::new(LifecycleHandles {
                 master_fd_owner: Some(master_fd_owner),
                 wake_write_fd,
+                writer_wake_write_fd,
                 write_queue: Some(write_queue),
                 reader_handle,
                 writer_handle,
@@ -441,6 +517,7 @@ impl NativeSession {
 
     fn writer_loop(
         master_fd: Arc<OwnedFd>,
+        writer_wake_read_fd: RawFd,
         wq: SharedWriteQueue,
         destroyed: Arc<AtomicBool>,
         eof_reached: Arc<AtomicBool>,
@@ -488,15 +565,24 @@ impl NativeSession {
                         continue;
                     }
                     if err == Some(libc::EAGAIN) {
-                        let mut pfd = libc::pollfd {
-                            fd,
-                            events: libc::POLLOUT,
-                            revents: 0,
-                        };
+                        let mut pfds = [
+                            libc::pollfd {
+                                fd,
+                                events: libc::POLLOUT,
+                                revents: 0,
+                            },
+                            libc::pollfd {
+                                fd: writer_wake_read_fd,
+                                events: libc::POLLIN,
+                                revents: 0,
+                            },
+                        ];
                         unsafe {
-                            libc::poll(&mut pfd, 1, 50);
+                            libc::poll(pfds.as_mut_ptr(), 2, -1);
                         }
-                        if (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                        if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+                            || (pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0
+                        {
                             return;
                         }
                         continue;
@@ -531,7 +617,8 @@ impl NativeSession {
         wakeup_target: Option<WakeupTarget>,
     ) {
         let fd = master_fd.as_raw_fd();
-        let mut parse_batch = vec![0u8; 262_144];
+        let mut parse_batch = vec![0u8; PARSE_BATCH_INITIAL_BYTES];
+        let mut last_read_at = Instant::now();
         let mut last_notify = Instant::now() - std::time::Duration::from_secs(1);
         let mut attached_wakeup = wakeup_target.as_ref().and_then(|t| t.attach(child_pid));
         let mut sync_remaining_ms: Option<u32> = None;
@@ -544,15 +631,24 @@ impl NativeSession {
             let has_pending_wakeup = !flags.wakeup_in_flight.load(Ordering::Acquire);
             let is_foreground = foreground.load(Ordering::Relaxed);
             let fg_interval_ms = fg_frame_interval_ms();
-            let timeout_ms = compute_poll_timeout_ms(
+            let base_timeout_ms = compute_poll_timeout_ms(
                 has_pending_wakeup,
                 flags.urgent_dirty.load(Ordering::Acquire),
+                flags.metadata_dirty.load(Ordering::Acquire),
                 sync_remaining_ms,
                 flags.screen_dirty.load(Ordering::Acquire),
                 is_foreground,
                 last_notify.elapsed().as_millis(),
                 fg_interval_ms,
             );
+            let (timeout_ms, shrink_now) = compute_idle_shrink_timeout_ms(
+                base_timeout_ms,
+                parse_batch.capacity(),
+                last_read_at.elapsed().as_millis(),
+            );
+            if shrink_now {
+                maybe_shrink_parse_batch(&mut parse_batch);
+            }
 
             let mut pfds = [
                 libc::pollfd {
@@ -614,6 +710,7 @@ impl NativeSession {
             }
 
             if batch_len > 0 {
+                last_read_at = Instant::now();
                 let mut visible_change = false;
                 let mut offset = 0usize;
                 while offset < batch_len {
@@ -624,6 +721,7 @@ impl NativeSession {
                     let is_last_chunk = chunk_end == batch_len;
                     {
                         let mut eng = engine.lock();
+                        eng.set_foreground(is_foreground);
                         if eng.process_bytes_visible_change(&parse_batch[offset..chunk_end]) {
                             visible_change = true;
                         }
@@ -649,27 +747,38 @@ impl NativeSession {
                 if !hit_eof {
                     Self::flush_pending_pty_writes(&events, &write_queue);
                 }
-            } else if sync_remaining_ms.is_some() {
-                let expired = {
-                    let mut eng = engine.lock();
-                    let exp = if hit_eof {
-                        eng.force_end_sync_update()
-                    } else {
-                        eng.expire_sync_update_if_needed()
+                if batch_len == parse_batch.len() {
+                    maybe_grow_parse_batch(&mut parse_batch, batch_len);
+                }
+            } else {
+                if sync_remaining_ms.is_some() {
+                    let expired = {
+                        let mut eng = engine.lock();
+                        let exp = if hit_eof {
+                            eng.force_end_sync_update()
+                        } else {
+                            eng.expire_sync_update_if_needed()
+                        };
+                        sync_remaining_ms = eng.sync_update_remaining_ms();
+                        exp
                     };
-                    sync_remaining_ms = eng.sync_update_remaining_ms();
-                    exp
-                };
-                if expired {
-                    flags.screen_dirty.store(true, Ordering::SeqCst);
-                    if !hit_eof {
-                        Self::flush_pending_pty_writes(&events, &write_queue);
+                    if expired {
+                        flags.screen_dirty.store(true, Ordering::SeqCst);
+                        if !hit_eof {
+                            Self::flush_pending_pty_writes(&events, &write_queue);
+                        }
                     }
+                }
+                if parse_batch.capacity() > PARSE_BATCH_INITIAL_BYTES
+                    && last_read_at.elapsed().as_millis() >= PARSE_BATCH_IDLE_SHRINK_MS
+                {
+                    maybe_shrink_parse_batch(&mut parse_batch);
                 }
             }
 
             let should_notify = should_notify_ui(
                 flags.urgent_dirty.load(Ordering::Acquire),
+                flags.metadata_dirty.load(Ordering::Acquire),
                 flags.screen_dirty.load(Ordering::SeqCst),
                 hit_eof,
                 sync_remaining_ms.is_none(),
@@ -707,7 +816,7 @@ impl NativeSession {
         }
 
         if !destroyed.load(Ordering::Acquire) {
-            if let Some(exit_code) = wait_child_cancellable(child_pid, &destroyed) {
+            if let Some(exit_code) = wait_child_cancellable_with_wake(child_pid, &destroyed, Some(wake_read_fd)) {
                 child_reaped.store(true, Ordering::Release);
                 {
                     let mut ev = events.lock();
@@ -839,6 +948,10 @@ impl NativeSession {
         self.foreground.store(fg, Ordering::Relaxed);
     }
 
+    pub fn trim_memory(&self, aggressive: bool) {
+        self.engine.lock().trim_memory(aggressive);
+    }
+
     pub fn kill_running_child(&self) {
         if self.child_pid > 0
             && !self.eof_reached.load(Ordering::Acquire)
@@ -852,12 +965,15 @@ impl NativeSession {
         if self.destroyed.swap(true, Ordering::AcqRel) {
             return;
         }
-        let (wake_fd, wq, reader_h, writer_h, master_fd) = {
+        let (wake_fd, writer_wake_fd, wq, reader_h, writer_h, master_fd) = {
             let mut handles = self.lifecycle.lock();
             let wake_fd = handles.wake_write_fd;
             handles.wake_write_fd = -1;
+            let writer_wake_fd = handles.writer_wake_write_fd;
+            handles.writer_wake_write_fd = -1;
             (
                 wake_fd,
+                writer_wake_fd,
                 handles.write_queue.take(),
                 handles.reader_handle.take(),
                 handles.writer_handle.take(),
@@ -869,6 +985,13 @@ impl NativeSession {
             unsafe {
                 libc::write(wake_fd, b.as_ptr().cast(), 1);
                 libc::close(wake_fd);
+            }
+        }
+        if writer_wake_fd >= 0 {
+            let b = [1u8; 1];
+            unsafe {
+                libc::write(writer_wake_fd, b.as_ptr().cast(), 1);
+                libc::close(writer_wake_fd);
             }
         }
         if let Some(wq) = wq {
@@ -931,9 +1054,11 @@ impl Drop for NativeSession {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_poll_timeout_ms(
     has_pending_wakeup: bool,
     urgent_dirty: bool,
+    metadata_dirty: bool,
     sync_remaining_ms: Option<u32>,
     screen_dirty: bool,
     foreground: bool,
@@ -944,7 +1069,7 @@ fn compute_poll_timeout_ms(
         1
     } else if let Some(rem) = sync_remaining_ms {
         rem.clamp(1, SYNC_UPDATE_TIMEOUT_MS as u32) as i32
-    } else if has_pending_wakeup && screen_dirty && foreground {
+    } else if has_pending_wakeup && foreground && (screen_dirty || metadata_dirty) {
         if elapsed_since_notify_ms >= fg_interval_ms {
             1
         } else {
@@ -958,6 +1083,7 @@ fn compute_poll_timeout_ms(
 #[allow(clippy::too_many_arguments)]
 fn should_notify_ui(
     urgent_dirty: bool,
+    metadata_dirty: bool,
     screen_dirty: bool,
     hit_eof: bool,
     sync_inactive: bool,
@@ -972,14 +1098,21 @@ fn should_notify_ui(
     if urgent_dirty {
         return true;
     }
-    if !screen_dirty || !(hit_eof || sync_inactive || committed_sync_frame) {
-        return false;
-    }
-    if hit_eof {
+    if hit_eof && (screen_dirty || metadata_dirty) {
         return batch_len > 0;
     }
     if !foreground {
-        // Suppress periodic UI wakeups for screen-only output when session is in background.
+        // Suppress periodic UI wakeups for screen/metadata-only output when session is in background.
+        return false;
+    }
+    if metadata_dirty {
+        let recent_input = now_ms.saturating_sub(last_user_write_ms) <= INTERACTIVE_INPUT_WINDOW_MS;
+        let is_interactive = recent_input && batch_len > 0 && batch_len <= INTERACTIVE_BATCH_MAX_BYTES;
+        if is_interactive || elapsed_since_notify_ms >= fg_interval_ms {
+            return true;
+        }
+    }
+    if !screen_dirty || !(sync_inactive || committed_sync_frame) {
         return false;
     }
     let recent_input = now_ms.saturating_sub(last_user_write_ms) <= INTERACTIVE_INPUT_WINDOW_MS;
@@ -999,6 +1132,7 @@ mod tests {
         session.append_direct(b"hello\x07\x1b]4;2;#abcdef\x07");
         assert!(session.flags.screen_dirty.load(Ordering::Acquire));
         assert!(session.flags.colors_dirty.load(Ordering::Acquire));
+        assert!(session.flags.metadata_dirty.load(Ordering::Acquire));
         assert!(session.flags.urgent_dirty.load(Ordering::Acquire));
         assert_eq!(session.flags.bell_count.load(Ordering::Acquire), 1);
         assert_eq!(get_screen_line_text(&session.engine.lock(), 0), "hello");
@@ -1262,55 +1396,122 @@ mod tests {
     #[test]
     fn test_background_session_suppresses_screen_only_wakeups() {
         assert_eq!(
-            compute_poll_timeout_ms(true, false, None, true, false, 1000, 16),
+            compute_poll_timeout_ms(true, false, false, None, true, false, 1000, 16),
             -1
         );
         assert!(!should_notify_ui(
-            false, true, false, true, false, 512, false, 100, 110, 1000, 16
+            false, false, true, false, true, false, 512, false, 100, 110, 1000, 16
         ));
 
-        // Urgent events (bell, title, clipboard, exit) must still wake UI even in background.
+        // Metadata-only events (title, color palette) also suppress background wakeups.
         assert_eq!(
-            compute_poll_timeout_ms(true, true, None, true, false, 1000, 16),
+            compute_poll_timeout_ms(true, false, true, None, false, false, 1000, 16),
+            -1
+        );
+        assert!(!should_notify_ui(
+            false, true, false, false, true, false, 64, false, 0, 1000, 1000, 16
+        ));
+
+        // Urgent events (bell, clipboard, exit) must still wake UI even in background.
+        assert_eq!(
+            compute_poll_timeout_ms(true, true, false, None, true, false, 1000, 16),
             1
         );
         assert!(should_notify_ui(
-            true, true, false, true, false, 0, false, 0, 1000, 0, 16
+            true, false, true, false, true, false, 0, false, 0, 1000, 0, 16
         ));
 
         // Foreground session respects dynamic frame intervals (60Hz=16ms, 120Hz=8ms, 165Hz=6ms) and interactive fast-path.
         assert_eq!(
-            compute_poll_timeout_ms(true, false, None, true, true, 2, 16),
+            compute_poll_timeout_ms(true, false, false, None, true, true, 2, 16),
             14
         );
         assert_eq!(
-            compute_poll_timeout_ms(true, false, None, true, true, 2, 8),
+            compute_poll_timeout_ms(true, false, false, None, true, true, 2, 8),
             6
         );
         assert_eq!(
-            compute_poll_timeout_ms(true, false, None, true, true, 2, 6),
+            compute_poll_timeout_ms(true, false, false, None, true, true, 2, 6),
             4
         );
         assert!(!should_notify_ui(
-            false, true, false, true, false, 1024, true, 0, 1000, 7, 8
+            false, false, true, false, true, false, 1024, true, 0, 1000, 7, 8
         ));
         assert!(should_notify_ui(
-            false, true, false, true, false, 1024, true, 0, 1000, 8, 8
+            false, false, true, false, true, false, 1024, true, 0, 1000, 8, 8
         ));
         assert!(should_notify_ui(
-            false, true, false, true, false, 1024, true, 990, 1000, 2, 16
+            false, false, true, false, true, false, 1024, true, 990, 1000, 2, 16
         ));
         assert!(should_notify_ui(
-            false, true, false, true, false, 65_536, true, 0, 1000, 16, 16
+            false, false, true, false, true, false, 65_536, true, 0, 1000, 16, 16
         ));
 
-        // Clamp bounds 4..=33ms
+        // Clamp bounds 4..=100ms
         set_fg_frame_interval_ms(1);
         assert_eq!(fg_frame_interval_ms(), 4);
-        set_fg_frame_interval_ms(100);
-        assert_eq!(fg_frame_interval_ms(), 33);
+        set_fg_frame_interval_ms(200);
+        assert_eq!(fg_frame_interval_ms(), 100);
         set_fg_frame_interval_ms(8);
         assert_eq!(fg_frame_interval_ms(), 8);
         set_fg_frame_interval_ms(DEFAULT_FG_FRAME_INTERVAL_MS);
+    }
+
+    #[test]
+    fn test_fg_frame_interval_allows_power_save_throttling() {
+        assert_eq!(clamp_fg_frame_interval_ms(1), 4);
+        assert_eq!(clamp_fg_frame_interval_ms(33), 33);
+        assert_eq!(clamp_fg_frame_interval_ms(50), 50);
+        assert_eq!(clamp_fg_frame_interval_ms(200), 100);
+    }
+
+    #[test]
+    fn test_parse_batch_grow_and_shrink() {
+        let mut buf = vec![0u8; PARSE_BATCH_INITIAL_BYTES];
+        assert_eq!(buf.len(), 16_384);
+
+        // Partial read does not grow
+        maybe_grow_parse_batch(&mut buf, 1024);
+        assert_eq!(buf.len(), 16_384);
+
+        // Full reads double up to PARSE_BATCH_MAX_BYTES (256 KB)
+        while buf.len() < PARSE_BATCH_MAX_BYTES {
+            let cur = buf.len();
+            maybe_grow_parse_batch(&mut buf, cur);
+        }
+        assert_eq!(buf.len(), PARSE_BATCH_MAX_BYTES);
+
+        // Further full read stays capped
+        maybe_grow_parse_batch(&mut buf, PARSE_BATCH_MAX_BYTES);
+        assert_eq!(buf.len(), PARSE_BATCH_MAX_BYTES);
+
+        // Idle shrink returns length and capacity to initial 16 KB
+        maybe_shrink_parse_batch(&mut buf);
+        assert_eq!(buf.len(), PARSE_BATCH_INITIAL_BYTES);
+        assert_eq!(buf.capacity(), PARSE_BATCH_INITIAL_BYTES);
+    }
+
+    #[test]
+    fn test_idle_shrink_timeout_oneshot() {
+        // When already at initial capacity, poll stays -1 indefinitely
+        assert_eq!(
+            compute_idle_shrink_timeout_ms(-1, PARSE_BATCH_INITIAL_BYTES, 0),
+            (-1, false)
+        );
+        // When expanded and idle < 5s, schedules a single wakeup for the remaining duration
+        assert_eq!(
+            compute_idle_shrink_timeout_ms(-1, PARSE_BATCH_MAX_BYTES, 1_200),
+            (3_800, false)
+        );
+        // Once elapsed >= 5s, signals immediate shrink and returns -1 poll timeout
+        assert_eq!(
+            compute_idle_shrink_timeout_ms(-1, PARSE_BATCH_MAX_BYTES, PARSE_BATCH_IDLE_SHRINK_MS),
+            (-1, true)
+        );
+        // Active foreground frame timeout is never overridden
+        assert_eq!(
+            compute_idle_shrink_timeout_ms(16, PARSE_BATCH_MAX_BYTES, 1_200),
+            (16, false)
+        );
     }
 }

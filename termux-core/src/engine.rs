@@ -1,4 +1,4 @@
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -134,6 +134,11 @@ pub struct TerminalEngine {
     palette_shared: Arc<Mutex<[u32; 259]>>,
     pub title: String,
     pub snapshot_version: u64,
+    shared_snapshot_version: Option<Arc<AtomicU64>>,
+    shared_sync_active: Option<Arc<AtomicBool>>,
+    foreground: bool,
+    pub(crate) combining_meta: Vec<(u32, u32, u32)>,
+    pub(crate) combining_cps: Vec<u32>,
     pub graphics: GraphicsStore,
     stream_interceptor: StreamInterceptor,
     reset_requested: bool,
@@ -198,9 +203,39 @@ impl TerminalEngine {
             palette_shared,
             title: String::new(),
             snapshot_version: 1,
+            shared_snapshot_version: None,
+            shared_sync_active: None,
+            foreground: true,
+            combining_meta: Vec::new(),
+            combining_cps: Vec::new(),
             graphics: GraphicsStore::new(),
             stream_interceptor: StreamInterceptor::new(),
             reset_requested: false,
+        }
+    }
+
+    pub fn attach_shared_atomics(
+        &mut self,
+        snapshot_version: Arc<AtomicU64>,
+        sync_active: Arc<AtomicBool>,
+    ) {
+        snapshot_version.store(self.snapshot_version, Ordering::Release);
+        sync_active.store(self.is_sync_update_active(), Ordering::Release);
+        self.shared_snapshot_version = Some(snapshot_version);
+        self.shared_sync_active = Some(sync_active);
+    }
+
+    #[inline]
+    pub fn set_foreground(&mut self, fg: bool) {
+        self.foreground = fg;
+    }
+
+    #[inline]
+    fn update_shared_sync_active(&self) {
+        if let Some(ref flag) = self.shared_sync_active {
+            let active = self.sync_update_since.is_some()
+                || self.parser.sync_timeout().pending_timeout();
+            flag.store(active, Ordering::Release);
         }
     }
 
@@ -267,6 +302,9 @@ impl TerminalEngine {
         self.snapshot_version = self.snapshot_version.wrapping_add(1);
         if self.snapshot_version == 0 {
             self.snapshot_version = 1;
+        }
+        if let Some(ref shared) = self.shared_snapshot_version {
+            shared.store(self.snapshot_version, Ordering::Release);
         }
     }
 
@@ -508,6 +546,7 @@ impl TerminalEngine {
         }
         self.sync_update_since = None;
         self.sync_frozen_len = 0;
+        self.update_shared_sync_active();
         self.bump_snapshot_version();
         self.event_proxy.mark_screen_dirty();
         true
@@ -541,19 +580,26 @@ impl TerminalEngine {
             if new_vte_deadline.is_none() {
                 self.sync_update_since = None;
                 self.sync_frozen_len = 0;
+                self.update_shared_sync_active();
                 self.bump_snapshot_version();
                 self.event_proxy.mark_screen_dirty();
                 return true;
             }
             if new_sync_len < prev_sync_len.saturating_add(bytes.len()) {
-                self.capture_sync_snapshot();
+                if self.foreground {
+                    self.capture_sync_snapshot();
+                } else {
+                    self.sync_frozen_len = 0;
+                }
                 self.sync_update_since = Some(Instant::now());
+                self.update_shared_sync_active();
                 self.bump_snapshot_version();
                 self.event_proxy.mark_screen_dirty();
                 return true;
             }
             if new_vte_deadline != prev_vte_deadline {
                 self.sync_update_since = Some(Instant::now());
+                self.update_shared_sync_active();
             }
             return false;
         }
@@ -574,6 +620,7 @@ impl TerminalEngine {
                     let full_buf = std::mem::take(&mut self.sync_buffer);
                     self.sync_update_since = None;
                     self.sync_frozen_len = 0;
+                    self.update_shared_sync_active();
                     self.feed_unsynced(&full_buf[..esu_pos]);
                     self.bump_snapshot_version();
                     self.event_proxy.mark_screen_dirty();
@@ -594,13 +641,19 @@ impl TerminalEngine {
                                 if let Some(next_esu) = find_subslice(after_bsu, ESU_SEQ) {
                                     self.sync_update_since = None;
                                     self.sync_frozen_len = 0;
+                                    self.update_shared_sync_active();
                                     self.feed_unsynced(&after_bsu[..next_esu]);
                                     self.bump_snapshot_version();
                                     self.event_proxy.mark_screen_dirty();
                                     tail_slice = &after_bsu[next_esu + ESU_SEQ.len()..];
                                 } else {
-                                    self.capture_sync_snapshot();
+                                    if self.foreground {
+                                        self.capture_sync_snapshot();
+                                    } else {
+                                        self.sync_frozen_len = 0;
+                                    }
                                     self.sync_update_since = Some(Instant::now());
+                                    self.update_shared_sync_active();
                                     self.sync_buffer.extend_from_slice(after_bsu);
                                     if self.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
                                         self.force_end_sync_update();
@@ -633,8 +686,13 @@ impl TerminalEngine {
                     visible_change = true;
                     remaining = &after_bsu[esu_pos + ESU_SEQ.len()..];
                 } else {
-                    self.capture_sync_snapshot();
+                    if self.foreground {
+                        self.capture_sync_snapshot();
+                    } else {
+                        self.sync_frozen_len = 0;
+                    }
                     self.sync_update_since = Some(Instant::now());
+                    self.update_shared_sync_active();
                     self.bump_snapshot_version();
                     self.event_proxy.mark_screen_dirty();
                     remaining = after_bsu;
@@ -708,7 +766,10 @@ impl TerminalEngine {
         }
         self.reverse_video = false;
         self.sync_update_since = None;
+        self.sync_frozen_snapshot.clear();
+        self.sync_frozen_snapshot.shrink_to(0);
         self.sync_frozen_len = 0;
+        self.update_shared_sync_active();
         self.scroll_counter = 0;
         self.primary_scroll_total = 0;
         self.graphics.clear_all();
@@ -722,7 +783,7 @@ impl TerminalEngine {
                 ev.title = Some(String::new());
                 self.event_proxy
                     .flags
-                    .urgent_dirty
+                    .metadata_dirty
                     .store(true, Ordering::Release);
             }
         }
@@ -730,6 +791,23 @@ impl TerminalEngine {
         self.bump_snapshot_version();
         self.event_proxy.mark_colors_dirty();
         self.event_proxy.mark_screen_dirty();
+    }
+
+    pub fn trim_memory(&mut self, aggressive: bool) {
+        self.graphics.trim_memory(aggressive);
+        if !self.is_sync_update_active() && self.sync_frozen_len == 0 {
+            self.sync_frozen_snapshot.clear();
+            self.sync_frozen_snapshot.shrink_to(0);
+        }
+        if aggressive {
+            self.combining_meta.clear();
+            self.combining_meta.shrink_to(0);
+            self.combining_cps.clear();
+            self.combining_cps.shrink_to(0);
+            if self.sync_buffer.is_empty() && self.sync_buffer.capacity() > 0 {
+                self.sync_buffer.shrink_to(0);
+            }
+        }
     }
 
     pub fn set_base_palette(&mut self, argb: &[u32; 259]) {
@@ -1292,15 +1370,24 @@ impl<'a> Handler for TermHandler<'a> {
 
     fn set_color(&mut self, index: usize, color: Rgb) {
         self.engine.term.set_color(index, color);
-        if index < 259 {
+        let changed = if index < 259 {
             let argb = 0xFF000000
                 | ((color.r as u32) << 16)
                 | ((color.g as u32) << 8)
                 | (color.b as u32);
-            self.engine.merged_palette[index] = argb;
-            self.engine.palette_shared.lock()[index] = argb;
+            if self.engine.merged_palette[index] != argb {
+                self.engine.merged_palette[index] = argb;
+                self.engine.palette_shared.lock()[index] = argb;
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if changed {
+            self.engine.event_proxy.mark_colors_dirty();
         }
-        self.engine.event_proxy.mark_colors_dirty();
     }
 
     fn dynamic_color_sequence(&mut self, prefix: String, index: usize, terminator: &str) {
@@ -1311,12 +1398,21 @@ impl<'a> Handler for TermHandler<'a> {
 
     fn reset_color(&mut self, index: usize) {
         self.engine.term.reset_color(index);
-        if index < 259 {
+        let changed = if index < 259 {
             let argb = self.engine.base_palette[index];
-            self.engine.merged_palette[index] = argb;
-            self.engine.palette_shared.lock()[index] = argb;
+            if self.engine.merged_palette[index] != argb {
+                self.engine.merged_palette[index] = argb;
+                self.engine.palette_shared.lock()[index] = argb;
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if changed {
+            self.engine.event_proxy.mark_colors_dirty();
         }
-        self.engine.event_proxy.mark_colors_dirty();
     }
 
     fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
@@ -1964,5 +2060,32 @@ pub(crate) mod tests {
         assert!(engine.event_proxy.flags.screen_dirty.load(Ordering::Acquire));
         assert_eq!(engine.event_proxy.flags.bell_count.load(Ordering::Acquire), 2);
         assert!(engine.event_proxy.events.lock().title.is_none());
+    }
+
+    #[test]
+    fn test_title_and_color_dedup_suppresses_spurious_dirty_flags() {
+        let mut engine = make_test_engine(40, 5);
+
+        // First title change sets metadata_dirty (never urgent_dirty)
+        engine.process_bytes(b"\x1b]0;build\x07");
+        assert!(engine.event_proxy.flags.metadata_dirty.swap(false, Ordering::AcqRel));
+        assert!(!engine.event_proxy.flags.urgent_dirty.load(Ordering::Acquire));
+        assert_eq!(engine.event_proxy.events.lock().title.take(), Some("build".to_string()));
+
+        // Identical title sequence is deduplicated completely
+        engine.process_bytes(b"\x1b]0;build\x07");
+        assert!(!engine.event_proxy.flags.metadata_dirty.load(Ordering::Acquire));
+        assert!(!engine.event_proxy.flags.urgent_dirty.load(Ordering::Acquire));
+        assert!(engine.event_proxy.events.lock().title.is_none());
+
+        // Setting the same palette color twice only marks dirty on the first change
+        engine.process_bytes(b"\x1b]4;2;#112233\x07");
+        assert!(engine.event_proxy.flags.colors_dirty.swap(false, Ordering::AcqRel));
+        assert!(engine.event_proxy.flags.metadata_dirty.swap(false, Ordering::AcqRel));
+        assert!(!engine.event_proxy.flags.urgent_dirty.load(Ordering::Acquire));
+
+        engine.process_bytes(b"\x1b]4;2;#112233\x07");
+        assert!(!engine.event_proxy.flags.colors_dirty.load(Ordering::Acquire));
+        assert!(!engine.event_proxy.flags.metadata_dirty.load(Ordering::Acquire));
     }
 }

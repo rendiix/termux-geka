@@ -1,10 +1,28 @@
+use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
+
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use jni::objects::{
-    JByteArray, JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString,
+    GlobalRef, JByteArray, JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString,
 };
 use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jobjectArray, jstring};
 use jni::JNIEnv;
+
+static JAVA_LANG_STRING_CLASS: OnceLock<GlobalRef> = OnceLock::new();
+
+fn string_class<'a>(env: &mut JNIEnv<'a>) -> Option<&'a JClass<'a>> {
+    let global = if let Some(g) = JAVA_LANG_STRING_CLASS.get() {
+        g
+    } else {
+        let cls = env.find_class("java/lang/String").ok()?;
+        let global_ref = env.new_global_ref(&cls).ok()?;
+        let _ = env.delete_local_ref(cls);
+        let _ = JAVA_LANG_STRING_CLASS.set(global_ref);
+        JAVA_LANG_STRING_CLASS.get()?
+    };
+    Some(<&JClass>::from(global.as_obj()))
+}
 
 use super::{
     jni_catch, jstring_opt, jstring_vec, read_engine_state, register_session, session_get,
@@ -384,13 +402,23 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_syncState(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_trimMemory(
+    _env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    aggressive: jboolean,
+) {
+    with_session(handle, (), |s| s.trim_memory(aggressive != 0));
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setTopRow(
     _env: JNIEnv,
     _cls: JClass,
     handle: jlong,
     top_row: jint,
 ) -> jint {
-    with_engine(handle, top_row, false, |eng| {
+    with_engine(handle, top_row, true, |eng| {
         eng.set_top_row(top_row);
         eng.top_row()
     })
@@ -568,7 +596,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshot(
             let _wait = UiWaitGuard::new(s);
             let mut eng = s.engine.lock();
             let expired = eng.expire_sync_update_if_needed();
-            (expired, write_viewport_snapshot(&eng, slice))
+            (expired, write_viewport_snapshot(&mut eng, slice))
         };
         if expired {
             s.flush_pty_writes();
@@ -593,6 +621,13 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshotVersi
         let Some(slice) = direct_buffer_mut(&env, &direct_buf) else {
             return 0;
         };
+        let known_u64 = known_version as u64;
+        if known_u64 != 0
+            && !s.sync_active.load(Ordering::Acquire)
+            && s.snapshot_version.load(Ordering::Acquire) == known_u64
+        {
+            return 1;
+        }
         let (expired, res) = {
             let _wait = UiWaitGuard::new(s);
             let mut eng = s.engine.lock();
@@ -630,6 +665,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getVisiblePlaceme
 ) -> jint {
     with_session(handle, 0, |s| {
         let ints = {
+            let _wait = UiWaitGuard::new(s);
             let eng = s.engine.lock();
             let mut out = Vec::new();
             eng.graphics.collect_visible_placements(
@@ -669,6 +705,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_copyImagePixels(
             return 0;
         };
         let img_opt = {
+            let _wait = UiWaitGuard::new(s);
             let mut eng = s.engine.lock();
             eng.graphics.get_image_bytes_arc(image_id as u32)
         };
@@ -933,6 +970,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             let colors_dirty = s.flags.colors_dirty.swap(false, Ordering::SeqCst);
             let bells = s.flags.bell_count.swap(0, Ordering::SeqCst) as i32;
             s.flags.urgent_dirty.store(false, Ordering::SeqCst);
+            s.flags.metadata_dirty.store(false, Ordering::SeqCst);
             let state = read_engine_state(&eng);
             let scroll_counter = eng.scroll_counter;
             let blink_changed = match ev.cursor_blinking.take() {
@@ -982,16 +1020,14 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             return std::ptr::null_mut();
         }
 
-        let Ok(str_cls) = env.find_class("java/lang/String") else {
+        let Some(str_cls) = string_class(&mut env) else {
             let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        let Ok(arr) = env.new_object_array(2, &str_cls, JObject::null()) else {
+        let Ok(arr) = env.new_object_array(2, str_cls, JObject::null()) else {
             let _ = env.exception_clear();
-            let _ = env.delete_local_ref(str_cls);
             return std::ptr::null_mut();
         };
-        let _ = env.delete_local_ref(str_cls);
         for (idx, maybe_text) in [(0, title_opt), (1, clip_opt)] {
             if let Some(text) = maybe_text {
                 match env.new_string(text) {

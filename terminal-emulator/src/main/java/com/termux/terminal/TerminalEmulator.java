@@ -152,6 +152,21 @@ public final class TerminalEmulator {
 
     void detachNativeHandle() {
         mNativeHandle = 0;
+        synchronized (mSnapshotLock) {
+            mSnapshotBuffer = null;
+        }
+    }
+
+    public void trimMemory(boolean aggressive) {
+        long h = mNativeHandle;
+        if (h != 0) {
+            NativeTerminal.trimMemory(h, aggressive);
+        }
+        if (aggressive) {
+            synchronized (mSnapshotLock) {
+                mSnapshotBuffer = null;
+            }
+        }
     }
 
     public synchronized void destroy() {
@@ -226,7 +241,7 @@ public final class TerminalEmulator {
     }
 
     public static void setDisplayFrameIntervalMs(int intervalMs) {
-        int clamped = Math.max(4, Math.min(33, intervalMs));
+        int clamped = Math.max(4, Math.min(100, intervalMs));
         try {
             NativeTerminal.setDisplayFrameIntervalMs(clamped);
         } catch (UnsatisfiedLinkError ignored) {

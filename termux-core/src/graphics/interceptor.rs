@@ -84,6 +84,22 @@ impl StreamInterceptor {
                     let start = i;
                     while i < bytes.len() {
                         if bytes[i] == 0x1B {
+                            if i + 2 < bytes.len()
+                                && bytes[i + 1] == b'['
+                                && bytes[i + 2] != b'?'
+                                && bytes[i + 2] != b'1'
+                            {
+                                // Normal CSI (e.g. SGR color / cursor move) cannot be 16t or ?...S.
+                                i += 3;
+                                continue;
+                            }
+                            if i + 1 < bytes.len()
+                                && !matches!(bytes[i + 1], b'[' | b'P' | b'_' | b']' | 0x1B)
+                            {
+                                // 2-byte ESC sequence unrelated to CSI/DCS/APC/OSC.
+                                i += 2;
+                                continue;
+                            }
                             break;
                         }
                         i += 1;

@@ -67,16 +67,23 @@ pub struct ImagePlacement {
 }
 
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GraphicsStore {
     pub(super) images: HashMap<u32, StoredImage>,
     pub(super) placements: Vec<ImagePlacement>,
     pub(super) total_bytes: usize,
+    earliest_primary_end_row: i64,
     access_clock: u64,
     next_generation: u64,
     next_auto_id: u32,
     pub(in crate::graphics) kitty_chunk: Option<KittyPendingChunk>,
     pub(in crate::graphics) iterm_multipart: Option<ITermMultipart>,
+}
+
+impl Default for GraphicsStore {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -89,10 +96,15 @@ pub struct GraphicsActionResult {
 impl GraphicsStore {
     pub fn new() -> Self {
         Self {
-            next_auto_id: AUTO_ID_MIN,
-            next_generation: 1,
+            images: HashMap::new(),
+            placements: Vec::new(),
+            total_bytes: 0,
+            earliest_primary_end_row: i64::MAX,
             access_clock: 1,
-            ..Default::default()
+            next_generation: 1,
+            next_auto_id: AUTO_ID_MIN,
+            kitty_chunk: None,
+            iterm_multipart: None,
         }
     }
 
@@ -241,6 +253,10 @@ impl GraphicsStore {
                 !covered
             });
         }
+        if !placement.is_alt_screen {
+            let end_row = placement.abs_row.saturating_add(placement.rows as i64);
+            self.earliest_primary_end_row = self.earliest_primary_end_row.min(end_row);
+        }
         self.placements.push(placement);
         while self.placements.len() > MAX_PLACEMENTS {
             self.placements.remove(0);
@@ -250,6 +266,9 @@ impl GraphicsStore {
 
     pub fn clear_screen(&mut self, is_alt_screen: bool) {
         self.placements.retain(|p| p.is_alt_screen != is_alt_screen);
+        if !is_alt_screen {
+            self.earliest_primary_end_row = i64::MAX;
+        }
         self.trim_orphan_auto_images();
     }
 
@@ -257,17 +276,52 @@ impl GraphicsStore {
         self.images.clear();
         self.placements.clear();
         self.total_bytes = 0;
+        self.earliest_primary_end_row = i64::MAX;
         self.kitty_chunk = None;
         self.iterm_multipart = None;
     }
 
     pub fn prune_scrollback(&mut self, min_primary_abs_row: i64) {
+        if self.placements.is_empty() || min_primary_abs_row < self.earliest_primary_end_row {
+            return;
+        }
         let before = self.placements.len();
+        let mut next_earliest = i64::MAX;
         self.placements.retain(|p| {
-            p.is_alt_screen || p.abs_row.saturating_add(p.rows as i64) > min_primary_abs_row
+            if p.is_alt_screen {
+                return true;
+            }
+            let end_row = p.abs_row.saturating_add(p.rows as i64);
+            if end_row > min_primary_abs_row {
+                next_earliest = next_earliest.min(end_row);
+                true
+            } else {
+                false
+            }
         });
+        self.earliest_primary_end_row = next_earliest;
         if self.placements.len() != before {
             self.trim_orphan_auto_images();
+        }
+    }
+
+    pub fn trim_memory(&mut self, aggressive: bool) {
+        self.trim_orphan_auto_images();
+        if aggressive {
+            let referenced: HashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
+            let to_remove: Vec<u32> = self
+                .images
+                .keys()
+                .copied()
+                .filter(|id| !referenced.contains(id))
+                .collect();
+            for id in to_remove {
+                if let Some(img) = self.images.remove(&id) {
+                    self.total_bytes = self.total_bytes.saturating_sub(img.bytes.len());
+                }
+            }
+            self.kitty_chunk = None;
+            self.iterm_multipart = None;
         }
     }
 
@@ -762,5 +816,65 @@ mod tests {
         let (_, w, h, bytes) = store.get_image_bytes_arc(image_id).expect("stored sixel");
         assert_eq!((w, h), (4, 6));
         assert_eq!(&bytes[0..4], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn test_stream_interceptor_csi_passthrough_fast_path() {
+        let mut interceptor = StreamInterceptor::new();
+        let mut out = Vec::new();
+        let mut queries = 0;
+        let payload = b"\x1b[38;5;196mhello\x1b[0m\x1b[Hworld\x1b[16t";
+        interceptor.feed(payload, |act| match act {
+            StreamAction::PassThrough(s) => out.extend_from_slice(s),
+            StreamAction::QueryCellSize => queries += 1,
+            _ => {}
+        });
+        assert_eq!(out, b"\x1b[38;5;196mhello\x1b[0m\x1b[Hworld");
+        assert_eq!(queries, 1);
+
+        // Split across ESC and '[' boundary still works
+        let mut split_out = Vec::new();
+        let mut split_queries = 0;
+        for chunk in [b"\x1b".as_slice(), b"[16".as_slice(), b"t\x1b[32mok\x1b[0m".as_slice()] {
+            interceptor.feed(chunk, |act| match act {
+                StreamAction::PassThrough(s) => split_out.extend_from_slice(s),
+                StreamAction::QueryCellSize => split_queries += 1,
+                _ => {}
+            });
+        }
+        assert_eq!(split_out, b"\x1b[32mok\x1b[0m");
+        assert_eq!(split_queries, 1);
+    }
+
+    #[test]
+    fn test_graphics_prune_fast_path_and_trim_memory() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let mut store = GraphicsStore::new();
+        let rgba_b64 = STANDARD.encode([1u8, 2, 3, 4]);
+
+        // Image 10 placed at row 5 (rows=2 -> end_row=7)
+        let mut env1 = test_env();
+        env1.cursor_abs_row = 5;
+        let seq1 = format!("a=T,f=32,s=1,v=1,c=1,r=2,i=10;{rgba_b64}");
+        handle_kitty_apc(&mut store, seq1.as_bytes(), env1);
+
+        // Image 11 placed at row 1 (rows=1 -> end_row=2), then its placement is deleted via clear_screen
+        let mut env2 = test_env();
+        env2.cursor_abs_row = 1;
+        let seq2 = format!("a=t,f=32,s=1,v=1,i=11;{rgba_b64}");
+        handle_kitty_apc(&mut store, seq2.as_bytes(), env2);
+
+        // Prune before earliest primary end row (7) is a fast no-op
+        store.prune_scrollback(6);
+        assert_eq!(store.placements.len(), 1);
+        assert!(store.images.contains_key(&10));
+        assert!(store.images.contains_key(&11));
+
+        // Non-aggressive trim keeps explicit-ID images; aggressive trim evicts orphan explicit ID 11 while keeping placed 10
+        store.trim_memory(false);
+        assert!(store.images.contains_key(&11));
+        store.trim_memory(true);
+        assert!(store.images.contains_key(&10));
+        assert!(!store.images.contains_key(&11));
     }
 }

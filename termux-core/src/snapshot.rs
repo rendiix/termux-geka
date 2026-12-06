@@ -60,7 +60,7 @@ pub fn write_viewport_snapshot_if_changed(
 /// While synchronized output (`CSI ? 2026 h`) is active and the scroll offset matches,
 /// returns the frozen pre-update snapshot (patching only live cursor blink flags) so UI redraws
 /// never tear mid-clear frames.
-pub fn write_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
+pub fn write_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
     if engine.is_sync_update_active()
         && engine.sync_frozen_len >= HEADER_BYTES
         && engine.top_row() == engine.sync_frozen_top_row
@@ -93,7 +93,7 @@ pub fn write_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> Resul
 
 /// Packs current live viewport rows (starting at `mTopRow = -display_offset`) into `dst`.
 /// Returns `Ok(bytes_written)` or `Err(required_bytes)` if `dst` is too small.
-pub fn write_live_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
+pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
     let grid = engine.term.grid();
     let cols = grid.columns();
     let rows = grid.screen_lines();
@@ -107,8 +107,10 @@ pub fn write_live_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> 
         return Err(base_bytes);
     }
 
-    let mut combining_meta: Vec<(u32, u32, u32)> = Vec::new();
-    let mut combining_cps: Vec<u32> = Vec::new();
+    let mut combining_meta = std::mem::take(&mut engine.combining_meta);
+    let mut combining_cps = std::mem::take(&mut engine.combining_cps);
+    combining_meta.clear();
+    combining_cps.clear();
 
     {
         let cells_dst = &mut dst[HEADER_BYTES..base_bytes];
@@ -227,9 +229,11 @@ pub fn write_live_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> 
         let combining_bytes = combining_count * 8 + combining_cps.len() * 4;
         let total_needed = base_bytes + combining_bytes;
         if dst.len() < total_needed {
+            engine.combining_meta = combining_meta;
+            engine.combining_cps = combining_cps;
             return Err(total_needed);
         }
-        for (cell_idx, start, len) in combining_meta {
+        for &(cell_idx, start, len) in &combining_meta {
             write_u32_le(dst, offset, cell_idx);
             write_u32_le(dst, offset + 4, len);
             offset += 8;
@@ -241,6 +245,8 @@ pub fn write_live_viewport_snapshot(engine: &TerminalEngine, dst: &mut [u8]) -> 
             }
         }
     }
+    engine.combining_meta = combining_meta;
+    engine.combining_cps = combining_cps;
 
     let mode_flags: u32 =
         (if engine.should_cursor_be_visible() { SNAPSHOT_MODE_FLAG_CURSOR_VISIBLE } else { 0 })
@@ -287,7 +293,7 @@ mod tests {
         let mut engine = make_test_engine(10, 3);
         engine.process_bytes(b"Hi!");
         let mut buf = vec![0u8; 4096];
-        let written = write_viewport_snapshot(&engine, &mut buf).unwrap();
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(written, HEADER_BYTES + 10 * 3 * CELL_BYTES);
         assert_eq!(u32::from_le_bytes(buf[0..4].try_into().unwrap()), SNAPSHOT_MAGIC);
         assert_eq!(i32::from_le_bytes(buf[8..12].try_into().unwrap()), 10);
@@ -303,11 +309,11 @@ mod tests {
 
         // Under-sized for combining suffix triggers exact required size Err
         let mut small = vec![0u8; base_bytes];
-        let err_needed = write_viewport_snapshot(&engine, &mut small).unwrap_err();
+        let err_needed = write_viewport_snapshot(&mut engine, &mut small).unwrap_err();
         assert_eq!(err_needed, base_bytes + 12);
 
         let mut exact = vec![0u8; err_needed];
-        let written = write_viewport_snapshot(&engine, &mut exact).unwrap();
+        let written = write_viewport_snapshot(&mut engine, &mut exact).unwrap();
         assert_eq!(written, err_needed);
         assert_eq!(u32::from_le_bytes(exact[52..56].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(exact[base_bytes..base_bytes + 4].try_into().unwrap()), 0);
@@ -331,7 +337,7 @@ mod tests {
         engine.term.clear_screen(ClearMode::Below);
 
         let mut buf = vec![0u8; 4096];
-        let written = write_viewport_snapshot(&engine, &mut buf).unwrap();
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(written, HEADER_BYTES + 6 * 2 * CELL_BYTES);
         assert_eq!(
             u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
@@ -339,7 +345,7 @@ mod tests {
         );
 
         let mut live_buf = vec![0u8; 4096];
-        write_live_viewport_snapshot(&engine, &mut live_buf).unwrap();
+        write_live_viewport_snapshot(&mut engine, &mut live_buf).unwrap();
         assert_eq!(
             u32::from_le_bytes(live_buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
             ' ' as u32
@@ -348,7 +354,7 @@ mod tests {
         engine.process_bytes(b"\x1b[?2026lWorld!");
         assert!(!engine.is_sync_update_active());
         assert_eq!(engine.sync_frozen_len, 0);
-        write_viewport_snapshot(&engine, &mut buf).unwrap();
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(
             u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
             'W' as u32
@@ -361,7 +367,7 @@ mod tests {
         engine.resize(8, 2, 10, 20);
         assert_eq!(engine.sync_frozen_len, 0);
         assert!(!engine.is_sync_update_active());
-        write_viewport_snapshot(&engine, &mut buf).unwrap();
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(i32::from_le_bytes(buf[8..12].try_into().unwrap()), 8);
         assert_eq!(
             u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
@@ -378,7 +384,7 @@ mod tests {
         assert!(!engine.process_bytes_visible_change(b"\x1b[?2026hFRAME1"));
         let v_f0 = engine.snapshot_version;
         let t_f1 = engine.sync_update_since.expect("sync timer active");
-        write_viewport_snapshot(&engine, &mut buf).unwrap();
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(
             u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
             ' ' as u32
@@ -396,7 +402,7 @@ mod tests {
         );
 
         // Frozen snapshot must now serve committed Frame 1 ("FRAME1"), not stale empty Frame 0
-        write_viewport_snapshot(&engine, &mut buf).unwrap();
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(
             u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
             'F' as u32
@@ -409,7 +415,7 @@ mod tests {
         engine.process_bytes(b"\x1b[5mS\x1b[6mR\x1b[25mN");
 
         let mut buf = vec![0u8; 4096];
-        let written = write_viewport_snapshot(&engine, &mut buf).unwrap();
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert!(written >= HEADER_BYTES + 3 * CELL_BYTES);
 
         let flags_at = |col: usize| -> u32 {

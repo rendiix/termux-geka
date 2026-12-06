@@ -184,7 +184,7 @@ final class TerminalGeometryRenderer {
             if (cp == 0xE0B0) { //  Right solid triangle
                 float baseLeft = Math.max(0f, cLeft - 0.5f);
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseLeft, top);
                 mGeometryPath.lineTo(cLeft, top);
                 mGeometryPath.lineTo(cRight, midY);
@@ -195,7 +195,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B2) { //  Left solid triangle
                 float baseRight = cRight + 0.5f;
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseRight, top);
                 mGeometryPath.lineTo(cRight, top);
                 mGeometryPath.lineTo(cLeft, midY);
@@ -206,7 +206,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B1) { //  Right chevron
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(cLeft, top);
                 mGeometryPath.lineTo(cRight, midY);
                 mGeometryPath.lineTo(cLeft, bottom);
@@ -214,7 +214,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B3) { //  Left chevron
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(cRight, top);
                 mGeometryPath.lineTo(cLeft, midY);
                 mGeometryPath.lineTo(cRight, bottom);
@@ -222,7 +222,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B4) { //  Right rounded solid
                 float baseLeft = Math.max(0f, cLeft - 0.5f);
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseLeft, top);
                 mGeometryPath.lineTo(cLeft, top);
                 mGeometryPath.arcTo(cLeft - spanW, top, cRight, bottom, -90, 180, false);
@@ -232,13 +232,13 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B5) { //  Right rounded thin
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.arcTo(cLeft - spanW, top, cRight, bottom, -90, 180, false);
                 canvas.drawPath(mGeometryPath, mGeometryPaint);
             } else if (cp == 0xE0B6) { //  Left rounded solid
                 float baseRight = cRight + 0.5f;
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseRight, bottom);
                 mGeometryPath.lineTo(cRight, bottom);
                 mGeometryPath.arcTo(cLeft, top, cRight + spanW, bottom, 90, 180, false);
@@ -248,13 +248,13 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0B7) { //  Left rounded thin
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.arcTo(cLeft, top, cRight + spanW, bottom, 90, 180, false);
                 canvas.drawPath(mGeometryPath, mGeometryPaint);
             } else if (cp == 0xE0B8) { //  Lower-left solid triangle
                 float baseLeft = Math.max(0f, cLeft - 0.5f);
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseLeft, top);
                 mGeometryPath.lineTo(cLeft, top);
                 mGeometryPath.lineTo(cRight, bottom);
@@ -268,7 +268,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0BA) { //  Lower-right solid triangle
                 float baseRight = cRight + 0.5f;
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseRight, top);
                 mGeometryPath.lineTo(cRight, top);
                 mGeometryPath.lineTo(cLeft, bottom);
@@ -282,7 +282,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0BC) { //  Upper-left solid triangle
                 float baseLeft = Math.max(0f, cLeft - 0.5f);
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(baseLeft, top);
                 mGeometryPath.lineTo(cRight, top);
                 mGeometryPath.lineTo(cLeft, bottom);
@@ -292,7 +292,7 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0xE0BE) { //  Upper-right solid triangle
                 float baseRight = cRight + 0.5f;
                 mGeometryPaint.setStyle(Paint.Style.FILL);
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(cLeft, top);
                 mGeometryPath.lineTo(baseRight, top);
                 mGeometryPath.lineTo(baseRight, bottom);
@@ -423,7 +423,7 @@ final class TerminalGeometryRenderer {
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
                 float r = Math.min(spanW, bottom - top) * 0.45f;
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(midX, bottom);
                 mGeometryPath.lineTo(midX, midY + r);
                 mGeometryPath.arcTo(midX, midY, midX + 2f * r, midY + 2f * r, 180f, 90f, false);
@@ -433,7 +433,7 @@ final class TerminalGeometryRenderer {
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
                 float r = Math.min(spanW, bottom - top) * 0.45f;
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(cLeft, midY);
                 mGeometryPath.lineTo(midX - r, midY);
                 mGeometryPath.arcTo(midX - 2f * r, midY, midX, midY + 2f * r, 270f, 90f, false);
@@ -443,7 +443,7 @@ final class TerminalGeometryRenderer {
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
                 float r = Math.min(spanW, bottom - top) * 0.45f;
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(midX, top);
                 mGeometryPath.lineTo(midX, midY - r);
                 mGeometryPath.arcTo(midX - 2f * r, midY - 2f * r, midX, midY, 0f, 90f, false);
@@ -453,7 +453,7 @@ final class TerminalGeometryRenderer {
                 mGeometryPaint.setStyle(Paint.Style.STROKE);
                 mGeometryPaint.setStrokeWidth(strokeW);
                 float r = Math.min(spanW, bottom - top) * 0.45f;
-                mGeometryPath.reset();
+                mGeometryPath.rewind();
                 mGeometryPath.moveTo(midX, top);
                 mGeometryPath.lineTo(midX, midY - r);
                 mGeometryPath.arcTo(midX, midY - 2f * r, midX + 2f * r, midY, 180f, -90f, false);

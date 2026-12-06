@@ -202,4 +202,77 @@ public class TerminalInputUtilsTest {
         Assert.assertNotEquals(h2, h3);
     }
 
+    @Test
+    public void testResolveScrollRoute() {
+        int[] modes = new int[] {
+            TerminalView.TUI_SCROLL_MODE_AUTO,
+            TerminalView.TUI_SCROLL_MODE_ARROWS,
+            TerminalView.TUI_SCROLL_MODE_PAGE,
+            TerminalView.TUI_SCROLL_MODE_HISTORY
+        };
+
+        // Selecting text on alternate buffer must suppress scrolling across every mode/device combo.
+        for (int mode : modes) {
+            for (boolean mouseTrack : new boolean[] { false, true }) {
+                for (boolean hwMouse : new boolean[] { false, true }) {
+                    for (boolean touchMouseSim : new boolean[] { false, true }) {
+                        Assert.assertEquals(
+                            TerminalInputUtils.SCROLL_ROUTE_NONE,
+                            TerminalInputUtils.resolveScrollRoute(true, true, mouseTrack, hwMouse, touchMouseSim, mode));
+                    }
+                }
+            }
+        }
+
+        // Selecting text on main buffer always scrolls local transcript history, even with mouse tracking.
+        for (int mode : modes) {
+            for (boolean mouseTrack : new boolean[] { false, true }) {
+                for (boolean hwMouse : new boolean[] { false, true }) {
+                    for (boolean touchMouseSim : new boolean[] { false, true }) {
+                        Assert.assertEquals(
+                            TerminalInputUtils.SCROLL_ROUTE_LOCAL_HISTORY,
+                            TerminalInputUtils.resolveScrollRoute(true, false, mouseTrack, hwMouse, touchMouseSim, mode));
+                    }
+                }
+            }
+        }
+
+        // Normal shell (not selecting, main buffer, no mouse tracking) -> local history.
+        for (int mode : modes) {
+            Assert.assertEquals(
+                TerminalInputUtils.SCROLL_ROUTE_LOCAL_HISTORY,
+                TerminalInputUtils.resolveScrollRoute(false, false, false, false, true, mode));
+            Assert.assertEquals(
+                TerminalInputUtils.SCROLL_ROUTE_LOCAL_HISTORY,
+                TerminalInputUtils.resolveScrollRoute(false, false, false, true, true, mode));
+        }
+
+        // Not selecting on alternate screen -> remote TUI across touch and hardware mouse.
+        for (int mode : modes) {
+            Assert.assertEquals(
+                TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+                TerminalInputUtils.resolveScrollRoute(false, true, false, false, true, mode));
+            Assert.assertEquals(
+                TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+                TerminalInputUtils.resolveScrollRoute(false, true, true, false, true, mode));
+            Assert.assertEquals(
+                TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+                TerminalInputUtils.resolveScrollRoute(false, true, false, true, true, mode));
+        }
+
+        // Not selecting on main buffer with mouse tracking active.
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, false, true, TerminalView.TUI_SCROLL_MODE_AUTO));
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, false, true, TerminalView.TUI_SCROLL_MODE_ARROWS));
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, false, true, TerminalView.TUI_SCROLL_MODE_PAGE));
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_LOCAL_HISTORY,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, false, true, TerminalView.TUI_SCROLL_MODE_HISTORY));
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_LOCAL_HISTORY,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, false, false, TerminalView.TUI_SCROLL_MODE_AUTO));
+        Assert.assertEquals(TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI,
+            TerminalInputUtils.resolveScrollRoute(false, false, true, true, false, TerminalView.TUI_SCROLL_MODE_HISTORY));
+    }
+
 }

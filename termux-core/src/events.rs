@@ -12,6 +12,7 @@ pub struct AtomicEventFlags {
     pub bell_count: AtomicU32,
     pub wakeup_in_flight: AtomicBool,
     pub urgent_dirty: AtomicBool,
+    pub metadata_dirty: AtomicBool,
 }
 
 #[derive(Default, Debug)]
@@ -71,7 +72,7 @@ impl TermuxEventProxy {
     #[inline]
     pub fn mark_colors_dirty(&self) {
         self.flags.colors_dirty.store(true, Ordering::Release);
-        self.flags.urgent_dirty.store(true, Ordering::Release);
+        self.flags.metadata_dirty.store(true, Ordering::Release);
     }
 
     pub fn set_cursor_blinking(&self, blinking: bool) {
@@ -90,20 +91,34 @@ impl EventListener for TermuxEventProxy {
                 self.flags.urgent_dirty.store(true, Ordering::Release);
             },
             Event::Title(title) => {
-                {
+                let changed = {
                     let mut ev = self.events.lock();
-                    ev.current_title.clone_from(&title);
-                    ev.title = Some(title);
+                    if ev.current_title == title {
+                        false
+                    } else {
+                        ev.current_title.clone_from(&title);
+                        ev.title = Some(title);
+                        true
+                    }
+                };
+                if changed {
+                    self.flags.metadata_dirty.store(true, Ordering::Release);
                 }
-                self.flags.urgent_dirty.store(true, Ordering::Release);
             },
             Event::ResetTitle => {
-                {
+                let changed = {
                     let mut ev = self.events.lock();
-                    ev.current_title.clear();
-                    ev.title = Some(String::new());
+                    if ev.current_title.is_empty() {
+                        false
+                    } else {
+                        ev.current_title.clear();
+                        ev.title = Some(String::new());
+                        true
+                    }
+                };
+                if changed {
+                    self.flags.metadata_dirty.store(true, Ordering::Release);
                 }
-                self.flags.urgent_dirty.store(true, Ordering::Release);
             },
             Event::ClipboardStore(_, text) => {
                 self.events.lock().clipboard_text = Some(text);

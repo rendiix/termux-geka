@@ -74,9 +74,26 @@ final class TerminalGraphicsRenderer {
     }
 
     void trimBitmapPool() {
+        trimMemoryOnBackground(false);
+    }
+
+    void trimMemoryOnBackground(boolean aggressive) {
         synchronized (mGraphicsLock) {
             mBitmapPool.clear();
             mBitmapPoolBytes = 0;
+            if (aggressive) {
+                mBitmapCache.clear();
+                mLastDrawnByRect.clear();
+                mVisibleImageIdCount = 0;
+            }
+        }
+        if (aggressive) {
+            if (mImagePixelBuf != null && mImagePixelBuf.capacity() > 256 * 1024) {
+                mImagePixelBuf = null;
+            }
+            if (mEncodedImageTmp.length > 64 * 1024) {
+                mEncodedImageTmp = new byte[0];
+            }
         }
     }
 

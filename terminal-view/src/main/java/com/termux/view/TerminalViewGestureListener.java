@@ -99,6 +99,10 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
     @Override
     public boolean onTripleTap(MotionEvent event) {
         if (mView.mEmulator == null || mView.mDownAbortedFling || mView.mDownDismissedLinkPill) return true;
+        if (mView.isSelectingText()) {
+            mView.stopTextSelectionMode();
+            return true;
+        }
         if (!mView.mInputEnabled) {
             mView.selectLogicalLineAt(event);
             return true;
@@ -110,6 +114,7 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
     @Override
     public boolean onTwoFingerTap(MotionEvent event) {
         if (mView.mEmulator == null || mView.mDownAbortedFling || mView.mDownDismissedLinkPill) return true;
+        if (mView.isSelectingText()) return true;
         if (!mView.mInputEnabled) {
             return true;
         }
@@ -140,8 +145,18 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
         if (mView.mClient != null) mView.mClient.dismissLinkActionMode();
         if (mView.mEmulator == null || mView.mRenderer == null || mView.mGestureRecognizer.isScalingOrJustScaled()) return true;
         boolean isHardwareMouse = e.isFromSource(InputDevice.SOURCE_MOUSE);
-        if (mView.mEmulator.isMouseTrackingActive() && isHardwareMouse) {
+        if (mView.mEmulator.isMouseTrackingActive() && isHardwareMouse && !mView.isSelectingText()) {
             // Mouse button-moved events are already dispatched directly by onTouchEvent().
+            return true;
+        }
+        int scrollRoute = TerminalInputUtils.resolveScrollRoute(
+            mView.isSelectingText(),
+            mView.mEmulator.isAlternateBufferActive(),
+            mView.mEmulator.isMouseTrackingActive(),
+            isHardwareMouse,
+            mView.mTouchMouseSimulationEnabled,
+            mView.mTuiScrollMode);
+        if (scrollRoute == TerminalInputUtils.SCROLL_ROUTE_NONE) {
             return true;
         }
         if (!isHardwareMouse && mView.mScrollAxisLock == TerminalView.SCROLL_AXIS_NONE) {
@@ -162,8 +177,7 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
             return true;
         }
         mScrolledWithFinger = true;
-        boolean tuiTarget = !isHardwareMouse && mView.isTuiScrollTarget()
-            && (mView.mEmulator.isAlternateBufferActive() || mView.mTuiScrollMode != TerminalView.TUI_SCROLL_MODE_HISTORY);
+        boolean tuiTarget = !isHardwareMouse && scrollRoute == TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI;
         boolean canOverscroll = !tuiTarget && !mView.mEmulator.isAlternateBufferActive();
         int viewHeight = Math.max(1, mView.getHeight());
         float displacement = mView.getWidth() > 0 ? Math.max(0f, Math.min(1f, e.getX() / mView.getWidth())) : 0.5f;
@@ -313,8 +327,17 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
 
         final boolean mouseTrackingAtStartOfFling = mView.mEmulator.isMouseTrackingActive();
         final boolean altBufferAtStartOfFling = mView.mEmulator.isAlternateBufferActive();
-        final boolean tuiTarget = altBufferAtStartOfFling
-            || (mouseTrackingAtStartOfFling && (isHardwareMouse || (mView.mTouchMouseSimulationEnabled && mView.mTuiScrollMode != TerminalView.TUI_SCROLL_MODE_HISTORY)));
+        final int scrollRoute = TerminalInputUtils.resolveScrollRoute(
+            mView.isSelectingText(),
+            altBufferAtStartOfFling,
+            mouseTrackingAtStartOfFling,
+            isHardwareMouse,
+            mView.mTouchMouseSimulationEnabled,
+            mView.mTuiScrollMode);
+        if (scrollRoute == TerminalInputUtils.SCROLL_ROUTE_NONE) {
+            return true;
+        }
+        final boolean tuiTarget = (scrollRoute == TerminalInputUtils.SCROLL_ROUTE_REMOTE_TUI);
         if (tuiTarget) {
             int maxDistPx = TerminalInputUtils.computeAltBufferFlingMaxPixels(mView.mEmulator.mRows, mView.mRenderer.mFontLineSpacing);
             float velScale = (mView.mTuiScrollMode == TerminalView.TUI_SCROLL_MODE_PAGE)
@@ -328,7 +351,7 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
             mView.mScroller.fling(0, startY, 0, -(int) velocityY, 0, 0, minY, maxY);
         }
 
-        mView.mFlingRunnable.start(e2, mouseTrackingAtStartOfFling, altBufferAtStartOfFling);
+        mView.mFlingRunnable.start(e2, mouseTrackingAtStartOfFling, altBufferAtStartOfFling, scrollRoute);
         return true;
     }
 
