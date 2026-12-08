@@ -218,6 +218,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private long mAppliedExtraKeysGeneration = -1L;
     private long mAppliedPropertiesGeneration = -1L;
     private boolean mLastImeVisibleInFullscreen = false;
+    private boolean mAppliedFullscreenPadding = false;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -311,14 +312,24 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 TermuxActivityRootView.setStatusBarHeight(compat.getInsets(WindowInsetsCompat.Type.statusBars()).top);
                 mNavBarHeight = compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()).bottom;
 
+                Insets ime = compat.getInsets(WindowInsetsCompat.Type.ime());
+                boolean imeVisible = compat.isVisible(WindowInsetsCompat.Type.ime()) || ime.bottom > 0;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    mTermuxActivityRootView.setImeVisible(imeVisible);
+                }
+
                 if (mProperties != null && mProperties.isUsingFullScreen()) {
-                    Insets ime = compat.getInsets(WindowInsetsCompat.Type.ime());
                     Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-                    boolean imeVisible = compat.isVisible(WindowInsetsCompat.Type.ime()) || ime.bottom > 0;
                     if (mLastImeVisibleInFullscreen && !imeVisible) {
-                        hideSystemBarsForFullscreen();
+                        v.post(() -> {
+                            if (!isFinishing() && !isDestroyed() && mIsVisible
+                                && mProperties != null && mProperties.isUsingFullScreen()) {
+                                hideSystemBarsForFullscreen();
+                            }
+                        });
                     }
                     mLastImeVisibleInFullscreen = imeVisible;
+                    mAppliedFullscreenPadding = true;
                     if (v.getPaddingLeft() != cutout.left
                         || v.getPaddingTop() != cutout.top
                         || v.getPaddingRight() != cutout.right
@@ -329,11 +340,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     return consumed != null ? consumed : insets;
                 } else {
                     mLastImeVisibleInFullscreen = false;
-                    if (v.getPaddingLeft() != 0
-                        || v.getPaddingTop() != 0
-                        || v.getPaddingRight() != 0
-                        || v.getPaddingBottom() != 0) {
-                        v.setPadding(0, 0, 0, 0);
+                    if (mAppliedFullscreenPadding) {
+                        mAppliedFullscreenPadding = false;
+                        if (v.getPaddingLeft() != 0
+                            || v.getPaddingTop() != 0
+                            || v.getPaddingRight() != 0
+                            || v.getPaddingBottom() != 0) {
+                            v.setPadding(0, 0, 0, 0);
+                        }
                     }
                     return v.onApplyWindowInsets(insets);
                 }
@@ -811,6 +825,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         TermuxActivityRootView rootView = getTermuxActivityRootView();
         if (rootView != null) {
             rootView.getViewTreeObserver().removeOnGlobalLayoutListener(rootView);
+            rootView.resetTransientImeAnimationState();
         }
         mIsRootViewGlobalLayoutListenerRegistered = false;
     }
@@ -1303,6 +1318,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
             controller.show(WindowInsetsCompat.Type.systemBars());
             if (mTermuxActivityRootView != null) {
+                mAppliedFullscreenPadding = false;
                 mTermuxActivityRootView.setPadding(0, 0, 0, 0);
                 mTermuxActivityRootView.setFitsSystemWindows(true);
                 ViewCompat.requestApplyInsets(mTermuxActivityRootView);

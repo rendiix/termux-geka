@@ -3,22 +3,31 @@ package com.termux.app.terminal;
 import android.content.Context;
 import android.graphics.Rect;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.termux.app.TermuxActivity;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.view.ViewUtils;
+
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
 
 
 /**
@@ -78,6 +87,11 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     private static final long MIN_MARGIN_UPDATE_INTERVAL_MS = 40L;
     private static int mStatusBarHeight;
     private Runnable mPendingMarginRunnable;
+    private Runnable mPendingReconcileRunnable;
+    @Nullable
+    private Boolean mImeVisibleApi30 = null;
+    private boolean mImeAnimationInProgress = false;
+    private final Set<Object> mActiveImeAnimations = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public TermuxActivityRootView(Context context) {
         super(context);
@@ -108,21 +122,132 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         ROOT_VIEW_LOGGING_ENABLED = value;
     }
 
+    /**
+     * Computes the target bottom margin in pixels without oscillating between 0 and the hidden overlap.
+     */
+    public static int computeTargetBottomMargin(int currentMargin,
+                                                int windowAvailableBottom,
+                                                int bottomSpaceViewBottom,
+                                                @Nullable Boolean imeVisibleApi30,
+                                                boolean imeAnimationInProgress) {
+        int safeCurrent = Math.max(0, currentMargin);
+        if (Boolean.FALSE.equals(imeVisibleApi30)) {
+            return 0;
+        }
+        if (imeAnimationInProgress) {
+            return safeCurrent;
+        }
+        if (windowAvailableBottom <= 0 || bottomSpaceViewBottom <= 0) {
+            return safeCurrent;
+        }
+        int rawHidden = bottomSpaceViewBottom - windowAvailableBottom;
+        return Math.max(0, safeCurrent + rawHidden);
+    }
+
+    /**
+     * Updates the API 30+ IME visibility state. When the IME is hidden, any pending non-zero
+     * bottom margin adjustment is cancelled and any existing bottom margin is cleared immediately.
+     */
+    public void setImeVisible(boolean imeVisible) {
+        mImeVisibleApi30 = imeVisible;
+        if (!imeVisible) {
+            cancelPendingMarginRunnable();
+            cancelPendingReconcileRunnable();
+            ViewGroup.LayoutParams rawParams = getLayoutParams();
+            if (rawParams instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
+                if (params.bottomMargin != 0) {
+                    applyMarginBottomImmediate(params, 0);
+                }
+            }
+            marginBottom = 0;
+            lastMarginBottom = null;
+        }
+    }
+
+    /**
+     * Updates whether an IME inset animation is currently running. While animating, margin
+     * adjustments are suppressed; once finished, one coalesced layout reconciliation is posted.
+     */
+    public void setImeAnimationInProgress(boolean inProgress) {
+        mImeAnimationInProgress = inProgress;
+        if (inProgress) {
+            cancelPendingMarginRunnable();
+            cancelPendingReconcileRunnable();
+        } else {
+            postReconcileBottomMargin();
+        }
+    }
+
+    /**
+     * Clears any transient IME animation tracking and pending margin/reconcile callbacks.
+     */
+    public void resetTransientImeAnimationState() {
+        mActiveImeAnimations.clear();
+        mImeAnimationInProgress = false;
+        cancelPendingMarginRunnable();
+        cancelPendingReconcileRunnable();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30ImeAnimationHelper.attach(this);
+        }
+    }
+
     @Override
     protected void onDetachedFromWindow() {
-        if (mPendingMarginRunnable != null) {
-            removeCallbacks(mPendingMarginRunnable);
-            mPendingMarginRunnable = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30ImeAnimationHelper.detach(this);
         }
+        resetTransientImeAnimationState();
         super.onDetachedFromWindow();
     }
 
-    private void postApplyMarginBottom(final int targetMargin) {
+    private void cancelPendingMarginRunnable() {
         if (mPendingMarginRunnable != null) {
             removeCallbacks(mPendingMarginRunnable);
+            mPendingMarginRunnable = null;
         }
+    }
+
+    private void cancelPendingReconcileRunnable() {
+        if (mPendingReconcileRunnable != null) {
+            removeCallbacks(mPendingReconcileRunnable);
+            mPendingReconcileRunnable = null;
+        }
+    }
+
+    private void postReconcileBottomMargin() {
+        cancelPendingReconcileRunnable();
+        mPendingReconcileRunnable = () -> {
+            mPendingReconcileRunnable = null;
+            if (!isAttachedToWindow() || mActivity == null || !mActivity.isVisible()) return;
+            onGlobalLayout();
+        };
+        post(mPendingReconcileRunnable);
+    }
+
+    private void applyMarginBottomImmediate(ViewGroup.MarginLayoutParams params, int targetMargin) {
+        if (params.bottomMargin != targetMargin) {
+            if (ROOT_VIEW_LOGGING_ENABLED)
+                Logger.logVerbose(LOG_TAG, "applyMarginBottomImmediate: Setting bottom margin to " + targetMargin);
+            params.setMargins(0, 0, 0, targetMargin);
+            setLayoutParams(params);
+        }
+    }
+
+    private void postApplyMarginBottom(final int targetMargin) {
+        cancelPendingMarginRunnable();
         mPendingMarginRunnable = () -> {
             mPendingMarginRunnable = null;
+            if (!isAttachedToWindow() || mActivity == null || !mActivity.isVisible()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && mActivity.isInMultiWindowMode()) return;
+            if (mActivity.getProperties() != null && mActivity.getProperties().isUsingFullScreen()) return;
+            if (targetMargin > 0 && (Boolean.FALSE.equals(mImeVisibleApi30) || mImeAnimationInProgress)) return;
+
             ViewGroup.LayoutParams rawParams = getLayoutParams();
             if (rawParams instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
@@ -132,6 +257,8 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
                     params.setMargins(0, 0, 0, targetMargin);
                     setLayoutParams(params);
                 }
+                marginBottom = targetMargin;
+                lastMarginBottom = (targetMargin > 0) ? targetMargin : null;
             }
         };
         post(mPendingMarginRunnable);
@@ -155,13 +282,13 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
 
         // Skip in multi/floating window mode as the soft keyboard is detached from
         // the app window and wrong calculations may cause flicker.
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
             mActivity.isInMultiWindowMode()) {
+            cancelPendingMarginRunnable();
             if (params.bottomMargin != 0) {
                 if (root_view_logging_enabled)
                     Logger.logVerbose(LOG_TAG, "Resetting bottom margin in multi-window mode");
-                params.setMargins(0, 0, 0, 0);
-                setLayoutParams(params);
+                applyMarginBottomImmediate(params, 0);
             }
             marginBottom = null;
             lastMarginBottom = null;
@@ -169,14 +296,29 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         }
 
         // Fullscreen mode handles IME insets directly via WindowInsetsCompat.Type.ime()
-        // without bottomMargin adjustments, preventing 40ms layout oscillation/flashing.
+        // without bottomMargin adjustments, preventing layout oscillation/flashing.
         if (mActivity.getProperties() != null && mActivity.getProperties().isUsingFullScreen()) {
+            cancelPendingMarginRunnable();
             if (params.bottomMargin != 0) {
-                params.setMargins(0, 0, 0, 0);
-                setLayoutParams(params);
+                applyMarginBottomImmediate(params, 0);
             }
             marginBottom = null;
             lastMarginBottom = null;
+            return;
+        }
+
+        final int currentMargin = Math.max(0, params.bottomMargin);
+        if (Boolean.FALSE.equals(mImeVisibleApi30)) {
+            cancelPendingMarginRunnable();
+            if (currentMargin != 0) {
+                applyMarginBottomImmediate(params, 0);
+            }
+            marginBottom = 0;
+            lastMarginBottom = null;
+            return;
+        }
+        if (mImeAnimationInProgress) {
+            cancelPendingMarginRunnable();
             return;
         }
 
@@ -188,114 +330,79 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         Rect windowAvailableRect = windowAndViewRects[0];
         Rect bottomSpaceViewRect = windowAndViewRects[1];
 
-        // If the bottomSpaceViewRect is inside the windowAvailableRect, then it must be completely visible
-        //boolean isVisible = windowAvailableRect.contains(bottomSpaceViewRect); // rect.right comparison often fails in landscape
-        boolean isVisible = ViewUtils.isRectAbove(windowAvailableRect, bottomSpaceViewRect);
-        boolean isVisibleBecauseMargin = (windowAvailableRect.bottom == bottomSpaceViewRect.bottom) && params.bottomMargin > 0;
-        boolean isVisibleBecauseExtraMargin = ((bottomSpaceViewRect.bottom - windowAvailableRect.bottom) < 0);
+        int targetMargin = computeTargetBottomMargin(
+            currentMargin,
+            windowAvailableRect.bottom,
+            bottomSpaceViewRect.bottom,
+            mImeVisibleApi30,
+            mImeAnimationInProgress
+        );
+        int maxReasonableMargin = Math.max(0, windowAvailableRect.height() - 1);
+        if (targetMargin > maxReasonableMargin) {
+            targetMargin = maxReasonableMargin;
+        }
 
         if (root_view_logging_enabled) {
             Logger.logVerbose(LOG_TAG, "windowAvailableRect " + ViewUtils.toRectString(windowAvailableRect) + ", bottomSpaceViewRect " + ViewUtils.toRectString(bottomSpaceViewRect));
-            Logger.logVerbose(LOG_TAG, "windowAvailableRect.bottom " + windowAvailableRect.bottom +
-                ", bottomSpaceViewRect.bottom " +bottomSpaceViewRect.bottom +
-                ", diff " + (bottomSpaceViewRect.bottom - windowAvailableRect.bottom) + ", bottom " + params.bottomMargin +
-                ", isVisible " + windowAvailableRect.contains(bottomSpaceViewRect) + ", isRectAbove " + ViewUtils.isRectAbove(windowAvailableRect, bottomSpaceViewRect) +
-                ", isVisibleBecauseMargin " + isVisibleBecauseMargin + ", isVisibleBecauseExtraMargin " + isVisibleBecauseExtraMargin);
+            Logger.logVerbose(LOG_TAG, "currentMargin " + currentMargin + ", targetMargin " + targetMargin);
         }
 
-        final long nowUptime = SystemClock.uptimeMillis();
-
-        // If the bottomSpaceViewRect is visible, then remove the margin if needed
-        if (isVisible) {
-            if (isVisibleBecauseMargin) {
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Visible due to margin");
-
-                if ((nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
-                    lastMarginBottomTime = nowUptime;
-                    marginBottom = 0;
-                    postApplyMarginBottom(0);
-                } else {
-                    if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Ignoring restoring marginBottom to 0 since called to quickly");
-                }
-
-                return;
-            }
-
-            boolean setMargin = params.bottomMargin != 0;
-
-            if (isVisibleBecauseExtraMargin) {
-                // Adding time check since prevents infinite loops, like in landscape mode in freeform mode in Taskbar
-                if ((nowUptime - lastMarginBottomExtraTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
-                    if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Resetting margin since visible due to extra margin");
-                    lastMarginBottomExtraTime = nowUptime;
-                    // lastMarginBottom must be invalid. May also happen when keyboards are changed.
-                    lastMarginBottom = null;
-                    setMargin = true;
-                } else {
-                    if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Ignoring resetting margin since visible due to extra margin since called to quickly");
-                }
-            }
-
-            if (setMargin) {
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Setting bottom margin to 0");
-                params.setMargins(0, 0, 0, 0);
-                setLayoutParams(params);
-            } else {
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Bottom margin already equals 0");
-                marginBottom = lastMarginBottom;
-                if (lastMarginBottom != null && (nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
-                    lastMarginBottomTime = nowUptime;
-                    postApplyMarginBottom(lastMarginBottom);
-                }
-            }
+        if (targetMargin == currentMargin) {
+            cancelPendingMarginRunnable();
+            marginBottom = currentMargin;
+            lastMarginBottom = currentMargin > 0 ? currentMargin : null;
+            return;
         }
-        // Else find the part of the extra keys/terminal that is hidden and add a margin accordingly
-        else {
-            int pxHidden = bottomSpaceViewRect.bottom - windowAvailableRect.bottom;
 
-            if (root_view_logging_enabled)
-                Logger.logVerbose(LOG_TAG, "pxHidden " + pxHidden + ", bottom " + params.bottomMargin);
+        if (targetMargin == 0) {
+            cancelPendingMarginRunnable();
+            applyMarginBottomImmediate(params, 0);
+            lastMarginBottomTime = SystemClock.uptimeMillis();
+            marginBottom = 0;
+            lastMarginBottom = null;
+        } else {
+            lastMarginBottomTime = SystemClock.uptimeMillis();
+            marginBottom = targetMargin;
+            lastMarginBottom = targetMargin;
+            postApplyMarginBottom(targetMargin);
+        }
+    }
 
-            boolean setMargin = params.bottomMargin != pxHidden;
+    @RequiresApi(Build.VERSION_CODES.R)
+    private static final class Api30ImeAnimationHelper {
+        static void attach(TermuxActivityRootView rootView) {
+            rootView.setWindowInsetsAnimationCallback(
+                new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @Override
+                    public void onPrepare(@NonNull WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            rootView.mActiveImeAnimations.add(animation);
+                            rootView.setImeAnimationInProgress(true);
+                        }
+                    }
 
-            if (pxHidden > 0 && params.bottomMargin > 0) {
-                if (pxHidden != params.bottomMargin) {
-                    if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Force setting margin to 0 since not visible due to wrong margin");
-                    pxHidden = 0;
-                    setMargin = true;
-                } else {
-                    // Already at exact pxHidden margin; do not re-apply on every frame to avoid a layout loop.
-                    if (root_view_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Bottom margin already matches pxHidden (" + pxHidden + "); skipping relayout");
-                    setMargin = false;
+                    @NonNull
+                    @Override
+                    public WindowInsets onProgress(@NonNull WindowInsets insets,
+                                                   @NonNull List<WindowInsetsAnimation> runningAnimations) {
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(@NonNull WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            rootView.mActiveImeAnimations.remove(animation);
+                            if (rootView.mActiveImeAnimations.isEmpty()) {
+                                rootView.setImeAnimationInProgress(false);
+                            }
+                        }
+                    }
                 }
-            }
+            );
+        }
 
-            if (pxHidden < 0) {
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Force setting margin to 0 since new margin is negative");
-                pxHidden = 0;
-                setMargin = params.bottomMargin != 0;
-            }
-
-            if (setMargin && (nowUptime - lastMarginBottomTime) > MIN_MARGIN_UPDATE_INTERVAL_MS) {
-                lastMarginBottomTime = nowUptime;
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Setting bottom margin to " + pxHidden);
-                params.setMargins(0, 0, 0, pxHidden);
-                setLayoutParams(params);
-                lastMarginBottom = pxHidden;
-            } else if (!setMargin) {
-                if (root_view_logging_enabled)
-                    Logger.logVerbose(LOG_TAG, "Bottom margin already equals " + pxHidden);
-            }
+        static void detach(TermuxActivityRootView rootView) {
+            rootView.setWindowInsetsAnimationCallback(null);
         }
     }
 
