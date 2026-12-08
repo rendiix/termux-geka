@@ -383,6 +383,16 @@ task downloadBootstraps() {
         } else {
             throw new GradleException("Unsupported TERMUX_PACKAGE_VARIANT \"" + packageVariant + "\"")
         }
+
+        def zipAsmFile = new File(projectDir, "src/main/cpp/termux-bootstrap-zip.S")
+        if (zipAsmFile.exists()) {
+            def newestZipTime = fileTree(new File(projectDir, "src/main/cpp")) {
+                include "bootstrap-*.zip"
+            }.files.collect { it.lastModified() }.max() ?: 0L
+            if (newestZipTime > zipAsmFile.lastModified()) {
+                zipAsmFile.setLastModified(newestZipTime)
+            }
+        }
     }
 }
 
@@ -394,6 +404,11 @@ afterEvaluate {
         it.name.startsWith("externalNativeBuild")
     }.configureEach {
         dependsOn(downloadBootstraps)
+    }
+    tasks.matching { it.name.startsWith("buildNdkBuild") }.configureEach {
+        inputs.files(fileTree(new File(projectDir, "src/main/cpp")) {
+            include "bootstrap-*.zip"
+        })
     }
     android.applicationVariants.all { variant ->
         variant.javaCompileProvider.get().dependsOn(downloadBootstraps)

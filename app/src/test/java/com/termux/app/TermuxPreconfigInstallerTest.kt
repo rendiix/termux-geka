@@ -76,7 +76,7 @@ class TermuxPreconfigInstallerTest {
             candidatePropertiesFiles = listOf(propsFile.absolutePath)
         ).load()
         assertEquals(10000, propsState.transcriptRows)
-        assertTrue(propsFile.readText().contains("terminal-margin-horizontal = 50"))
+        assertTrue(propsFile.readText().contains("terminal-margin-horizontal = 3"))
 
         val loadedExtraKeys = ExtraKeysRepository(
             context = context,

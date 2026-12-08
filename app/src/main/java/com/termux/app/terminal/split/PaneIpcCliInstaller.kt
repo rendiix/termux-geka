@@ -8,6 +8,8 @@ internal object PaneIpcCliInstaller {
 
     fun writeEnvFile(prefixDir: File, port: Int, token: String) {
         try {
+            val binDir = File(prefixDir, "bin")
+            if (!binDir.isDirectory) return
             val runDir = File(prefixDir, "var/run")
             if (!runDir.exists()) runDir.mkdirs()
             val envFile = File(runDir, "termux-pane.env")

@@ -682,4 +682,23 @@ class TermuxPaneIpcServerTest {
         assertTrue(slowRes is PaneIpcReadResult.Error && slowRes.status == 408)
         assertTrue("Expected timeout near 150ms, took ${elapsedMs}ms", elapsedMs < 1_000L)
     }
+
+    @Test
+    fun startBeforeBootstrapBinExists_skipsCreatingPrefixVarRunUntilBinReady() {
+        val unbootstrappedPrefix = tempFolder.newFolder("usr-empty")
+        val server2 = TermuxPaneIpcServer(unbootstrappedPrefix, fakeBridge, procDir)
+        try {
+            assertTrue(server2.start())
+            assertFalse(File(unbootstrappedPrefix, "var").exists())
+            assertFalse(File(unbootstrappedPrefix, "var/run/termux-pane.env").exists())
+
+            assertTrue(File(unbootstrappedPrefix, "bin").mkdirs())
+            server2.ensureFilesInstalled(unbootstrappedPrefix)
+
+            assertTrue(File(unbootstrappedPrefix, "var/run/termux-pane.env").isFile)
+            assertTrue(File(unbootstrappedPrefix, "bin/termux-pane").isFile)
+        } finally {
+            server2.stop()
+        }
+    }
 }
