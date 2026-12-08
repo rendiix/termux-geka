@@ -10,8 +10,12 @@ import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -110,28 +114,34 @@ class TermuxPropertiesRepository(
             targetFile: File,
             transform: (existingContent: String) -> String
         ): File = synchronized(WRITE_LOCK) {
-            val parentDir = targetFile.parentFile
-                ?: error("Target file missing parent directory: ${targetFile.absolutePath}")
+            val rawPath = targetFile.toPath()
+            val effectiveTarget = if (Files.isSymbolicLink(rawPath)) targetFile.canonicalFile else targetFile
+            val parentDir = effectiveTarget.parentFile
+                ?: error("Target file missing parent directory: ${effectiveTarget.absolutePath}")
             if (!parentDir.exists() && !parentDir.mkdirs()) {
                 error("Failed to create configuration directory: ${parentDir.absolutePath}")
             }
 
-            val existingContent = if (targetFile.isFile && targetFile.canRead()) {
-                targetFile.readText(StandardCharsets.UTF_8)
+            val targetPath = effectiveTarget.toPath()
+            if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS) && !effectiveTarget.canRead()) {
+                throw IOException("Existing properties file is not readable: ${effectiveTarget.absolutePath}")
+            }
+            val existingContent = if (effectiveTarget.isFile) {
+                effectiveTarget.readText(StandardCharsets.UTF_8)
             } else {
                 ""
             }
             val updatedContent = transform(existingContent)
 
-            val tempFile = File.createTempFile(".${targetFile.name}.", ".tmp", parentDir)
+            val tempFile = File.createTempFile(".${effectiveTarget.name}.", ".tmp", parentDir)
             try {
                 FileOutputStream(tempFile).use { fos ->
                     fos.write(updatedContent.toByteArray(StandardCharsets.UTF_8))
                     fos.flush()
                     runCatching { fos.fd.sync() }
                 }
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
+                if (!tempFile.renameTo(effectiveTarget)) {
+                    tempFile.copyTo(effectiveTarget, overwrite = true)
                 }
             } finally {
                 if (tempFile.exists()) {
@@ -160,7 +170,7 @@ class TermuxPropertiesRepository(
 
         fun fromProperties(props: Properties): TermuxRuntimePropertiesState {
             val rawCursorStyle = props.getProperty(TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val cursorStyle = when (rawCursorStyle) {
                 TermuxPropertyConstants.VALUE_TERMINAL_CURSOR_STYLE_BLOCK,
                 TermuxPropertyConstants.VALUE_TERMINAL_CURSOR_STYLE_UNDERLINE,
@@ -178,7 +188,7 @@ class TermuxPropertiesRepository(
             }
 
             val rawNightMode = props.getProperty(TermuxPropertyConstants.KEY_NIGHT_MODE)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val nightMode = when (rawNightMode) {
                 TermuxPropertyConstants.IVALUE_NIGHT_MODE_TRUE,
                 TermuxPropertyConstants.IVALUE_NIGHT_MODE_FALSE,
@@ -187,7 +197,7 @@ class TermuxPropertiesRepository(
             }
 
             val rawBell = props.getProperty(TermuxPropertyConstants.KEY_BELL_BEHAVIOUR)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val bellBehaviour = when (rawBell) {
                 TermuxPropertyConstants.VALUE_BELL_BEHAVIOUR_VIBRATE,
                 TermuxPropertyConstants.VALUE_BELL_BEHAVIOUR_BEEP,
@@ -206,7 +216,7 @@ class TermuxPropertiesRepository(
             }
 
             val rawToggle = props.getProperty(TermuxPropertyConstants.KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val softKeyboardToggleBehaviour = when (rawToggle) {
                 TermuxPropertyConstants.IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE,
                 TermuxPropertyConstants.IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE -> rawToggle
@@ -214,7 +224,7 @@ class TermuxPropertiesRepository(
             }
 
             val rawBackKey = props.getProperty(TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val backKeyBehaviour = when (rawBackKey) {
                 TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_BACK,
                 TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE -> rawBackKey
@@ -222,7 +232,7 @@ class TermuxPropertiesRepository(
             }
 
             val rawVolumeKeys = props.getProperty(TermuxPropertyConstants.KEY_VOLUME_KEYS_BEHAVIOUR)
-                ?.trim()?.lowercase()
+                ?.trim()?.lowercase(Locale.ROOT)
             val volumeKeysBehaviour = when (rawVolumeKeys) {
                 TermuxPropertyConstants.IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL,
                 TermuxPropertyConstants.IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME -> rawVolumeKeys

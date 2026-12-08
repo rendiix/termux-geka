@@ -24,6 +24,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
@@ -109,6 +110,10 @@ class ExtraKeysEditorUiTest {
 
         // Save to disk & verify persisted properties + ExtraKeysInfo validity
         composeRule.onNodeWithTag("save_extra_keys").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            navigatedBack
+        }
         composeRule.waitForIdle()
 
         assertTrue(navigatedBack)

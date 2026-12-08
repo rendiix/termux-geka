@@ -61,13 +61,19 @@ import com.termux.app.extrakeys.ExtraKeyCategory
 import com.termux.app.extrakeys.PaletteKeyTemplate
 import com.termux.app.extrakeys.resolveKeyDisplay
 
+@Immutable
 internal sealed interface DragPayload {
+    @Immutable
     data class GridKey(val key: EditableExtraKey, val fromRow: Int, val fromCol: Int) : DragPayload
+    @Immutable
     data class CatalogTemplate(val template: PaletteKeyTemplate) : DragPayload
 }
 
+@Immutable
 internal sealed interface DropTarget {
+    @Immutable
     data class RowSlot(val rowIndex: Int, val insertCol: Int) : DropTarget
+    @Immutable
     data object Trash : DropTarget
 }
 
@@ -87,7 +93,6 @@ internal data class ActiveDragState(
     val payload: DragPayload,
     val label: String,
     val popupHint: String?,
-    val pointerInRoot: Offset,
     val hoverTarget: DropTarget?
 )
 

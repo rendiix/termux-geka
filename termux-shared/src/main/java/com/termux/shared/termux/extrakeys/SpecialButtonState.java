@@ -40,11 +40,12 @@ public class SpecialButtonState {
     /** Set {@link #isActive}. */
     public void setIsActive(boolean value) {
         isActive = value;
-        for (MaterialButton button : buttons) {
-            button.setTextColor(value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor());
-            button.setBackgroundTintList(ColorStateList.valueOf(
-                value ? mExtraKeysView.getButtonActiveBackgroundColor() : mExtraKeysView.getButtonBackgroundColor()
-            ));
+        int textColor = value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor();
+        ColorStateList bgTint = mExtraKeysView.getCachedButtonBackgroundTintList(value);
+        for (int i = 0, n = buttons.size(); i < n; i++) {
+            MaterialButton button = buttons.get(i);
+            button.setTextColor(textColor);
+            button.setBackgroundTintList(bgTint);
         }
     }
 

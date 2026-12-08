@@ -13,6 +13,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -66,6 +67,9 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         fun listSessions(): List<SessionInfo>
         fun sendText(handle: String, text: String): Boolean
         fun readTranscript(handle: String, lines: Int, joined: Boolean): String?
+        fun readTranscriptTail(handle: String, lines: Int, joined: Boolean): String? =
+            readTranscript(handle, lines, joined)
+        fun getSnapshotVersion(handle: String): Long = 0L
         fun applySplitOptions(
             preset: SplitLayoutPreset?,
             autoSplit: Boolean,
@@ -100,6 +104,9 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     @Volatile
     private var workerPool: ExecutorService? = null
 
+    @Volatile
+    private var runPool: ExecutorService? = null
+
     private var lastInstalledPrefixPath: String? = null
     private var lastInstalledPort: Int = -1
     private var lastInstalledToken: String? = null
@@ -127,6 +134,19 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                 allowCoreThreadTimeOut(true)
             }
             workerPool = pool
+
+            val blockingRunPool = ThreadPoolExecutor(
+                0,
+                4,
+                30L,
+                TimeUnit.SECONDS,
+                LinkedBlockingQueue(16)
+            ) { r ->
+                Thread(r, "TermuxPaneIpcRunner").apply { isDaemon = true }
+            }.apply {
+                allowCoreThreadTimeOut(true)
+            }
+            runPool = blockingRunPool
             running.set(true)
 
             ensureFilesInstalled(prefixDir)
@@ -146,6 +166,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             serverSocket = null
             workerPool?.shutdownNow()
             workerPool = null
+            runPool?.shutdownNow()
+            runPool = null
             false
         }
     }
@@ -163,6 +185,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         serverSocket = null
         workerPool?.shutdownNow()
         workerPool = null
+        runPool?.shutdownNow()
+        runPool = null
         acceptThread = null
         try {
             File(prefixDir, "var/run/termux-pane.env").delete()
@@ -206,6 +230,10 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                     break
                 }
                 try {
+                    client.tcpNoDelay = true
+                } catch (_: Throwable) {
+                }
+                try {
                     pool.execute { handleClient(client) }
                 } catch (_: RejectedExecutionException) {
                     try {
@@ -232,35 +260,92 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     }
 
     private fun handleClient(client: Socket) {
+        var responseWritten = false
+        var handoffToRunPool = false
         try {
             client.soTimeout = 3000
             val input = BufferedInputStream(client.getInputStream(), 8192)
             val output = client.getOutputStream()
 
-            val request = PaneIpcHttpCodec.readHttpRequest(input)
-            if (request == null) {
-                PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Bad Request\n")
-                return
+            val requestResult = PaneIpcHttpCodec.readHttpRequestResult(
+                input = input,
+                output = output,
+                totalDeadlineMs = 5_000L,
+                socket = client
+            ) { headers ->
+                val providedToken = headers["x-termux-pane-token"]
+                if (providedToken == null ||
+                    !MessageDigest.isEqual(providedToken.toByteArray(StandardCharsets.UTF_8), tokenBytes)
+                ) {
+                    PaneIpcReadResult.Error(401, "Unauthorized\n")
+                } else {
+                    null
+                }
+            }
+            val request = when (requestResult) {
+                is PaneIpcReadResult.Ok -> requestResult.request
+                is PaneIpcReadResult.Error -> {
+                    responseWritten = true
+                    PaneIpcHttpCodec.writeResponse(
+                        output,
+                        requestResult.status,
+                        "text/plain; charset=utf-8",
+                        requestResult.message
+                    )
+                    return
+                }
             }
 
-            val providedToken = request.headers["x-termux-pane-token"]
-            if (providedToken == null ||
-                !MessageDigest.isEqual(providedToken.toByteArray(StandardCharsets.UTF_8), tokenBytes)
-            ) {
-                PaneIpcHttpCodec.writeResponse(output, 401, "text/plain; charset=utf-8", "Unauthorized\n")
-                return
+            if (request.method.equals("POST", ignoreCase = true) && request.path == "/v1/run") {
+                val runner = runPool
+                if (runner != null) {
+                    try {
+                        handoffToRunPool = true
+                        runner.execute {
+                            try {
+                                handleRun(request.query, request.bodyString(), output)
+                            } catch (_: Exception) {
+                                try {
+                                    PaneIpcHttpCodec.writeResponse(
+                                        output,
+                                        500,
+                                        "text/plain; charset=utf-8",
+                                        "Internal Server Error\n"
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            } finally {
+                                try {
+                                    client.close()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                        return
+                    } catch (_: RejectedExecutionException) {
+                        handoffToRunPool = false
+                        responseWritten = true
+                        PaneIpcHttpCodec.writeResponse(output, 503, "text/plain; charset=utf-8", "Server busy\n")
+                        return
+                    }
+                }
             }
 
+            responseWritten = true
             dispatch(request, output)
-        } catch (_: Throwable) {
-            try {
-                PaneIpcHttpCodec.writeResponse(client.getOutputStream(), 500, "text/plain; charset=utf-8", "Internal Server Error\n")
-            } catch (_: Throwable) {
+        } catch (_: Exception) {
+            if (!responseWritten) {
+                try {
+                    PaneIpcHttpCodec.writeResponse(client.getOutputStream(), 500, "text/plain; charset=utf-8", "Internal Server Error\n")
+                } catch (_: Exception) {
+                }
             }
         } finally {
-            try {
-                client.close()
-            } catch (_: Throwable) {
+            if (!handoffToRunPool) {
+                try {
+                    client.close()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -289,7 +374,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
     private fun handleList(query: Map<String, String>, output: OutputStream) {
         val sessions = bridge.listSessions()
         if (query["format"] == "json") {
-            val sb = StringBuilder("[\n")
+            val sb = StringBuilder(sessions.size * 224 + 16).append("[\n")
             sessions.forEachIndexed { idx, s ->
                 sb.append("  {\n")
                 sb.append("    \"index\": ").append(s.index).append(",\n")
@@ -313,7 +398,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             return
         }
 
-        val sb = StringBuilder()
+        val sb = StringBuilder(sessions.size * 64 + 48)
         sb.append("PANE\tIDX\tPID\tSTATUS\tNAME\tTITLE\tHANDLE\n")
         for (s in sessions) {
             val paneLabel = when {
@@ -377,7 +462,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
 
         val lines = (query["lines"]?.toIntOrNull() ?: 50).coerceIn(1, 5000)
         val joined = query["joined"] != "0"
-        val transcript = bridge.readTranscript(target.handle, lines, joined)
+        val transcript = bridge.readTranscriptTail(target.handle, lines, joined)
         if (transcript == null) {
             PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Transcript unavailable\n")
             return
@@ -398,11 +483,20 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             }
         }
         val sessions = bridge.listSessions()
-        val target = resolveTarget(sessions, query["target"] ?: "active")
+        val rawTarget = query["target"]?.trim()
+        val target = resolveTarget(sessions, if (rawTarget.isNullOrEmpty()) "active" else rawTarget)
+        if (!rawTarget.isNullOrEmpty() && target == null) {
+            PaneIpcHttpCodec.writeResponse(output, 404, "text/plain; charset=utf-8", "Target session not found\n")
+            return
+        }
+        val focus = parseOptionalBoolean(query["focus"], defaultValue = true) ?: run {
+            PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid focus value\n")
+            return
+        }
         val rawSlot = query["slot"]?.trim()
         val slotIndex: Int? = when {
             rawSlot.isNullOrEmpty() || rawSlot.equals("auto", ignoreCase = true) -> {
-                if (autoSplit || rawSlot.equals("auto", ignoreCase = true)) null else 0
+                if (autoSplit || rawSlot.equals("auto", ignoreCase = true) || !focus) null else 0
             }
             else -> {
                 val parsed = rawSlot.toIntOrNull()
@@ -412,10 +506,6 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                 }
                 (parsed - 1).coerceIn(0, (preset?.slotCount ?: 4) - 1)
             }
-        }
-        val focus = parseOptionalBoolean(query["focus"], defaultValue = true) ?: run {
-            PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid focus value\n")
-            return
         }
         val applied = bridge.applySplitOptions(preset, autoSplit, target?.handle, slotIndex, focus)
         if (applied == null) {
@@ -621,6 +711,10 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Target session is not running\n")
             return
         }
+        if (!target.inputEnabled) {
+            PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Target session does not accept input\n")
+            return
+        }
 
         val rawShell = query["shell"]?.trim().orEmpty()
         val shellFlavor = if (rawShell.isEmpty() || rawShell.equals("auto", ignoreCase = true)) {
@@ -651,31 +745,44 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             return
         }
 
-        val deadline = System.currentTimeMillis() + timeoutSec * 1000L
+        val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSec.toLong())
         var captured = ""
         var exitCode: Int? = null
         var pollDelayMs = 50L
         var lastTranscriptLen = -1
         var lastTranscriptHash = 0
+        var lastSnapVersion = -1L
 
-        while (running.get() && System.currentTimeMillis() < deadline) {
-            val text = bridge.readTranscript(target.handle, 2000, true).orEmpty()
-            val parsed = extractMarkedOutput(text, startMarker, endPrefix, endSuffix)
-            if (parsed != null) {
-                captured = parsed.output
-                exitCode = parsed.exitCode
-                if (exitCode != null) break
-            }
-            val textLen = text.length
-            val textHash = text.hashCode()
-            if (textLen != lastTranscriptLen || textHash != lastTranscriptHash) {
-                lastTranscriptLen = textLen
-                lastTranscriptHash = textHash
-                pollDelayMs = 50L
-            } else {
+        while (running.get() && System.nanoTime() < deadlineNs) {
+            val snapVer = bridge.getSnapshotVersion(target.handle)
+            if (snapVer != 0L && snapVer == lastSnapVersion) {
                 pollDelayMs = (pollDelayMs + 50L).coerceAtMost(250L)
+            } else {
+                val text = bridge.readTranscriptTail(target.handle, 2000, true)
+                if (text == null) {
+                    PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Target session closed or unavailable\n")
+                    return
+                }
+                if (snapVer != 0L) {
+                    lastSnapVersion = snapVer
+                }
+                val textLen = text.length
+                val textHash = text.hashCode()
+                if (textLen != lastTranscriptLen || textHash != lastTranscriptHash) {
+                    lastTranscriptLen = textLen
+                    lastTranscriptHash = textHash
+                    pollDelayMs = 50L
+                    val parsed = extractMarkedOutput(text, startMarker, endPrefix, endSuffix)
+                    if (parsed != null) {
+                        captured = parsed.output
+                        exitCode = parsed.exitCode
+                        if (exitCode != null) break
+                    }
+                } else {
+                    pollDelayMs = (pollDelayMs + 50L).coerceAtMost(250L)
+                }
             }
-            val remainingMs = deadline - System.currentTimeMillis()
+            val remainingMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
             if (remainingMs <= 0L) break
             try {
                 Thread.sleep(pollDelayMs.coerceAtMost(remainingMs))
@@ -685,7 +792,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         }
 
         if (exitCode == null) {
-            val text = bridge.readTranscript(target.handle, 2000, true).orEmpty()
+            val text = bridge.readTranscriptTail(target.handle, 2000, true).orEmpty()
             val partial = extractMarkedOutput(text, startMarker, endPrefix, endSuffix)?.output
                 ?: tailLines(text, 50)
             val bodyOut = if (partial.isEmpty() || partial.endsWith("\n")) partial else "$partial\n"

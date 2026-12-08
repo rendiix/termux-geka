@@ -7,10 +7,12 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -200,6 +202,7 @@ class HelpActivity : ComponentActivity() {
     override fun onDestroy() {
         webViewRef?.let { wv ->
             wv.stopLoading()
+            (wv.parent as? ViewGroup)?.removeView(wv)
             wv.destroy()
         }
         webViewRef = null
@@ -207,6 +210,7 @@ class HelpActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun createConfiguredWebView(
         context: android.content.Context,
         onPageStarted: (String?) -> Unit,
@@ -214,6 +218,10 @@ class HelpActivity : ComponentActivity() {
     ): WebView {
         return WebView(context).apply {
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
             clearCache(true)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -228,6 +236,10 @@ class HelpActivity : ComponentActivity() {
                 }
 
                 private fun handleUrlOverride(url: String): Boolean {
+                    val scheme = Uri.parse(url).scheme?.lowercase(Locale.ROOT)
+                    if (scheme != "http" && scheme != "https") {
+                        return true
+                    }
                     if (url == TermuxConstants.TERMUX_WIKI_URL ||
                         url.startsWith("${TermuxConstants.TERMUX_WIKI_URL}/")
                     ) {

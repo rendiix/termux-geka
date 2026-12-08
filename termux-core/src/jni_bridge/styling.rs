@@ -2,7 +2,7 @@ use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JLongArray, JObje
 use jni::sys::{jboolean, jint, jlong, jobjectArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
-use super::{jni_catch, jstring_opt, to_jstring_or_null};
+use super::{jni_catch, jstring_opt, string_class, to_jstring_or_null};
 use crate::font_metrics;
 use crate::styling;
 
@@ -31,10 +31,21 @@ fn write_palette_to_jint_array(env: &mut JNIEnv, out: &JIntArray, palette: &[u32
 }
 
 fn write_floats_to_jfloat_array(env: &JNIEnv, out: &JFloatArray, values: &[f32]) -> jboolean {
-    let len = env.get_array_length(out).unwrap_or(0).max(0) as usize;
+    let len = match env.get_array_length(out) {
+        Ok(l) => l.max(0) as usize,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return JNI_FALSE;
+        }
+    };
     let copy_len = len.min(values.len());
-    if copy_len > 0 && env.set_float_array_region(out, 0, &values[..copy_len]).is_ok() {
-        JNI_TRUE
+    if copy_len > 0 {
+        if env.set_float_array_region(out, 0, &values[..copy_len]).is_ok() {
+            JNI_TRUE
+        } else {
+            let _ = env.exception_clear();
+            JNI_FALSE
+        }
     } else {
         JNI_FALSE
     }
@@ -144,16 +155,14 @@ pub extern "system" fn Java_com_termux_terminal_NativeStyling_queryColorThemes(
             }
         }
 
-        let Ok(str_cls) = env.find_class("java/lang/String") else {
+        let Some(str_cls) = string_class(&mut env) else {
             let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        let Ok(arr) = env.new_object_array((matches.len() * 2) as i32, &str_cls, JObject::null()) else {
+        let Ok(arr) = env.new_object_array((matches.len() * 2) as i32, str_cls, JObject::null()) else {
             let _ = env.exception_clear();
-            let _ = env.delete_local_ref(str_cls);
             return std::ptr::null_mut();
         };
-        let _ = env.delete_local_ref(str_cls);
         for (i, theme) in matches.iter().enumerate() {
             for (slot, val) in [(i * 2, theme.id), (i * 2 + 1, theme.display_name)] {
                 match env.new_string(val) {
@@ -256,16 +265,14 @@ pub extern "system" fn Java_com_termux_terminal_NativeStyling_inspectFontState(
             }
         }
 
-        let Ok(str_cls) = env.find_class("java/lang/String") else {
+        let Some(str_cls) = string_class(&mut env) else {
             let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        let Ok(arr) = env.new_object_array(5, &str_cls, JObject::null()) else {
+        let Ok(arr) = env.new_object_array(5, str_cls, JObject::null()) else {
             let _ = env.exception_clear();
-            let _ = env.delete_local_ref(str_cls);
             return std::ptr::null_mut();
         };
-        let _ = env.delete_local_ref(str_cls);
         let slots = [
             state.regular_path,
             state.bold_path,
@@ -412,11 +419,15 @@ pub extern "system" fn Java_com_termux_terminal_NativeStyling_loadFontMetricsFro
         if font_bytes.is_null() || out_profile198.is_null() {
             return JNI_FALSE;
         }
+        let mut buf = [0.0f32; 198];
+        if font_metrics::is_signature_loaded(signature as u64, &mut buf) {
+            return write_floats_to_jfloat_array(&env, &out_profile198, &buf);
+        }
         let Ok(bytes) = env.convert_byte_array(&font_bytes) else {
+            let _ = env.exception_clear();
             return JNI_FALSE;
         };
-        let mut buf = [0.0f32; 198];
-        if !font_metrics::load_from_bytes(&bytes, signature as u64, &mut buf) {
+        if !font_metrics::load_from_bytes(bytes, signature as u64, &mut buf) {
             return JNI_FALSE;
         }
         write_floats_to_jfloat_array(&env, &out_profile198, &buf)
@@ -444,8 +455,11 @@ pub extern "system" fn Java_com_termux_terminal_NativeStyling_computeGlyphConstr
             return JNI_FALSE;
         }
         let mut buf = [0.0f32; 8];
-        if !font_metrics::compute_glyph_constraint(code_point as u32, w_cols.max(1) as u8, &mut buf)
-        {
+        if !font_metrics::compute_glyph_constraint(
+            code_point as u32,
+            w_cols.clamp(1, u8::MAX as i32) as u8,
+            &mut buf,
+        ) {
             return JNI_FALSE;
         }
         write_floats_to_jfloat_array(&env, &out_constraint8, &buf)

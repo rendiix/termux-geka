@@ -10,24 +10,28 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.reflection.ReflectionUtils;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class UserUtils {
 
     public static final String LOG_TAG = "UserUtils";
+    private static final String NEGATIVE_UID_SENTINEL = "";
+    private static final int UID_CACHE_MAX_SIZE = 64;
+    private static final ConcurrentHashMap<Integer, String> sUidNameCache = new ConcurrentHashMap<>();
 
-    /**
-     * Get the user name for user id with a call to {@link #getNameForUidFromPackageManager(Context, int)}
-     * and if that fails, then a call to {@link #getNameForUidFromLibcore(int)}.
-     *
-     * @param context The {@link Context} for operations.
-     * @param uid The user id.
-     * @return Returns the user name if found, otherwise {@code null}.
-     */
     @Nullable
     public static String getNameForUid(@NonNull Context context, int uid) {
+        if (uid < 0) return null;
+        String cached = sUidNameCache.get(uid);
+        if (cached != null) {
+            return cached.isEmpty() ? null : cached;
+        }
         String name = getNameForUidFromPackageManager(context, uid);
         if (name == null)
             name = getNameForUidFromLibcore(uid);
+        if (sUidNameCache.size() < UID_CACHE_MAX_SIZE) {
+            sUidNameCache.putIfAbsent(uid, name != null ? name : NEGATIVE_UID_SENTINEL);
+        }
         return name;
     }
 
@@ -51,8 +55,13 @@ public class UserUtils {
 
         try {
             String name = context.getPackageManager().getNameForUid(uid);
-            if (name != null && name.endsWith(":" + uid))
-                name = name.replaceAll(":" + uid + "$", ""); // Remove ":<uid>" suffix
+            if (name != null) {
+                String uidStr = String.valueOf(uid);
+                int suffixLen = uidStr.length() + 1;
+                if (name.length() >= suffixLen && name.charAt(name.length() - suffixLen) == ':' && name.endsWith(uidStr)) {
+                    name = name.substring(0, name.length() - suffixLen);
+                }
+            }
             return name;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get name for uid \"" + uid + "\" from package manager", e);

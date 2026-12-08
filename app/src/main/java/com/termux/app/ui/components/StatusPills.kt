@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -60,6 +61,72 @@ private fun readReduceMotionState(context: Context): Boolean {
     return powerSave || animDisabled
 }
 
+private object SharedReduceMotionObserver {
+    var reduceMotion by mutableStateOf(false)
+        private set
+
+    private var refCount = 0
+    private var receiver: BroadcastReceiver? = null
+    private var lastRefreshUptimeMs = -1L
+
+    fun retain(context: Context) {
+        val appContext = context.applicationContext ?: context
+        if (refCount == 0) {
+            refreshNow(appContext)
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            val rx = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED == intent?.action) {
+                        refreshNow(appContext)
+                    }
+                }
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    appContext.registerReceiver(rx, filter)
+                }
+                receiver = rx
+            } catch (_: RuntimeException) {
+                receiver = null
+            }
+        }
+        refCount++
+    }
+
+    fun release(context: Context) {
+        if (refCount <= 0) return
+        refCount--
+        if (refCount == 0) {
+            val appContext = context.applicationContext ?: context
+            val rx = receiver
+            receiver = null
+            if (rx != null) {
+                try {
+                    appContext.unregisterReceiver(rx)
+                } catch (_: RuntimeException) {
+                }
+            }
+        }
+    }
+
+    fun refreshIfStale(context: Context) {
+        val now = SystemClock.uptimeMillis()
+        if (lastRefreshUptimeMs < 0L || now - lastRefreshUptimeMs >= 100L) {
+            refreshNow(context.applicationContext ?: context)
+        }
+    }
+
+    private fun refreshNow(appContext: Context) {
+        lastRefreshUptimeMs = SystemClock.uptimeMillis()
+        val next = readReduceMotionState(appContext)
+        if (reduceMotion != next) {
+            reduceMotion = next
+        }
+    }
+}
+
 /**
  * Live pulse indicator showing process running state with smooth breathing animation.
  */
@@ -74,15 +141,20 @@ fun LivePulseIndicator(
         var isResumed by remember(lifecycleOwner) {
             mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         }
-        var reduceMotion by remember(context) {
-            mutableStateOf(readReduceMotionState(context))
+
+        DisposableEffect(context) {
+            SharedReduceMotionObserver.retain(context)
+            onDispose {
+                SharedReduceMotionObserver.release(context)
+            }
         }
 
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, _ ->
-                isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                if (isResumed) {
-                    reduceMotion = readReduceMotionState(context)
+                val resumedNow = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                isResumed = resumedNow
+                if (resumedNow) {
+                    SharedReduceMotionObserver.refreshIfStale(context)
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
@@ -91,30 +163,7 @@ fun LivePulseIndicator(
             }
         }
 
-        DisposableEffect(context) {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED == intent?.action) {
-                        reduceMotion = readReduceMotionState(context)
-                    }
-                }
-            }
-            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    context.registerReceiver(receiver, filter)
-                }
-            } catch (_: RuntimeException) {
-            }
-            onDispose {
-                try {
-                    context.unregisterReceiver(receiver)
-                } catch (_: RuntimeException) {
-                }
-            }
-        }
+        val reduceMotion = SharedReduceMotionObserver.reduceMotion
 
         if (reduceMotion || !isResumed) {
             Box(

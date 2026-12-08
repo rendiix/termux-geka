@@ -3,7 +3,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 
-use crate::engine::TerminalEngine;
+use crate::engine::{EngineState, TerminalEngine};
 
 pub const SNAPSHOT_MAGIC: u32 = 0x544D5831; // "TMX1"
 pub const SNAPSHOT_VERSION: u32 = 1;
@@ -43,16 +43,27 @@ fn write_i32_le(dst: &mut [u8], offset: usize, val: i32) {
     dst[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
 }
 
+#[allow(dead_code)]
 pub fn write_viewport_snapshot_if_changed(
     engine: &mut TerminalEngine,
     dst: &mut [u8],
     known_version: u64,
 ) -> Result<Option<(usize, u64)>, usize> {
     engine.expire_sync_update_if_needed();
+    write_viewport_snapshot_if_changed_no_expire(engine, dst, known_version)
+}
+
+#[inline]
+pub(crate) fn write_viewport_snapshot_if_changed_no_expire(
+    engine: &mut TerminalEngine,
+    dst: &mut [u8],
+    known_version: u64,
+) -> Result<Option<(usize, u64)>, usize> {
     if known_version != 0 && known_version == engine.snapshot_version {
         return Ok(None);
     }
-    let written = write_viewport_snapshot(engine, dst)?;
+    let sync_active = engine.is_sync_update_active();
+    let written = write_viewport_snapshot_with_sync(&mut engine.state, dst, sync_active)?;
     Ok(Some((written, engine.snapshot_version)))
 }
 
@@ -61,7 +72,17 @@ pub fn write_viewport_snapshot_if_changed(
 /// returns the frozen pre-update snapshot (patching only live cursor blink flags) so UI redraws
 /// never tear mid-clear frames.
 pub fn write_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
-    if engine.is_sync_update_active()
+    let sync_active = engine.is_sync_update_active();
+    write_viewport_snapshot_with_sync(&mut engine.state, dst, sync_active)
+}
+
+#[inline]
+fn write_viewport_snapshot_with_sync(
+    engine: &mut EngineState,
+    dst: &mut [u8],
+    sync_active: bool,
+) -> Result<usize, usize> {
+    if sync_active
         && engine.sync_frozen_len >= HEADER_BYTES
         && engine.top_row() == engine.sync_frozen_top_row
     {
@@ -81,19 +102,37 @@ pub fn write_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> R
         write_u32_le(dst, 36, mode_flags);
         let prev_extra = u32::from_le_bytes(dst[60..64].try_into().unwrap());
         let extra_flags: u32 =
-            (if engine.is_sync_update_active() { EXTRA_FLAG_SYNC_ACTIVE } else { 0 })
+            EXTRA_FLAG_SYNC_ACTIVE
             | (if engine.auto_scroll_disabled { EXTRA_FLAG_AUTO_SCROLL_DISABLED } else { 0 })
             | (prev_extra & EXTRA_FLAG_HAS_GRAPHICS);
         write_i32_le(dst, 56, engine.scroll_counter);
         write_u32_le(dst, 60, extra_flags);
         return Ok(len);
     }
-    write_live_viewport_snapshot(engine, dst)
+    write_live_viewport_snapshot_state_with_sync(engine, dst, sync_active)
 }
 
 /// Packs current live viewport rows (starting at `mTopRow = -display_offset`) into `dst`.
 /// Returns `Ok(bytes_written)` or `Err(required_bytes)` if `dst` is too small.
+#[allow(dead_code)]
 pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
+    write_live_viewport_snapshot_state(&mut engine.state, dst)
+}
+
+#[inline]
+pub(crate) fn write_live_viewport_snapshot_state(
+    engine: &mut EngineState,
+    dst: &mut [u8],
+) -> Result<usize, usize> {
+    let sync_active = engine.is_sync_update_active();
+    write_live_viewport_snapshot_state_with_sync(engine, dst, sync_active)
+}
+
+fn write_live_viewport_snapshot_state_with_sync(
+    engine: &mut EngineState,
+    dst: &mut [u8],
+    sync_active: bool,
+) -> Result<usize, usize> {
     let grid = engine.term.grid();
     let cols = grid.columns();
     let rows = grid.screen_lines();
@@ -122,53 +161,55 @@ pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8])
                 let flags = cell.flags;
 
                 let mut packed_flags: u32 = 0;
-                if flags.contains(Flags::BOLD) {
-                    packed_flags |= 1 << 0;
-                }
-                if flags.contains(Flags::ITALIC) {
-                    packed_flags |= 1 << 1;
-                }
-                if flags.contains(Flags::UNDERLINE) {
-                    packed_flags |= 1 << 2;
-                }
-                if flags.contains(crate::engine::FLAG_BLINK) {
-                    packed_flags |= 1 << 3;
-                    if crate::engine::is_cell_rapid_blink(cell) {
-                        packed_flags |= CELL_FLAG_BLINK_RAPID;
+                if !flags.is_empty() {
+                    if flags.contains(Flags::BOLD) {
+                        packed_flags |= 1 << 0;
                     }
-                }
-                if flags.contains(Flags::INVERSE) {
-                    packed_flags |= 1 << 4;
-                }
-                if flags.contains(Flags::HIDDEN) {
-                    packed_flags |= 1 << 5;
-                }
-                if flags.contains(Flags::STRIKEOUT) {
-                    packed_flags |= 1 << 6;
-                }
-                if flags.contains(Flags::DIM) {
-                    packed_flags |= 1 << 8;
-                }
-                if flags.contains(Flags::UNDERCURL) {
-                    packed_flags |= 1 << 11;
-                }
-                if flags.contains(Flags::DOUBLE_UNDERLINE) {
-                    packed_flags |= 1 << 12;
-                }
-                if flags.contains(Flags::DOTTED_UNDERLINE) {
-                    packed_flags |= 1 << 13;
-                }
-                if flags.contains(Flags::DASHED_UNDERLINE) {
-                    packed_flags |= 1 << 14;
+                    if flags.contains(Flags::ITALIC) {
+                        packed_flags |= 1 << 1;
+                    }
+                    if flags.contains(Flags::UNDERLINE) {
+                        packed_flags |= 1 << 2;
+                    }
+                    if flags.contains(crate::engine::FLAG_BLINK) {
+                        packed_flags |= 1 << 3;
+                        if crate::engine::is_cell_rapid_blink(cell) {
+                            packed_flags |= CELL_FLAG_BLINK_RAPID;
+                        }
+                    }
+                    if flags.contains(Flags::INVERSE) {
+                        packed_flags |= 1 << 4;
+                    }
+                    if flags.contains(Flags::HIDDEN) {
+                        packed_flags |= 1 << 5;
+                    }
+                    if flags.contains(Flags::STRIKEOUT) {
+                        packed_flags |= 1 << 6;
+                    }
+                    if flags.contains(Flags::DIM) {
+                        packed_flags |= 1 << 8;
+                    }
+                    if flags.contains(Flags::UNDERCURL) {
+                        packed_flags |= 1 << 11;
+                    }
+                    if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                        packed_flags |= 1 << 12;
+                    }
+                    if flags.contains(Flags::DOTTED_UNDERLINE) {
+                        packed_flags |= 1 << 13;
+                    }
+                    if flags.contains(Flags::DASHED_UNDERLINE) {
+                        packed_flags |= 1 << 14;
+                    }
+                    if flags.contains(Flags::WIDE_CHAR) {
+                        packed_flags |= CELL_FLAG_WIDE_CHAR;
+                    }
+                    if flags.contains(Flags::WIDE_CHAR_SPACER) {
+                        packed_flags |= CELL_FLAG_WIDE_SPACER;
+                    }
                 }
                 if cell.hyperlink().is_some() {
                     packed_flags |= 1 << 15;
-                }
-                if flags.contains(Flags::WIDE_CHAR) {
-                    packed_flags |= CELL_FLAG_WIDE_CHAR;
-                }
-                if flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    packed_flags |= CELL_FLAG_WIDE_SPACER;
                 }
                 if let Some(extra) = cell.zerowidth() {
                     if !extra.is_empty() {
@@ -226,8 +267,11 @@ pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8])
     let mut offset = base_bytes;
     let combining_count = combining_meta.len();
     if combining_count > 0 {
-        let combining_bytes = combining_count * 8 + combining_cps.len() * 4;
-        let total_needed = base_bytes + combining_bytes;
+        let combining_bytes = combining_count
+            .checked_mul(8)
+            .and_then(|b| b.checked_add(combining_cps.len().checked_mul(4)?))
+            .ok_or(usize::MAX)?;
+        let total_needed = base_bytes.checked_add(combining_bytes).ok_or(usize::MAX)?;
         if dst.len() < total_needed {
             engine.combining_meta = combining_meta;
             engine.combining_cps = combining_cps;
@@ -259,7 +303,7 @@ pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8])
         | (if engine.cursor_blink_state { SNAPSHOT_MODE_FLAG_CURSOR_BLINK_STATE } else { 0 });
 
     let extra_flags: u32 =
-        (if engine.is_sync_update_active() { EXTRA_FLAG_SYNC_ACTIVE } else { 0 })
+        (if sync_active { EXTRA_FLAG_SYNC_ACTIVE } else { 0 })
         | (if engine.auto_scroll_disabled { EXTRA_FLAG_AUTO_SCROLL_DISABLED } else { 0 })
         | (if engine.has_visible_graphics() { EXTRA_FLAG_HAS_GRAPHICS } else { 0 });
 
@@ -327,16 +371,25 @@ mod tests {
 
         let mut engine = make_test_engine(6, 2);
         engine.process_bytes(b"Hello!");
-        engine.process_bytes(b"\x1b[?2026h");
+        engine.process_bytes(b"\x1b[?2026h\x1b[H\x1b[J");
         assert!(engine.is_sync_update_active());
-        assert!(engine.sync_frozen_len >= HEADER_BYTES);
+        assert_eq!(engine.sync_frozen_len, 0);
 
-        // Even if the live grid is cleared before ?2026l arrives, write_viewport_snapshot
-        // continues serving the frozen pre-update frame.
+        let mut buf = vec![0u8; 4096];
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert_eq!(written, HEADER_BYTES + 6 * 2 * CELL_BYTES);
+        assert_eq!(
+            u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
+            'H' as u32
+        );
+
+        // Even if the live grid is cleared explicitly after capture_sync_snapshot(),
+        // write_viewport_snapshot continues serving the frozen pre-update frame.
+        engine.capture_sync_snapshot();
+        assert!(engine.sync_frozen_len >= HEADER_BYTES);
         engine.term.goto(0, 0);
         engine.term.clear_screen(ClearMode::Below);
 
-        let mut buf = vec![0u8; 4096];
         let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
         assert_eq!(written, HEADER_BYTES + 6 * 2 * CELL_BYTES);
         assert_eq!(

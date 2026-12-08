@@ -75,6 +75,7 @@ public final class TerminalSession extends TerminalOutput {
     private volatile int mShellPid = -1;
     private int mShellExitStatus = -1;
     private volatile boolean mProcessExited = false;
+    private volatile boolean mDestroyed = false;
     private volatile boolean mIsForeground = true;
 
     private final AtomicBoolean mWakeupPending = new AtomicBoolean(false);
@@ -185,7 +186,7 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public synchronized void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        if (mEmulator != null) return;
+        if (mEmulator != null || mDestroyed || mProcessExited) return;
 
         int history = mTranscriptRows == null
             ? TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS
@@ -206,8 +207,7 @@ public final class TerminalSession extends TerminalOutput {
             if (mNativeHandle == 0) {
                 mProcessExited = true;
                 mShellExitStatus = 127;
-                TerminalSessionClient client = mClient;
-                if (client != null) client.onSessionFinished(this);
+                notifySessionFinishedOnMainThread();
                 return;
             }
             mShellPid = -1;
@@ -239,12 +239,14 @@ public final class TerminalSession extends TerminalOutput {
         if (mNativeHandle == 0) {
             mProcessExited = true;
             mShellExitStatus = 127;
-            TerminalSessionClient client = mClient;
-            if (client != null) client.onSessionFinished(this);
+            notifySessionFinishedOnMainThread();
             return;
         }
 
         mShellPid = NativeTerminal.getChildPid(mNativeHandle);
+        if (!mIsForeground) {
+            NativeTerminal.setForeground(mNativeHandle, false);
+        }
         TerminalSessionClient client = mClient;
         if (client != null) {
             client.setTerminalShellPid(this, mShellPid);
@@ -254,6 +256,19 @@ public final class TerminalSession extends TerminalOutput {
             pollAndDispatchEvents();
         } else {
             mWakeupCallback.onNativeWakeup();
+        }
+    }
+
+    private void notifySessionFinishedOnMainThread() {
+        TerminalSessionClient client = mClient;
+        if (client == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            client.onSessionFinished(this);
+        } else {
+            mMainThreadHandler.post(() -> {
+                TerminalSessionClient c = mClient;
+                if (c != null) c.onSessionFinished(this);
+            });
         }
     }
 
@@ -313,58 +328,64 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     private byte[] normalizeNewlinesForDirectAppend(byte[] data) {
-        boolean hasBareLf = false;
+        int bareLfCount = 0;
         boolean prevCr = mLastViewerByteWasCr;
-        for (byte b : data) {
+        for (int i = 0; i < data.length; i++) {
+            byte b = data[i];
             if (b == '\n' && !prevCr) {
-                hasBareLf = true;
-                break;
+                bareLfCount++;
             }
             prevCr = (b == '\r');
         }
-        if (!hasBareLf) {
-            mLastViewerByteWasCr = (data[data.length - 1] == '\r');
+        if (bareLfCount == 0) {
+            mLastViewerByteWasCr = prevCr;
             return data;
         }
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length + 16);
+        byte[] out = new byte[data.length + bareLfCount];
+        int outPos = 0;
         prevCr = mLastViewerByteWasCr;
-        for (byte b : data) {
+        for (int i = 0; i < data.length; i++) {
+            byte b = data[i];
             if (b == '\n' && !prevCr) {
-                out.write('\r');
+                out[outPos++] = '\r';
             }
-            out.write(b);
+            out[outPos++] = b;
             prevCr = (b == '\r');
         }
         mLastViewerByteWasCr = prevCr;
-        return out.toByteArray();
+        return out;
     }
+
+    private final byte[] mUtf8Scratch = new byte[5];
 
     public void writeCodePoint(boolean prependEscape, int codePoint) {
         if (codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
             throw new IllegalArgumentException("Invalid code point: " + codePoint);
         }
 
-        byte[] utf8Buf = new byte[5];
-        int bufferPosition = 0;
-        if (prependEscape) utf8Buf[bufferPosition++] = 27;
+        synchronized (mUtf8Scratch) {
+            byte[] utf8Buf = mUtf8Scratch;
+            int bufferPosition = 0;
+            if (prependEscape) utf8Buf[bufferPosition++] = 27;
 
-        if (codePoint <= 0b1111111) {
-            utf8Buf[bufferPosition++] = (byte) codePoint;
-        } else if (codePoint <= 0b11111111111) {
-            utf8Buf[bufferPosition++] = (byte) (0b11000000 | (codePoint >> 6));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
-        } else if (codePoint <= 0b1111111111111111) {
-            utf8Buf[bufferPosition++] = (byte) (0b11100000 | (codePoint >> 12));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
-        } else {
-            utf8Buf[bufferPosition++] = (byte) (0b11110000 | (codePoint >> 18));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 12) & 0b111111));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
-            utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
+            if (codePoint <= 0b1111111) {
+                utf8Buf[bufferPosition++] = (byte) codePoint;
+            } else if (codePoint <= 0b11111111111) {
+                utf8Buf[bufferPosition++] = (byte) (0b11000000 | (codePoint >> 6));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
+            } else if (codePoint <= 0b1111111111111111) {
+                utf8Buf[bufferPosition++] = (byte) (0b11100000 | (codePoint >> 12));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
+            } else {
+                utf8Buf[bufferPosition++] = (byte) (0b11110000 | (codePoint >> 18));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 12) & 0b111111));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
+                utf8Buf[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
+            }
+            write(utf8Buf, 0, bufferPosition);
         }
-        write(utf8Buf, 0, bufferPosition);
     }
 
     public TerminalEmulator getEmulator() {
@@ -400,6 +421,7 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public synchronized void destroyNative() {
+        mDestroyed = true;
         mMainThreadHandler.removeMessages(MSG_WAKEUP);
         mWakeupPending.set(false);
         long h = mNativeHandle;
@@ -421,6 +443,10 @@ public final class TerminalSession extends TerminalOutput {
 
     public synchronized boolean isRunning() {
         return mNativeHandle != 0 && !mProcessExited;
+    }
+
+    public synchronized boolean isExited() {
+        return mProcessExited;
     }
 
     public synchronized int getExitStatus() {
@@ -460,8 +486,11 @@ public final class TerminalSession extends TerminalOutput {
             return null;
         }
         try {
-            final String activityCwd = String.format("/proc/%s/cwd/", mShellPid);
+            final String activityCwd = "/proc/" + mShellPid + "/cwd";
             final String symlinkPath = Os.readlink(activityCwd);
+            if (symlinkPath == null) {
+                return null;
+            }
             if (!symlinkPath.endsWith("/")) {
                 return symlinkPath + "/";
             }

@@ -133,9 +133,47 @@ fn format_kitty_reply(id: u32, placement_id: u32, ok: bool, msg: &str, quiet: u3
     Some(out.into_bytes())
 }
 
+fn is_sensitive_kitty_path(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') {
+        return true;
+    }
+    let normalized = std::path::Path::new(path);
+    let canon = std::fs::canonicalize(normalized).ok();
+    let check_str = |s: &str| -> bool {
+        s.starts_with("/proc/")
+            || s == "/proc"
+            || s.starts_with("/sys/")
+            || s == "/sys"
+            || s.starts_with("/dev/")
+            || s == "/dev"
+            || s.contains("/shared_prefs/")
+            || s.contains("/databases/")
+            || s.contains("/code_cache/")
+            || s.contains("/usr/var/run/")
+            || s.contains("/.ssh/")
+            || s.contains("/.gnupg/")
+            || s.contains("/.aws/")
+    };
+    if check_str(path) {
+        return true;
+    }
+    if let Some(ref c) = canon {
+        if let Some(cs) = c.to_str() {
+            if check_str(cs) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn read_kitty_file(path: &str, offset: u64, size: Option<usize>, delete_after: bool) -> Result<Vec<u8>, String> {
     use std::io::{Seek, SeekFrom};
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    if is_sensitive_kitty_path(path) {
+        return Err("access denied".to_string());
+    }
 
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -150,12 +188,19 @@ pub(super) fn read_kitty_file(path: &str, offset: u64, size: Option<usize>, dele
         file.seek(SeekFrom::Start(offset))
             .map_err(|_| "seek failed".to_string())?;
     }
-    let mut buf = Vec::new();
-    match size {
+    let avail = meta.len().saturating_sub(offset).min(MAX_IMAGE_BYTES as u64) as usize;
+    let init_cap = match size {
         Some(req_size) => {
             if req_size > MAX_IMAGE_BYTES {
                 return Err("image file too large".to_string());
             }
+            req_size.min(avail.max(req_size))
+        }
+        None => avail.saturating_add(1).min(MAX_IMAGE_BYTES + 1),
+    };
+    let mut buf = Vec::with_capacity(init_cap);
+    match size {
+        Some(req_size) => {
             file.take(req_size as u64)
                 .read_to_end(&mut buf)
                 .map_err(|_| "read failed".to_string())?;
@@ -170,24 +215,31 @@ pub(super) fn read_kitty_file(path: &str, offset: u64, size: Option<usize>, dele
         }
     }
     if delete_after && path.contains("tty-graphics-protocol") {
-        if let Ok(canon) = std::fs::canonicalize(path) {
-            let mut allowed = false;
-            for dir in [
-                std::env::var_os("TMPDIR").map(std::path::PathBuf::from),
-                Some(std::path::PathBuf::from("/tmp")),
-            ]
-            .into_iter()
-            .flatten()
+        if let (Ok(link_meta), Ok(canon)) = (std::fs::symlink_metadata(path), std::fs::canonicalize(path)) {
+            if link_meta.file_type().is_file()
+                && link_meta.dev() == meta.dev()
+                && link_meta.ino() == meta.ino()
             {
-                if let Ok(canon_dir) = std::fs::canonicalize(dir) {
-                    if canon.starts_with(&canon_dir) {
-                        allowed = true;
-                        break;
+                let mut allowed = false;
+                for dir in [
+                    std::env::var_os("TMPDIR").map(std::path::PathBuf::from),
+                    Some(std::env::temp_dir()),
+                    Some(std::path::PathBuf::from("/data/data/com.termux/files/usr/tmp")),
+                    Some(std::path::PathBuf::from("/tmp")),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if let Ok(canon_dir) = std::fs::canonicalize(dir) {
+                        if canon.starts_with(&canon_dir) {
+                            allowed = true;
+                            break;
+                        }
                     }
                 }
-            }
-            if allowed {
-                let _ = std::fs::remove_file(&canon);
+                if allowed {
+                    let _ = std::fs::remove_file(&canon);
+                }
             }
         }
     }
@@ -217,7 +269,12 @@ fn decode_kitty_pixels(
         100 => {
             let (w, h) = sniff_image_dimensions(&raw)
                 .ok_or_else(|| "invalid PNG payload".to_string())?;
-            if w == 0 || h == 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+            if w == 0
+                || h == 0
+                || w > MAX_IMAGE_DIM
+                || h > MAX_IMAGE_DIM
+                || (w as u64).saturating_mul(h as u64).saturating_mul(4) > MAX_IMAGE_BYTES as u64
+            {
                 return Err("PNG dimensions out of range".to_string());
             }
             Ok((IMAGE_FORMAT_ENCODED, w, h, raw))
@@ -239,14 +296,19 @@ fn decode_kitty_pixels(
             if rgba_len > MAX_IMAGE_BYTES {
                 return Err("image exceeds memory limit".to_string());
             }
-            let mut rgba = vec![0u8; rgba_len];
+            let mut rgba = Vec::with_capacity(rgba_len);
+            let spare = &mut rgba.spare_capacity_mut()[..rgba_len];
             let (src_chunks, _) = raw[..expected].as_chunks::<3>();
-            let (dst_chunks, _) = rgba.as_chunks_mut::<4>();
+            let (dst_chunks, _) = spare.as_chunks_mut::<4>();
             for (src, dst) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 0xFF;
+                dst[0].write(src[0]);
+                dst[1].write(src[1]);
+                dst[2].write(src[2]);
+                dst[3].write(0xFF);
+            }
+            // SAFETY: every element in `0..rgba_len` was written above (`rgba_len == src_chunks.len() * 4`).
+            unsafe {
+                rgba.set_len(rgba_len);
             }
             Ok((IMAGE_FORMAT_RGBA8888, w, h, rgba))
         }
@@ -289,13 +351,15 @@ fn compute_kitty_cell_span(
     let eff_w = if src_w > 0 {
         src_w
     } else {
-        (img_w as i32 - src_x).max(1)
-    };
+        (img_w.min(MAX_IMAGE_DIM) as i32 - src_x).max(1)
+    }
+    .clamp(1, MAX_IMAGE_DIM as i32);
     let eff_h = if src_h > 0 {
         src_h
     } else {
-        (img_h as i32 - src_y).max(1)
-    };
+        (img_h.min(MAX_IMAGE_DIM) as i32 - src_y).max(1)
+    }
+    .clamp(1, MAX_IMAGE_DIM as i32);
 
     let req_cols = params.cols.unwrap_or(0);
     let req_rows = params.rows.unwrap_or(0);
@@ -313,8 +377,8 @@ fn compute_kitty_cell_span(
         let c = (scaled_w_px / (cw as f64)).ceil().max(1.0) as i32;
         (c, req_rows)
     } else {
-        let c = ((eff_w + cw - 1) / cw).max(1);
-        let r = ((eff_h + ch - 1) / ch).max(1);
+        let c = ((eff_w as i64 + cw as i64 - 1) / cw as i64).max(1) as i32;
+        let r = ((eff_h as i64 + ch as i64 - 1) / ch as i64).max(1) as i32;
         (c, r)
     };
 
@@ -429,7 +493,7 @@ pub fn handle_kitty_apc(
                 b'p' => {
                     let x = params.src_x.unwrap_or(1).saturating_sub(1);
                     let y = params.src_y.unwrap_or(1).saturating_sub(1);
-                    let target_abs = env.viewport_abs_top.saturating_add(y as i64);
+                    let target_abs = env.active_screen_abs_top.saturating_add(y as i64);
                     store.placements.retain(|p| {
                         !(p.is_alt_screen == env.is_alt_screen
                             && x >= p.col
@@ -446,7 +510,7 @@ pub fn handle_kitty_apc(
                 }
                 b'y' => {
                     let y = params.src_y.unwrap_or(1).saturating_sub(1);
-                    let target_abs = env.viewport_abs_top.saturating_add(y as i64);
+                    let target_abs = env.active_screen_abs_top.saturating_add(y as i64);
                     store.placements.retain(|p| {
                         !(p.is_alt_screen == env.is_alt_screen
                             && target_abs >= p.abs_row
@@ -462,12 +526,16 @@ pub fn handle_kitty_apc(
                 _ => {}
             }
             if delete_unreferenced {
-                let referenced: HashSet<u32> = store.placements.iter().map(|p| p.image_id).collect();
-                if d_mode.eq_ignore_ascii_case(&b'i') && client_id != 0 && !referenced.contains(&client_id) {
-                    if let Some(img) = store.images.remove(&client_id) {
-                        store.total_bytes = store.total_bytes.saturating_sub(img.bytes.len());
+                if d_mode.eq_ignore_ascii_case(&b'i') {
+                    if client_id != 0
+                        && !store.placements.iter().any(|p| p.image_id == client_id)
+                    {
+                        if let Some(img) = store.images.remove(&client_id) {
+                            store.total_bytes = store.total_bytes.saturating_sub(img.bytes.len());
+                        }
                     }
                 } else {
+                    let referenced: HashSet<u32> = store.placements.iter().map(|p| p.image_id).collect();
                     let to_rm: Vec<u32> = store
                         .images
                         .keys()
@@ -541,11 +609,23 @@ pub fn handle_kitty_apc(
                 mutated: true,
             };
         }
-        _ => {}
+        b'q' | b't' | b'T' | b'f' => {}
+        _ => {
+            return GraphicsActionResult {
+                reply: format_kitty_reply(client_id, placement_id, false, "unsupported action", quiet),
+                ..Default::default()
+            };
+        }
     }
 
     // Actions requiring payload decode: "q", "t", "T", "f"
     let transmission = params.transmission.unwrap_or(b'd');
+    if action == b'q' && (transmission == b'f' || transmission == b't') {
+        return GraphicsActionResult {
+            reply: format_kitty_reply(client_id, placement_id, false, "unsupported query transmission", quiet),
+            ..Default::default()
+        };
+    }
     let decoded_payload = match transmission {
         b'd' => match decode_base64_flex(&full_payload) {
             Ok(b) => b,
@@ -594,6 +674,7 @@ pub fn handle_kitty_apc(
             };
         }
     };
+    drop(full_payload);
 
     let format_code = params.format.unwrap_or(32);
     let width_param = params.width.unwrap_or(0);
@@ -609,7 +690,7 @@ pub fn handle_kitty_apc(
             }
             _ => decoded_payload.len().saturating_mul(4),
         };
-        match decompress_zlib_bounded(&decoded_payload, cap_hint) {
+        let decompressed = match decompress_zlib_bounded(&decoded_payload, cap_hint) {
             Ok(b) => b,
             Err(e) => {
                 return GraphicsActionResult {
@@ -617,7 +698,9 @@ pub fn handle_kitty_apc(
                     ..Default::default()
                 };
             }
-        }
+        };
+        drop(decoded_payload);
+        decompressed
     } else {
         decoded_payload
     };
@@ -647,6 +730,7 @@ pub fn handle_kitty_apc(
         store.alloc_auto_id()
     };
 
+    let had_placement = store.placements.iter().any(|p| p.image_id == image_id);
     let gen = store.store_image(image_id, img_fmt, img_w, img_h, img_bytes);
     if gen == 0 {
         return GraphicsActionResult {
@@ -658,7 +742,7 @@ pub fn handle_kitty_apc(
     if action == b'f' || action == b't' {
         return GraphicsActionResult {
             reply: format_kitty_reply(client_id, placement_id, true, "", quiet),
-            mutated: action == b'f',
+            mutated: action == b'f' || had_placement,
             ..Default::default()
         };
     }

@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -264,13 +265,27 @@ internal fun FilterChipPill(
     }
 }
 
+private val RowCardShape = RoundedCornerShape(14.dp)
+private val SwatchBoxShape = RoundedCornerShape(10.dp)
+private val RowDotModifier = Modifier.size(9.dp).clip(CircleShape)
+private val RowSelectedBorderWidth = 1.2.dp
+private val RowNormalBorderWidth = 0.6.dp
+private val SwatchBorderWidth = 0.8.dp
+
+@Composable
+private fun ThemeColorDot(colorArgb: Int) {
+    Box(
+        modifier = RowDotModifier.background(Color(colorArgb))
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ColorThemeRow(
     item: ColorThemeItem,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLicenseClick: () -> Unit
+    onSelect: (ColorThemeItem) -> Unit,
+    onLicenseClick: (ColorThemeItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val borderColor = if (isSelected) {
@@ -283,23 +298,29 @@ internal fun ColorThemeRow(
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
+    val borderStroke = remember(isSelected, borderColor) {
+        BorderStroke(if (isSelected) RowSelectedBorderWidth else RowNormalBorderWidth, borderColor)
+    }
+    val swatchBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    val swatchBg = remember(item.palette.background) { Color(item.palette.background) }
+    val swatchFg = remember(item.palette.foreground) { Color(item.palette.foreground) }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RowCardShape,
         color = containerColor,
-        border = BorderStroke(if (isSelected) 1.2.dp else 0.6.dp, borderColor),
+        border = borderStroke,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RowCardShape)
             .combinedClickable(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    onSelect(item)
                 },
                 onLongClick = {
                     if (item.hasLicense) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLicenseClick()
+                        onLicenseClick(item)
                     }
                 }
             )
@@ -315,20 +336,16 @@ internal fun ColorThemeRow(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(item.palette.background))
-                    .border(
-                        0.8.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        RoundedCornerShape(10.dp)
-                    )
+                    .clip(SwatchBoxShape)
+                    .background(swatchBg)
+                    .border(SwatchBorderWidth, swatchBorderColor, SwatchBoxShape)
             ) {
                 Text(
                     text = "Aa",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(item.palette.foreground)
+                    color = swatchFg
                 )
             }
 
@@ -360,29 +377,19 @@ internal fun ColorThemeRow(
 
                 // 6 accent color dots
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val dots = listOf(
-                        item.palette.color1,
-                        item.palette.color2,
-                        item.palette.color3,
-                        item.palette.color4,
-                        item.palette.color5,
-                        item.palette.color6
-                    )
-                    dots.forEach { argb ->
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb))
-                        )
-                    }
+                    ThemeColorDot(item.palette.color1)
+                    ThemeColorDot(item.palette.color2)
+                    ThemeColorDot(item.palette.color3)
+                    ThemeColorDot(item.palette.color4)
+                    ThemeColorDot(item.palette.color5)
+                    ThemeColorDot(item.palette.color6)
                 }
             }
 
             StylingRowTrailingActions(
                 hasLicense = item.hasLicense,
                 isSelected = isSelected,
-                onLicenseClick = onLicenseClick
+                onLicenseClick = { onLicenseClick(item) }
             )
         }
     }
@@ -393,8 +400,8 @@ internal fun ColorThemeRow(
 internal fun FontItemRow(
     item: FontItem,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLicenseClick: () -> Unit
+    onSelect: (FontItem) -> Unit,
+    onLicenseClick: (FontItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val borderColor = if (isSelected) {
@@ -407,23 +414,26 @@ internal fun FontItemRow(
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
+    val borderStroke = remember(isSelected, borderColor) {
+        BorderStroke(if (isSelected) RowSelectedBorderWidth else RowNormalBorderWidth, borderColor)
+    }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RowCardShape,
         color = containerColor,
-        border = BorderStroke(if (isSelected) 1.2.dp else 0.6.dp, borderColor),
+        border = borderStroke,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RowCardShape)
             .combinedClickable(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    onSelect(item)
                 },
                 onLongClick = {
                     if (item.hasLicense) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLicenseClick()
+                        onLicenseClick(item)
                     }
                 }
             )
@@ -435,7 +445,7 @@ internal fun FontItemRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = SwatchBoxShape,
                 color = if (isSelected) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -483,7 +493,7 @@ internal fun FontItemRow(
             StylingRowTrailingActions(
                 hasLicense = item.hasLicense,
                 isSelected = isSelected,
-                onLicenseClick = onLicenseClick
+                onLicenseClick = { onLicenseClick(item) }
             )
         }
     }

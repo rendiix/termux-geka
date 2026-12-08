@@ -501,6 +501,18 @@ public final class TerminalEmulator {
         return res == null ? "" : res;
     }
 
+    public String getTranscriptTailText(int maxLines, boolean linesJoined) {
+        long h = mNativeHandle;
+        if (h == 0) return "";
+        String res = NativeTerminal.getTranscriptTailText(h, Math.max(1, maxLines), linesJoined);
+        return res == null ? "" : res;
+    }
+
+    public long getSnapshotVersion() {
+        long h = mNativeHandle;
+        return h == 0 ? 0L : NativeTerminal.getSnapshotVersion(h);
+    }
+
     public String getScreenLineText(int row) {
         long h = mNativeHandle;
         if (h == 0) return "";
@@ -537,7 +549,8 @@ public final class TerminalEmulator {
             int rc = NativeTerminal.fillSnapshot(h, mSnapshotBuffer);
             if (rc < 0) {
                 int needed = -rc;
-                mSnapshotBuffer = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder());
+                int grown = Math.max(needed, Math.max(mSnapshotBuffer.capacity() * 2, needed + 8192));
+                mSnapshotBuffer = ByteBuffer.allocateDirect(grown).order(ByteOrder.nativeOrder());
                 rc = NativeTerminal.fillSnapshot(h, mSnapshotBuffer);
             }
             if (rc <= 0) return null;
@@ -567,7 +580,8 @@ public final class TerminalEmulator {
             }
             if (rc < 0) {
                 int needed = -rc;
-                mSnapshotBuffer = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder());
+                int grown = Math.max(needed, Math.max(mSnapshotBuffer.capacity() * 2, needed + 8192));
+                mSnapshotBuffer = ByteBuffer.allocateDirect(grown).order(ByteOrder.nativeOrder());
                 rc = NativeTerminal.fillSnapshotVersioned(h, mSnapshotBuffer, knownVersion, outVersion1);
                 if (rc == SNAPSHOT_UNCHANGED) {
                     return SNAPSHOT_UNCHANGED;
@@ -649,7 +663,11 @@ public final class TerminalEmulator {
             mLastNotifiedCursorEnabled = nowCursorEnabled;
             TerminalSessionClient client = mClient;
             if (client != null) {
-                client.onTerminalCursorStateChange(nowCursorEnabled);
+                if (mSession instanceof TerminalSession) {
+                    client.onTerminalCursorStateChange((TerminalSession) mSession, nowCursorEnabled);
+                } else {
+                    client.onTerminalCursorStateChange(nowCursorEnabled);
+                }
             }
         }
     }

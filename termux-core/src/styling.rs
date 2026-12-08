@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
@@ -264,7 +264,7 @@ pub fn apply_color_theme(termux_dir: &Path, theme_id: &str) -> Result<[u32; 259]
         .ok_or_else(|| format!("Unknown color theme: {theme_id}"))?;
 
     let palette = parse_properties_to_palette(theme.raw_properties)?;
-    let target = resolve_target_path(&termux_dir.join(COLORS_FILE_NAME))?;
+    let target = termux_dir.join(COLORS_FILE_NAME);
     write_file_atomic(&target, theme.raw_properties.as_bytes())?;
 
     let (mtime_ns, size) = file_mtime_and_size(&target);
@@ -327,17 +327,40 @@ pub fn is_variable_font_file(path: &Path) -> bool {
         return false;
     }
     let num_tables = u16::from_be_bytes([header[4], header[5]]).min(128) as usize;
-    let mut table_buf = vec![0u8; num_tables * 16];
-    if file.read_exact(&mut table_buf).is_err() {
+    let byte_len = num_tables * 16;
+    if byte_len == 0 || meta.len() < (12 + byte_len) as u64 {
         return false;
     }
-    let (chunks, _) = table_buf.as_chunks::<16>();
+    let mut table_buf = [0u8; 128 * 16];
+    if file.read_exact(&mut table_buf[..byte_len]).is_err() {
+        return false;
+    }
+    let (chunks, _) = table_buf[..byte_len].as_chunks::<16>();
     for chunk in chunks {
         if &chunk[0..4] == b"fvar" {
             return true;
         }
     }
     false
+}
+
+use parking_lot::Mutex;
+
+static VARIABLE_FONT_CACHE: Mutex<Option<(String, u64, i128, bool)>> = Mutex::new(None);
+
+fn is_variable_font_file_cached(path: &Path, len: u64, mtime_ns: i128) -> bool {
+    let key_path = path.to_string_lossy();
+    {
+        let guard = VARIABLE_FONT_CACHE.lock();
+        if let Some((ref p, l, m, res)) = *guard {
+            if p.as_str() == key_path.as_ref() && l == len && m == mtime_ns {
+                return res;
+            }
+        }
+    }
+    let res = is_variable_font_file(path);
+    *VARIABLE_FONT_CACHE.lock() = Some((key_path.into_owned(), len, mtime_ns, res));
+    res
 }
 
 pub fn inspect_font_state(termux_dir: &Path) -> FontDiskState {
@@ -361,6 +384,7 @@ pub fn inspect_font_state(termux_dir: &Path) -> FontDiskState {
 
     fnv_feed(&mut hash, &FONT_GENERATION.load(Ordering::Acquire).to_le_bytes());
     let mut sizes = [0u64; 6];
+    let mut mtimes = [0i128; 6];
     let mut exists_flags = [false; 6];
 
     for (idx, p) in files.iter().enumerate() {
@@ -375,6 +399,7 @@ pub fn inspect_font_state(termux_dir: &Path) -> FontDiskState {
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map(|d| d.as_nanos() as i128)
                     .unwrap_or(0);
+                mtimes[idx] = mtime_ns;
                 fnv_feed(&mut hash, &[1u8]);
                 fnv_feed(&mut hash, &len.to_le_bytes());
                 fnv_feed(&mut hash, &mtime_ns.to_le_bytes());
@@ -407,7 +432,7 @@ pub fn inspect_font_state(termux_dir: &Path) -> FontDiskState {
     FontDiskState {
         signature: hash,
         has_custom_font: true,
-        is_variable_font: is_variable_font_file(&files[0]),
+        is_variable_font: is_variable_font_file_cached(&files[0], sizes[0], mtimes[0]),
         regular_path: Some(files[0].to_string_lossy().into_owned()),
         bold_path: path_if_nonempty(1),
         italic_path: path_if_nonempty(2),
@@ -425,7 +450,9 @@ pub fn apply_font_files(
     bold_italic: Option<&[u8]>,
     thin: Option<&[u8]>,
 ) -> Result<(), String> {
-    let regular_target = resolve_target_path(&termux_dir.join(FONT_FILE_NAME))?;
+    fs::create_dir_all(termux_dir)
+        .map_err(|e| format!("Failed to create dir {}: {e}", termux_dir.display()))?;
+    let regular_target = termux_dir.join(FONT_FILE_NAME);
     write_file_atomic(&regular_target, regular.unwrap_or(&[]))?;
 
     let siblings: [(&str, Option<&[u8]>); 4] = [
@@ -435,7 +462,7 @@ pub fn apply_font_files(
         (FONT_LIGHT_FILE_NAME, thin),
     ];
     for (file_name, maybe_bytes) in siblings {
-        let p = resolve_target_path(&termux_dir.join(file_name))?;
+        let p = termux_dir.join(file_name);
         match maybe_bytes {
             Some(bytes) if !bytes.is_empty() => write_file_atomic(&p, bytes)?,
             _ => remove_if_exists(&p)?,
@@ -498,27 +525,6 @@ pub fn format_display_name(file_name: &str) -> String {
     out
 }
 
-fn resolve_target_path(path: &Path) -> Result<PathBuf, String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create dir {}: {e}", parent.display()))?;
-    }
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path).or_else(|_| {
-            fs::read_link(path)
-                .map(|rel| {
-                    if rel.is_absolute() {
-                        rel
-                    } else {
-                        path.parent().unwrap_or_else(|| Path::new(".")).join(rel)
-                    }
-                })
-                .map_err(|e| format!("Failed to resolve symlink {}: {e}", path.display()))
-        }),
-        _ => Ok(path.to_path_buf()),
-    }
-}
-
 fn write_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
@@ -537,8 +543,7 @@ fn write_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let temp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
 
     let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .write(true)
         .open(&temp_path)
         .map_err(|e| format!("Failed to open temp file {}: {e}", temp_path.display()))?;
@@ -588,12 +593,6 @@ fn ensure_writable(target: &Path) {
             if mode & 0o300 != 0o300 {
                 let _ = fs::set_permissions(parent, fs::Permissions::from_mode(mode | 0o700));
             }
-        }
-    }
-    if let Ok(meta) = fs::metadata(target) {
-        let mode = meta.permissions().mode();
-        if mode & 0o200 == 0 {
-            let _ = fs::set_permissions(target, fs::Permissions::from_mode(mode | 0o200));
         }
     }
 }
@@ -652,6 +651,7 @@ fn save_state_record(termux_dir: &Path, rec: &StylingStateRecord) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
@@ -792,6 +792,25 @@ mod tests {
         // External custom font.ttf
         fs::write(dir.join(FONT_FILE_NAME), b"customfontbytes").unwrap();
         assert_eq!(detect_active_font_id(&dir), STYLING_CUSTOM_ID);
+
+        #[cfg(unix)]
+        {
+            let ext_dir = make_temp_dir("fonts_symlink_ext");
+            let ext_reg = ext_dir.join("External-Regular.ttf");
+            let ext_bold = ext_dir.join("External-Bold.ttf");
+            fs::write(&ext_reg, b"extreg").unwrap();
+            fs::write(&ext_bold, b"extbold").unwrap();
+            let _ = fs::remove_file(dir.join(FONT_FILE_NAME));
+            let _ = fs::remove_file(dir.join(FONT_BOLD_FILE_NAME));
+            std::os::unix::fs::symlink(&ext_reg, dir.join(FONT_FILE_NAME)).unwrap();
+            std::os::unix::fs::symlink(&ext_bold, dir.join(FONT_BOLD_FILE_NAME)).unwrap();
+
+            apply_font_files(&dir, STYLING_DEFAULT_ID, None, None, None, None, None).unwrap();
+            assert_eq!(fs::read(&ext_reg).unwrap(), b"extreg");
+            assert_eq!(fs::read(&ext_bold).unwrap(), b"extbold");
+            assert!(fs::symlink_metadata(dir.join(FONT_BOLD_FILE_NAME)).is_err());
+            let _ = fs::remove_dir_all(&ext_dir);
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

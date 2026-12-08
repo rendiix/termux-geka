@@ -9,6 +9,11 @@ import com.termux.shared.errors.Error;
 import com.termux.shared.jni.models.JniResult;
 import com.termux.shared.logger.Logger;
 
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
  * Manager for an AF_UNIX/SOCK_STREAM local server.
  *
@@ -48,6 +53,8 @@ public class LocalSocketManager {
     /** Whether the {@link LocalServerSocket} managed by {@link LocalSocketManager} in running or not. */
     protected boolean mIsRunning;
 
+    private final ThreadPoolExecutor mClientExecutor;
+
 
     /**
      * Create an new instance of {@link LocalSocketManager}.
@@ -62,6 +69,21 @@ public class LocalSocketManager {
         mLocalSocketManagerClient = mLocalSocketRunConfig.getLocalSocketManagerClient();
         mLocalSocketManagerClientThreadUEH = getLocalSocketManagerClientThreadUEHOrDefault();
         mIsRunning = false;
+        AtomicInteger workerIdx = new AtomicInteger(1);
+        mClientExecutor = new ThreadPoolExecutor(
+            1,
+            16,
+            30L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(64),
+            r -> {
+                Thread t = new Thread(r, "LocalSocketClient-" + workerIdx.getAndIncrement());
+                t.setDaemon(true);
+                t.setUncaughtExceptionHandler(mLocalSocketManagerClientThreadUEH);
+                return t;
+            }
+        );
+        mClientExecutor.allowCoreThreadTimeOut(true);
     }
 
     /**
@@ -323,16 +345,22 @@ public class LocalSocketManager {
 
     /** Wrapper to call {@link ILocalSocketManager#onClientAccepted(LocalSocketManager, LocalClientSocket)} in a new thread. */
     public void onClientAccepted(@NonNull LocalClientSocket clientSocket) {
-        startLocalSocketManagerClientThread(() ->
-            mLocalSocketManagerClient.onClientAccepted(this, clientSocket));
+        startLocalSocketManagerClientThread(() -> {
+            clientSocket.getPeerCred().fillPeerCred(mContext);
+            mLocalSocketManagerClient.onClientAccepted(this, clientSocket);
+        });
     }
 
     /** All client accept logic must be run on separate threads so that incoming client acceptance is not blocked. */
     public void startLocalSocketManagerClientThread(@NonNull Runnable runnable) {
-        Thread thread = new Thread(runnable);
-        thread.setUncaughtExceptionHandler(getLocalSocketManagerClientThreadUEH());
         try {
-            thread.start();
+            mClientExecutor.execute(() -> {
+                try {
+                    runnable.run();
+                } catch (Throwable t) {
+                    mLocalSocketManagerClientThreadUEH.uncaughtException(Thread.currentThread(), t);
+                }
+            });
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "LocalSocketManagerClientThread start failed", e);
         }

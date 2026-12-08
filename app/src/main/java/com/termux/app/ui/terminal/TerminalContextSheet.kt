@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +107,7 @@ fun TerminalContextBottomSheet(
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -157,7 +159,7 @@ fun TerminalContextBottomSheet(
                             onDragEnd = {
                                 if (dragOffsetY >= dismissThresholdPx) {
                                     dragOffsetY = 0f
-                                    onDismiss()
+                                    currentOnDismiss()
                                 } else {
                                     dragOffsetY = 0f
                                 }

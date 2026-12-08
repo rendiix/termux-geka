@@ -24,6 +24,8 @@ import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.TermuxTerminalSessionServiceClient;
+import com.termux.app.terminal.split.SplitPaneLayoutEngine;
+import com.termux.app.terminal.split.SplitPaneState;
 import com.termux.app.terminal.split.TermuxPaneIpcServer;
 import com.termux.shared.termux.plugins.TermuxPluginUtils;
 import com.termux.shared.data.IntentUtils;
@@ -57,6 +59,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -90,6 +93,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private final AtomicBoolean mDestroyed = new AtomicBoolean(false);
     private volatile TermuxServicePaneIpcBridge mPaneIpcBridge;
     private volatile TermuxPaneIpcServer mPaneIpcServer;
+    private volatile SplitPaneState mSplitPaneState;
+    private static volatile SplitPaneState sLastSplitPaneState;
 
 
     /** The full implementation of the {@link TerminalSessionClient} interface to be used by {@link TerminalSession}
@@ -114,8 +119,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private TermuxShellManager mShellManager;
 
     /** The wake lock and wifi lock are always acquired and released together. */
-    private PowerManager.WakeLock mWakeLock;
-    private WifiManager.WifiLock mWifiLock;
+    private volatile PowerManager.WakeLock mWakeLock;
+    private volatile WifiManager.WifiLock mWifiLock;
 
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     volatile boolean mWantsToStop = false;
@@ -136,6 +141,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mProperties = TermuxAppSharedProperties.getProperties();
 
         mShellManager = TermuxShellManager.init(this);
+        if (mSplitPaneState == null) {
+            SplitPaneState hydrated = sLastSplitPaneState;
+            if (hydrated == null) {
+                hydrated = loadSplitPaneStateFromPreferences();
+                if (hydrated != null) {
+                    sLastSplitPaneState = hydrated;
+                }
+            }
+            mSplitPaneState = hydrated;
+        }
 
         runStartForeground();
 
@@ -216,18 +231,33 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             mPaneIpcBridge = null;
         }
         unsetTermuxTerminalSessionClient();
+        mSplitPaneState = null;
 
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
         actionReleaseWakeLock(false);
         if (!mWantsToStop)
             killAllTermuxExecutionCommands();
+        if (mWantsToStop || isTermuxSessionsEmpty()) {
+            sLastSplitPaneState = null;
+            persistSplitPaneStateToPreferences(null, false);
+        }
 
         TermuxShellManager.onAppExit(this);
 
         SystemEventReceiver.unregisterPackageUpdateEvents(this);
 
         runStopForeground();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        Logger.logDebug(LOG_TAG, "onTaskRemoved");
+        SplitPaneState state = getSavedSplitPaneState();
+        if (state != null) {
+            persistSplitPaneStateToPreferences(state, true);
+        }
     }
 
     @Override
@@ -310,6 +340,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Process action to stop service. */
     private void actionStopService() {
         mWantsToStop = true;
+        setSavedSplitPaneState(null, true);
         killAllTermuxExecutionCommands();
         requestStopService();
     }
@@ -370,12 +401,17 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             ", PendingPluginExecutionCommands=" + pendingPluginExecutionCommands.size());
 
         for (int i = 0; i < termuxSessions.size(); i++) {
-            ExecutionCommand executionCommand = termuxSessions.get(i).getExecutionCommand();
+            TermuxSession termuxSession = termuxSessions.get(i);
+            ExecutionCommand executionCommand = termuxSession.getExecutionCommand();
             processResult = mWantsToStop || (executionCommand != null && executionCommand.isPluginExecutionCommandWithPendingResult());
-            termuxSessions.get(i).killIfExecuting(this, processResult);
+            termuxSession.killIfExecuting(this, processResult);
+            TerminalSession ts = termuxSession.getTerminalSession();
+            if (ts != null && (!processResult || mDestroyed.get() || mWantsToStop || ts.isViewerMode())) {
+                ts.destroyNative();
+            }
             if (!processResult) {
                 synchronized (mShellManager.mTermuxSessions) {
-                    mShellManager.mTermuxSessions.remove(termuxSessions.get(i));
+                    mShellManager.mTermuxSessions.remove(termuxSession);
                 }
             }
         }
@@ -406,7 +442,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Process action to acquire Power and Wi-Fi WakeLocks. */
     @SuppressLint({"WakelockTimeout", "BatteryLife"})
-    private void actionAcquireWakeLock() {
+    private synchronized void actionAcquireWakeLock() {
         if (mWakeLock != null) {
             Logger.logDebug(LOG_TAG, "Ignoring acquiring WakeLocks since they are already held");
             return;
@@ -419,8 +455,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             Logger.logError(LOG_TAG, "PowerManager unavailable; cannot acquire WakeLock");
             return;
         }
-        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":service-wakelock");
-        mWakeLock.acquire();
+        PowerManager.WakeLock wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":service-wakelock");
+        wakeLock.acquire();
+        mWakeLock = wakeLock;
 
         // Only acquire WifiLock on pre-Android 10 devices where Wi-Fi can sleep when the screen is off.
         // On Android 10+ (API 29+), WIFI_MODE_FULL_LOW_LATENCY disables Wi-Fi power-save (DTIM) and
@@ -429,8 +466,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // http://tools.android.com/tech-docs/lint-in-studio-2-3#TOC-WifiManager-Leak
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm != null) {
-                mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
-                mWifiLock.acquire();
+                WifiManager.WifiLock wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
+                wifiLock.acquire();
+                mWifiLock = wifiLock;
             }
         }
 
@@ -445,22 +483,38 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     /** Process action to release Power and Wi-Fi WakeLocks. */
-    private void actionReleaseWakeLock(boolean updateNotification) {
-        if (mWakeLock == null && mWifiLock == null) {
+    private synchronized void actionReleaseWakeLock(boolean updateNotification) {
+        PowerManager.WakeLock wakeLock = mWakeLock;
+        WifiManager.WifiLock wifiLock = mWifiLock;
+        if (wakeLock == null && wifiLock == null) {
             Logger.logDebug(LOG_TAG, "Ignoring releasing WakeLocks since none are already held");
             return;
         }
 
         Logger.logDebug(LOG_TAG, "Releasing WakeLocks");
 
-        if (mWakeLock != null) {
-            mWakeLock.release();
-            mWakeLock = null;
+        if (wakeLock != null) {
+            try {
+                if (wakeLock.isHeld()) {
+                    wakeLock.release();
+                }
+            } catch (RuntimeException e) {
+                Logger.logWarn(LOG_TAG, "Failed releasing WakeLock: " + e.getMessage());
+            } finally {
+                mWakeLock = null;
+            }
         }
 
-        if (mWifiLock != null) {
-            mWifiLock.release();
-            mWifiLock = null;
+        if (wifiLock != null) {
+            try {
+                if (wifiLock.isHeld()) {
+                    wifiLock.release();
+                }
+            } catch (RuntimeException e) {
+                Logger.logWarn(LOG_TAG, "Failed releasing WifiLock: " + e.getMessage());
+            } finally {
+                mWifiLock = null;
+            }
         }
 
         if (updateNotification)
@@ -628,7 +682,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Callback received when a TermuxTask finishes. */
     @Override
     public void onAppShellExited(final AppShell termuxTask) {
+        if (mDestroyed.get()) return;
         mHandler.post(() -> {
+            if (mDestroyed.get()) return;
             if (termuxTask != null) {
                 ExecutionCommand executionCommand = termuxTask.getExecutionCommand();
 
@@ -733,17 +789,24 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         String[] arguments = null;
         if (trimmed.isEmpty()) {
             executablePath = defaultSh;
-        } else if (trimmed.indexOf('|') >= 0 || trimmed.indexOf('&') >= 0 || trimmed.indexOf(';') >= 0
-            || trimmed.indexOf('<') >= 0 || trimmed.indexOf('>') >= 0 || trimmed.indexOf('$') >= 0
-            || trimmed.indexOf('`') >= 0 || trimmed.indexOf('\'') >= 0 || trimmed.indexOf('"') >= 0
-            || trimmed.indexOf('\n') >= 0) {
+        } else if (containsShellMetacharacters(trimmed)) {
             executablePath = defaultSh;
             arguments = new String[]{"-c", trimmed};
         } else {
             String[] tokens = trimmed.split("\\s+");
             String first = tokens[0];
-            File candidate = first.startsWith("/") ? new File(first) : new File(prefixBin, first);
-            if (candidate.canExecute()) {
+            File candidate;
+            if (first.startsWith("/")) {
+                candidate = new File(first);
+            } else if (first.indexOf('/') >= 0) {
+                String baseDir = (workingDirectory != null && !workingDirectory.trim().isEmpty())
+                    ? workingDirectory
+                    : TermuxConstants.TERMUX_HOME_DIR_PATH;
+                candidate = new File(baseDir, first);
+            } else {
+                candidate = new File(prefixBin, first);
+            }
+            if (candidate.isFile() && candidate.canExecute()) {
                 executablePath = candidate.getAbsolutePath();
                 if (tokens.length > 1) {
                     arguments = new String[tokens.length - 1];
@@ -802,8 +865,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             return null;
         }
 
+        boolean isFirstSession;
         synchronized (mShellManager.mTermuxSessions) {
             mShellManager.mTermuxSessions.add(newTermuxSession);
+            isFirstSession = (mShellManager.mTermuxSessions.size() == 1);
         }
 
         // Remove the execution command from the pending plugin execution commands list since it has
@@ -821,10 +886,45 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         updateNotification();
 
-        // No need to recreate the activity since it likely just started and theme should already have applied
-        TermuxActivity.updateTermuxActivityStyling(this, false);
+        if (isFirstSession) {
+            // No need to recreate the activity since it likely just started and theme should already have applied
+            TermuxActivity.updateTermuxActivityStyling(this, false);
+        }
 
         return newTermuxSession;
+    }
+
+    private static boolean containsShellMetacharacters(@NonNull String command) {
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            switch (c) {
+                case '|':
+                case '&':
+                case ';':
+                case '<':
+                case '>':
+                case '$':
+                case '`':
+                case '\'':
+                case '"':
+                case '\n':
+                case '*':
+                case '?':
+                case '[':
+                case ']':
+                case '~':
+                case '\\':
+                case '#':
+                case '(':
+                case ')':
+                case '{':
+                case '}':
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return false;
     }
 
     /** Remove a TermuxSession. */
@@ -851,6 +951,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 removed = mShellManager.mTermuxSessions.remove(termuxSession);
             }
             if (removed) {
+                pruneSavedSplitPaneState(sessionToRemove);
                 TermuxTerminalSessionActivityClient activityClient = mTermuxTerminalSessionActivityClient;
                 if (activityClient != null)
                     activityClient.termuxSessionListNotifyUpdated();
@@ -878,6 +979,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             synchronized (mShellManager.mTermuxSessions) {
                 mShellManager.mTermuxSessions.remove(termuxSession);
             }
+            pruneSavedSplitPaneState(termuxSession.getTerminalSession());
 
             // Notify session drawer that sessions list has been updated if activity is in foreground
             TermuxTerminalSessionActivityClient activityClient = mTermuxTerminalSessionActivityClient;
@@ -917,8 +1019,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         switch (sessionAction) {
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_OPEN_ACTIVITY:
                 setCurrentStoredTerminalSession(newTerminalSession);
-                if (mTermuxTerminalSessionActivityClient != null)
+                if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(newTerminalSession);
+                } else if (newTerminalSession.mHandle != null) {
+                    SplitPaneState saved = getSavedSplitPaneState();
+                    if (saved != null) {
+                        setSavedSplitPaneState(SplitPaneLayoutEngine.selectSession(saved, newTerminalSession.mHandle));
+                    }
+                }
                 startTermuxActivity();
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_OPEN_ACTIVITY:
@@ -928,8 +1036,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_DONT_OPEN_ACTIVITY:
                 setCurrentStoredTerminalSession(newTerminalSession);
-                if (mTermuxTerminalSessionActivityClient != null)
+                if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(newTerminalSession);
+                } else if (newTerminalSession.mHandle != null) {
+                    SplitPaneState saved = getSavedSplitPaneState();
+                    if (saved != null) {
+                        setSavedSplitPaneState(SplitPaneLayoutEngine.selectSession(saved, newTerminalSession.mHandle));
+                    }
+                }
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_DONT_OPEN_ACTIVITY:
                 if (getTermuxSessionsSize() == 1)
@@ -1008,11 +1122,15 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void ensurePaneIpcFilesInstalled() {
         TermuxPaneIpcServer server = mPaneIpcServer;
         if (server == null || mDestroyed.get()) return;
-        mPaneIpcIoExecutor.execute(() -> {
-            if (!mDestroyed.get()) {
-                server.ensureFilesInstalled(new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH));
-            }
-        });
+        try {
+            mPaneIpcIoExecutor.execute(() -> {
+                if (!mDestroyed.get()) {
+                    server.ensureFilesInstalled(new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH));
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Executor already shut down in onDestroy()
+        }
     }
 
     @Nullable
@@ -1123,6 +1241,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
+        if (mDestroyed.get()) return;
         int sessionCount = getTermuxSessionsSize();
         int taskCount;
         synchronized (mShellManager.mTermuxTasks) {
@@ -1162,72 +1281,88 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         preferences.setCurrentSession(terminalSession.mHandle);
     }
 
-    public synchronized boolean isTermuxSessionsEmpty() {
-        synchronized (mShellManager.mTermuxSessions) {
-            return mShellManager.mTermuxSessions.isEmpty();
+    public boolean isTermuxSessionsEmpty() {
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return true;
+        synchronized (shellManager.mTermuxSessions) {
+            return shellManager.mTermuxSessions.isEmpty();
         }
     }
 
-    public synchronized int getTermuxSessionsSize() {
-        synchronized (mShellManager.mTermuxSessions) {
-            return mShellManager.mTermuxSessions.size();
+    public int getTermuxSessionsSize() {
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return 0;
+        synchronized (shellManager.mTermuxSessions) {
+            return shellManager.mTermuxSessions.size();
         }
     }
 
-    public synchronized List<TermuxSession> getTermuxSessions() {
-        synchronized (mShellManager.mTermuxSessions) {
-            return new ArrayList<>(mShellManager.mTermuxSessions);
+    public List<TermuxSession> getTermuxSessions() {
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return new ArrayList<>();
+        synchronized (shellManager.mTermuxSessions) {
+            return new ArrayList<>(shellManager.mTermuxSessions);
         }
     }
 
     @Nullable
-    public synchronized TermuxSession getTermuxSession(int index) {
-        synchronized (mShellManager.mTermuxSessions) {
-            if (index >= 0 && index < mShellManager.mTermuxSessions.size())
-                return mShellManager.mTermuxSessions.get(index);
+    public TermuxSession getTermuxSession(int index) {
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
+        synchronized (shellManager.mTermuxSessions) {
+            if (index >= 0 && index < shellManager.mTermuxSessions.size())
+                return shellManager.mTermuxSessions.get(index);
             else
                 return null;
         }
     }
 
     @Nullable
-    public synchronized TermuxSession getTermuxSessionForTerminalSession(TerminalSession terminalSession) {
+    public TermuxSession getTermuxSessionForTerminalSession(TerminalSession terminalSession) {
         if (terminalSession == null) return null;
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
 
-        synchronized (mShellManager.mTermuxSessions) {
-            for (int i = 0; i < mShellManager.mTermuxSessions.size(); i++) {
-                if (terminalSession.equals(mShellManager.mTermuxSessions.get(i).getTerminalSession()))
-                    return mShellManager.mTermuxSessions.get(i);
+        synchronized (shellManager.mTermuxSessions) {
+            for (int i = 0; i < shellManager.mTermuxSessions.size(); i++) {
+                if (terminalSession.equals(shellManager.mTermuxSessions.get(i).getTerminalSession()))
+                    return shellManager.mTermuxSessions.get(i);
             }
         }
 
         return null;
     }
 
-    public synchronized TermuxSession getLastTermuxSession() {
-        synchronized (mShellManager.mTermuxSessions) {
-            return mShellManager.mTermuxSessions.isEmpty() ? null : mShellManager.mTermuxSessions.get(mShellManager.mTermuxSessions.size() - 1);
+    public TermuxSession getLastTermuxSession() {
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
+        synchronized (shellManager.mTermuxSessions) {
+            return shellManager.mTermuxSessions.isEmpty() ? null : shellManager.mTermuxSessions.get(shellManager.mTermuxSessions.size() - 1);
         }
     }
 
-    public synchronized int getIndexOfSession(TerminalSession terminalSession) {
+    public int getIndexOfSession(TerminalSession terminalSession) {
         if (terminalSession == null) return -1;
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return -1;
 
-        synchronized (mShellManager.mTermuxSessions) {
-            for (int i = 0; i < mShellManager.mTermuxSessions.size(); i++) {
-                if (terminalSession.equals(mShellManager.mTermuxSessions.get(i).getTerminalSession()))
+        synchronized (shellManager.mTermuxSessions) {
+            for (int i = 0; i < shellManager.mTermuxSessions.size(); i++) {
+                if (terminalSession.equals(shellManager.mTermuxSessions.get(i).getTerminalSession()))
                     return i;
             }
         }
         return -1;
     }
 
-    public synchronized TerminalSession getTerminalSessionForHandle(String sessionHandle) {
+    public TerminalSession getTerminalSessionForHandle(String sessionHandle) {
         if (sessionHandle == null) return null;
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
         TerminalSession terminalSession;
-        synchronized (mShellManager.mTermuxSessions) {
-            for (int i = 0, len = mShellManager.mTermuxSessions.size(); i < len; i++) {
-                terminalSession = mShellManager.mTermuxSessions.get(i).getTerminalSession();
+        synchronized (shellManager.mTermuxSessions) {
+            for (int i = 0, len = shellManager.mTermuxSessions.size(); i < len; i++) {
+                terminalSession = shellManager.mTermuxSessions.get(i).getTerminalSession();
                 if (terminalSession != null && sessionHandle.equals(terminalSession.mHandle))
                     return terminalSession;
             }
@@ -1235,12 +1370,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return null;
     }
 
-    public synchronized AppShell getTermuxTaskForShellName(String name) {
+    public AppShell getTermuxTaskForShellName(String name) {
         if (DataUtils.isNullOrEmpty(name)) return null;
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
         AppShell appShell;
-        synchronized (mShellManager.mTermuxTasks) {
-            for (int i = 0, len = mShellManager.mTermuxTasks.size(); i < len; i++) {
-                appShell = mShellManager.mTermuxTasks.get(i);
+        synchronized (shellManager.mTermuxTasks) {
+            for (int i = 0, len = shellManager.mTermuxTasks.size(); i < len; i++) {
+                appShell = shellManager.mTermuxTasks.get(i);
                 ExecutionCommand cmd = appShell.getExecutionCommand();
                 String shellName = cmd != null ? cmd.shellName : null;
                 if (shellName != null && shellName.equals(name))
@@ -1250,12 +1387,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return null;
     }
 
-    public synchronized TermuxSession getTermuxSessionForShellName(String name) {
+    public TermuxSession getTermuxSessionForShellName(String name) {
         if (DataUtils.isNullOrEmpty(name)) return null;
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) return null;
         TermuxSession termuxSession;
-        synchronized (mShellManager.mTermuxSessions) {
-            for (int i = 0, len = mShellManager.mTermuxSessions.size(); i < len; i++) {
-                termuxSession = mShellManager.mTermuxSessions.get(i);
+        synchronized (shellManager.mTermuxSessions) {
+            for (int i = 0, len = shellManager.mTermuxSessions.size(); i < len; i++) {
+                termuxSession = shellManager.mTermuxSessions.get(i);
                 ExecutionCommand cmd = termuxSession.getExecutionCommand();
                 String shellName = cmd != null ? cmd.shellName : null;
                 if (shellName != null && shellName.equals(name))
@@ -1266,6 +1405,78 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
 
+
+    @Nullable
+    public SplitPaneState getSavedSplitPaneState() {
+        SplitPaneState current = mSplitPaneState;
+        if (current != null) {
+            return current;
+        }
+        current = sLastSplitPaneState;
+        if (current != null) {
+            mSplitPaneState = current;
+            return current;
+        }
+        current = loadSplitPaneStateFromPreferences();
+        if (current != null) {
+            sLastSplitPaneState = current;
+            mSplitPaneState = current;
+        }
+        return current;
+    }
+
+    public void setSavedSplitPaneState(@Nullable SplitPaneState splitPaneState) {
+        setSavedSplitPaneState(splitPaneState, false);
+    }
+
+    public void setSavedSplitPaneState(@Nullable SplitPaneState splitPaneState, boolean commitToFile) {
+        mSplitPaneState = splitPaneState;
+        sLastSplitPaneState = splitPaneState;
+        persistSplitPaneStateToPreferences(splitPaneState, commitToFile);
+    }
+
+    @Nullable
+    private SplitPaneState loadSplitPaneStateFromPreferences() {
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences == null) return null;
+        return SplitPaneLayoutEngine.deserializeState(preferences.getSplitPaneState());
+    }
+
+    private void persistSplitPaneStateToPreferences(@Nullable SplitPaneState state, boolean commitToFile) {
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences != null) {
+            preferences.setSplitPaneState(SplitPaneLayoutEngine.serializeState(state), commitToFile);
+        }
+    }
+
+    private void pruneSavedSplitPaneState(@Nullable TerminalSession removedSession) {
+        if (mTermuxTerminalSessionActivityClient != null || removedSession == null || removedSession.mHandle == null) {
+            return;
+        }
+        SplitPaneState current = getSavedSplitPaneState();
+        if (current == null || !current.getPaneSessionHandles().contains(removedSession.mHandle)) {
+            return;
+        }
+        String fallbackHandle = null;
+        if (mShellManager != null) {
+            synchronized (mShellManager.mTermuxSessions) {
+                for (int i = mShellManager.mTermuxSessions.size() - 1; i >= 0; i--) {
+                    TerminalSession ts = mShellManager.mTermuxSessions.get(i).getTerminalSession();
+                    if (ts != null && ts.mHandle != null && ts.isInputEnabled()) {
+                        fallbackHandle = ts.mHandle;
+                        break;
+                    }
+                }
+                if (fallbackHandle == null && !mShellManager.mTermuxSessions.isEmpty()) {
+                    TerminalSession last = mShellManager.mTermuxSessions.get(mShellManager.mTermuxSessions.size() - 1).getTerminalSession();
+                    if (last != null) {
+                        fallbackHandle = last.mHandle;
+                    }
+                }
+            }
+        }
+        setSavedSplitPaneState(SplitPaneLayoutEngine.removeSession(current, removedSession.mHandle, fallbackHandle));
+    }
 
     public boolean wantsToStop() {
         return mWantsToStop;

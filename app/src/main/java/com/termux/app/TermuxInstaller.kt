@@ -21,6 +21,7 @@ import com.termux.shared.termux.TermuxUtils
 import com.termux.shared.termux.crash.TermuxCrashUtils
 import com.termux.shared.termux.file.TermuxFileUtils
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -133,25 +134,27 @@ internal object TermuxInstaller {
 
                 Logger.logInfo(LOG_TAG, "Extracting bootstrap zip to prefix staging directory \"$TERMUX_STAGING_PREFIX_DIR_PATH\".")
 
-                val buffer = ByteArray(8096)
-                val symlinks = ArrayList<Pair<String, String>>(50)
+                val buffer = ByteArray(64 * 1024)
+                val stagingPrefixSlash = "$TERMUX_STAGING_PREFIX_DIR_PATH/"
+                val symlinks = ArrayList<Pair<String, String>>(64)
                 val zipBytes = loadZipBytes()
 
                 ZipInputStream(ByteArrayInputStream(zipBytes)).use { zipInput ->
                     var zipEntry: ZipEntry?
                     while (zipInput.nextEntry.also { zipEntry = it } != null) {
                         val entry = zipEntry ?: break
-                        if (entry.name == "SYMLINKS.txt") {
-                            val symlinksReader = BufferedReader(InputStreamReader(zipInput))
+                        val zipEntryName = entry.name
+                        if (zipEntryName == "SYMLINKS.txt") {
+                            val symlinksReader = BufferedReader(InputStreamReader(zipInput), 8192)
                             var line: String?
                             while (symlinksReader.readLine().also { line = it } != null) {
                                 val currentLine = line ?: continue
-                                val parts = currentLine.split("←")
-                                if (parts.size != 2) {
+                                val sep = currentLine.indexOf('←')
+                                if (sep < 0 || currentLine.indexOf('←', sep + 1) >= 0) {
                                     throw RuntimeException("Malformed symlink line: $currentLine")
                                 }
-                                val oldPath = parts[0]
-                                val newPath = "$TERMUX_STAGING_PREFIX_DIR_PATH/${parts[1]}"
+                                val oldPath = currentLine.substring(0, sep)
+                                val newPath = stagingPrefixSlash + currentLine.substring(sep + 1)
                                 symlinks.add(oldPath to newPath)
 
                                 error = ensureDirectoryExists(File(newPath).parentFile)
@@ -161,7 +164,6 @@ internal object TermuxInstaller {
                                 }
                             }
                         } else {
-                            val zipEntryName = entry.name
                             val targetFile = File(TERMUX_STAGING_PREFIX_DIR_PATH, zipEntryName)
                             val isDirectory = entry.isDirectory
 
@@ -172,7 +174,7 @@ internal object TermuxInstaller {
                             }
 
                             if (!isDirectory) {
-                                FileOutputStream(targetFile).use { outStream ->
+                                BufferedOutputStream(FileOutputStream(targetFile), buffer.size).use { outStream ->
                                     var readBytes: Int
                                     while (zipInput.read(buffer).also { readBytes = it } != -1) {
                                         outStream.write(buffer, 0, readBytes)
@@ -211,6 +213,7 @@ internal object TermuxInstaller {
                 installSucceeded = true
                 activity.runOnUiThread {
                     bridge?.dismissBootstrapProgress()
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     whenDone.run()
                 }
             } catch (e: Exception) {
@@ -275,7 +278,6 @@ internal object TermuxInstaller {
                     message = body,
                     canRetry = true,
                     onRetry = {
-                        FileUtils.deleteFile("termux prefix directory", TERMUX_PREFIX_DIR_PATH, true)
                         setupBootstrapIfNeeded(activity, whenDone)
                     },
                     onAbort = { activity.finish() }
@@ -288,7 +290,6 @@ internal object TermuxInstaller {
                     activity.getString(R.string.bootstrap_error_try_again),
                     { d, _ ->
                         d.dismiss()
-                        FileUtils.deleteFile("termux prefix directory", TERMUX_PREFIX_DIR_PATH, true)
                         setupBootstrapIfNeeded(activity, whenDone)
                     },
                     activity.getString(R.string.bootstrap_error_abort),

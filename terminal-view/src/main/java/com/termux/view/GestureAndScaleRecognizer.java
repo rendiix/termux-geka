@@ -211,6 +211,7 @@ final class GestureAndScaleRecognizer {
             if (!mWasMultiTouchInCurrentGesture) {
                 mWasMultiTouchInCurrentGesture = true;
                 sendSyntheticCancelToDetectors(event, true, false);
+                mListener.onCancel();
             }
             mTwoFingerTracker.onPointerDown(event);
         } else if (action == MotionEvent.ACTION_MOVE && event.getPointerCount() == 2) {

@@ -96,14 +96,18 @@ internal fun splitToolbarStyleOptions(): List<SettingsPickerOption<String>> = li
 )
 
 @Composable
-internal fun splitToolbarVisibilityLabel(mode: String): String =
-    splitToolbarVisibilityOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_split_vis_always)
+internal fun splitToolbarVisibilityLabel(mode: String): String = when (mode) {
+    TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE -> stringResource(R.string.opt_split_vis_auto_hide)
+    TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_HIDDEN -> stringResource(R.string.opt_split_vis_hidden)
+    else -> stringResource(R.string.opt_split_vis_always)
+}
 
 @Composable
-internal fun splitToolbarStyleLabel(style: String): String =
-    splitToolbarStyleOptions().firstOrNull { it.value == style }?.label
-        ?: stringResource(R.string.opt_split_style_solid)
+internal fun splitToolbarStyleLabel(style: String): String = when (style) {
+    TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_COMPACT -> stringResource(R.string.opt_split_style_compact)
+    TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_TRANSPARENT -> stringResource(R.string.opt_split_style_transparent)
+    else -> stringResource(R.string.opt_split_style_solid)
+}
 
 @Composable
 internal fun mouseClickActionOptions(): List<SettingsPickerOption<String>> = listOf(
@@ -121,14 +125,19 @@ internal fun mouseTwoFingerAnchorOptions(): List<SettingsPickerOption<String>> =
 )
 
 @Composable
-internal fun mouseClickActionLabel(action: String): String =
-    mouseClickActionOptions().firstOrNull { it.value == action }?.label
-        ?: stringResource(R.string.opt_mouse_none)
+internal fun mouseClickActionLabel(action: String): String = when (action) {
+    TERMUX_APP.GESTURE_MOUSE_ACTION_LEFT_CLICK -> stringResource(R.string.opt_mouse_left_click)
+    TERMUX_APP.GESTURE_MOUSE_ACTION_RIGHT_CLICK -> stringResource(R.string.opt_mouse_right_click)
+    TERMUX_APP.GESTURE_MOUSE_ACTION_MIDDLE_CLICK -> stringResource(R.string.opt_mouse_middle_click)
+    TERMUX_APP.GESTURE_MOUSE_ACTION_SHELL_GESTURE -> stringResource(R.string.opt_mouse_shell_gesture)
+    else -> stringResource(R.string.opt_mouse_none)
+}
 
 @Composable
-internal fun mouseTwoFingerAnchorLabel(anchor: String): String =
-    mouseTwoFingerAnchorOptions().firstOrNull { it.value == anchor }?.label
-        ?: stringResource(R.string.opt_mouse_anchor_primary)
+internal fun mouseTwoFingerAnchorLabel(anchor: String): String = when (anchor) {
+    TERMUX_APP.GESTURE_MOUSE_ANCHOR_MIDPOINT -> stringResource(R.string.opt_mouse_anchor_midpoint)
+    else -> stringResource(R.string.opt_mouse_anchor_primary)
+}
 
 @Composable
 internal fun tuiOneFingerScrollModeOptions(): List<SettingsPickerOption<String>> = listOf(
@@ -186,19 +195,27 @@ internal fun tuiScrollSpeedOptions(): List<SettingsPickerOption<String>> = listO
 )
 
 @Composable
-internal fun tuiOneFingerScrollModeLabel(mode: String): String =
-    tuiOneFingerScrollModeOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_tui_1f_auto)
+internal fun tuiOneFingerScrollModeLabel(mode: String): String = when (mode) {
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_ARROWS -> stringResource(R.string.opt_tui_1f_arrows)
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_PAGE -> stringResource(R.string.opt_tui_1f_page)
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_HISTORY -> stringResource(R.string.opt_tui_1f_history)
+    else -> stringResource(R.string.opt_tui_1f_auto)
+}
 
 @Composable
-internal fun tuiTwoFingerScrollModeLabel(mode: String): String =
-    tuiTwoFingerScrollModeOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_tui_2f_auto)
+internal fun tuiTwoFingerScrollModeLabel(mode: String): String = when (mode) {
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_PAGE -> stringResource(R.string.opt_tui_2f_page)
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_ARROWS -> stringResource(R.string.opt_tui_2f_arrows)
+    TERMUX_APP.GESTURE_TUI_SCROLL_MODE_HISTORY -> stringResource(R.string.opt_tui_2f_history)
+    else -> stringResource(R.string.opt_tui_2f_auto)
+}
 
 @Composable
-internal fun tuiScrollSpeedLabel(speed: String): String =
-    tuiScrollSpeedOptions().firstOrNull { it.value == speed }?.label
-        ?: stringResource(R.string.opt_tui_speed_normal)
+internal fun tuiScrollSpeedLabel(speed: String): String = when (speed) {
+    TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_SLOW -> stringResource(R.string.opt_tui_speed_slow)
+    TERMUX_APP.GESTURE_TUI_SCROLL_SPEED_FAST -> stringResource(R.string.opt_tui_speed_fast)
+    else -> stringResource(R.string.opt_tui_speed_normal)
+}
 
 @Composable
 internal fun gestureActionOptions(): List<SettingsPickerOption<String>> = listOf(
@@ -307,9 +324,16 @@ internal fun volumeKeysOptions(): List<SettingsPickerOption<String>> = listOf(
 )
 
 @Composable
-internal fun gestureActionLabel(action: String): String =
-    gestureActionOptions().firstOrNull { it.value == action }?.label
-        ?: stringResource(R.string.opt_gesture_none)
+internal fun gestureActionLabel(action: String): String = when (action) {
+    TERMUX_APP.GESTURE_ACTION_SHOW_KEYBOARD -> stringResource(R.string.opt_gesture_show_keyboard)
+    TERMUX_APP.GESTURE_ACTION_SELECT_WORD -> stringResource(R.string.opt_gesture_select_word)
+    TERMUX_APP.GESTURE_ACTION_SELECT_LINE -> stringResource(R.string.opt_gesture_select_line)
+    TERMUX_APP.GESTURE_ACTION_PASTE -> stringResource(R.string.opt_gesture_paste)
+    TERMUX_APP.GESTURE_ACTION_CONTEXT_MENU -> stringResource(R.string.opt_gesture_context_menu)
+    TERMUX_APP.GESTURE_ACTION_TOGGLE_TOOLBAR -> stringResource(R.string.opt_gesture_toggle_toolbar)
+    TERMUX_APP.GESTURE_ACTION_RESET_ZOOM -> stringResource(R.string.opt_gesture_reset_zoom)
+    else -> stringResource(R.string.opt_gesture_none)
+}
 
 @Composable
 internal fun tapResponseModeLabel(mode: String): String = when (mode) {
@@ -318,44 +342,63 @@ internal fun tapResponseModeLabel(mode: String): String = when (mode) {
 }
 
 @Composable
-internal fun cursorStyleLabel(style: String): String =
-    cursorStyleOptions().firstOrNull { it.value == style }?.label
-        ?: stringResource(R.string.opt_cursor_bar)
+internal fun cursorStyleLabel(style: String): String = when (style) {
+    TermuxPropertyConstants.VALUE_TERMINAL_CURSOR_STYLE_BLOCK -> stringResource(R.string.opt_cursor_block)
+    TermuxPropertyConstants.VALUE_TERMINAL_CURSOR_STYLE_UNDERLINE -> stringResource(R.string.opt_cursor_underline)
+    else -> stringResource(R.string.opt_cursor_bar)
+}
 
 @Composable
-internal fun cursorBlinkRateLabel(rate: Int): String =
-    cursorBlinkRateOptions().firstOrNull { it.value == rate }?.label
-        ?: stringResource(R.string.opt_blink_custom, rate)
+internal fun cursorBlinkRateLabel(rate: Int): String = when (rate) {
+    0 -> stringResource(R.string.opt_blink_off)
+    300 -> stringResource(R.string.opt_blink_fast)
+    500 -> stringResource(R.string.opt_blink_normal)
+    800 -> stringResource(R.string.opt_blink_slow)
+    else -> stringResource(R.string.opt_blink_custom, rate)
+}
 
 @Composable
-internal fun nightModeLabel(mode: String): String =
-    nightModeOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_theme_system)
+internal fun nightModeLabel(mode: String): String = when (mode) {
+    TermuxPropertyConstants.IVALUE_NIGHT_MODE_TRUE -> stringResource(R.string.opt_theme_dark)
+    TermuxPropertyConstants.IVALUE_NIGHT_MODE_FALSE -> stringResource(R.string.opt_theme_light)
+    else -> stringResource(R.string.opt_theme_system)
+}
 
 @Composable
-internal fun bellBehaviourLabel(bell: String): String =
-    bellBehaviourOptions().firstOrNull { it.value == bell }?.label
-        ?: stringResource(R.string.opt_bell_vibrate)
+internal fun bellBehaviourLabel(bell: String): String = when (bell) {
+    TermuxPropertyConstants.VALUE_BELL_BEHAVIOUR_BEEP -> stringResource(R.string.opt_bell_beep)
+    TermuxPropertyConstants.VALUE_BELL_BEHAVIOUR_IGNORE -> stringResource(R.string.opt_bell_ignore)
+    else -> stringResource(R.string.opt_bell_vibrate)
+}
 
 @Composable
-internal fun transcriptRowsLabel(rows: Int): String =
-    transcriptRowsOptions().firstOrNull { it.value == rows }?.label
-        ?: stringResource(R.string.opt_rows_custom, rows)
+internal fun transcriptRowsLabel(rows: Int): String = when (rows) {
+    2000 -> stringResource(R.string.opt_rows_2000)
+    5000 -> stringResource(R.string.opt_rows_5000)
+    10000 -> stringResource(R.string.opt_rows_10000)
+    25000 -> stringResource(R.string.opt_rows_25000)
+    50000 -> stringResource(R.string.opt_rows_50000)
+    else -> stringResource(R.string.opt_rows_custom, rows)
+}
 
 @Composable
-internal fun softKeyboardToggleLabel(mode: String): String =
-    softKeyboardToggleOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_kbd_toggle_show_hide)
+internal fun softKeyboardToggleLabel(mode: String): String = when (mode) {
+    TermuxPropertyConstants.IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE ->
+        stringResource(R.string.opt_kbd_toggle_enable_disable)
+    else -> stringResource(R.string.opt_kbd_toggle_show_hide)
+}
 
 @Composable
-internal fun backKeyLabel(mode: String): String =
-    backKeyOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_back_close)
+internal fun backKeyLabel(mode: String): String = when (mode) {
+    TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE -> stringResource(R.string.opt_back_escape)
+    else -> stringResource(R.string.opt_back_close)
+}
 
 @Composable
-internal fun volumeKeysLabel(mode: String): String =
-    volumeKeysOptions().firstOrNull { it.value == mode }?.label
-        ?: stringResource(R.string.opt_vol_virtual)
+internal fun volumeKeysLabel(mode: String): String = when (mode) {
+    TermuxPropertyConstants.IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME -> stringResource(R.string.opt_vol_system)
+    else -> stringResource(R.string.opt_vol_virtual)
+}
 
 @Composable
 internal fun logLevelDescription(levelInt: Int): String = when (levelInt) {

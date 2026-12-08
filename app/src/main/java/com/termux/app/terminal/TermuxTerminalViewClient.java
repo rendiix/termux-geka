@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -63,7 +65,13 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     boolean mVirtualControlKeyDown, mVirtualFnKeyDown;
 
     private Runnable mShowSoftKeyboardRunnable;
+    private Runnable mPendingHideSoftKeyboardRunnable;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private View.OnFocusChangeListener mTerminalViewFocusChangeListener;
+    private View mCachedOverlayView;
+    private final int[] mTmpOverlayOffset = new int[2];
+    private final int[] mTmpTvLoc = new int[2];
+    private final int[] mTmpOvLoc = new int[2];
 
     private boolean mShowSoftKeyboardIgnoreOnce;
     private boolean mShowSoftKeyboardWithDelayOnce;
@@ -168,7 +176,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // Stop terminal cursor blinking if enabled
         setTerminalCursorBlinkerState(false);
 
-        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+        if (mPendingHideSoftKeyboardRunnable != null) {
+            mMainHandler.removeCallbacks(mPendingHideSoftKeyboardRunnable);
+            mPendingHideSoftKeyboardRunnable = null;
+        }
+        for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
             terminalView.onActivityVisibilityChanged(false);
             if (mShowSoftKeyboardRunnable != null) {
                 terminalView.removeCallbacks(mShowSoftKeyboardRunnable);
@@ -238,7 +250,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         mMouseSingleTapAction = prefs.getGestureMouseSingleTapAction();
         mMouseTwoFingerTapAction = prefs.getGestureMouseTwoFingerTapAction();
 
-        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+        for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
             syncGesturePreferencesForView(terminalView);
         }
     }
@@ -326,7 +338,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (clampedSize != currentSize) {
             mScalingFontSize = clampedSize;
             for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
-                terminalView.setTextSize(clampedSize);
+                terminalView.setTextSize(clampedSize, true);
             }
             float residual = scale * ((float) currentSize / clampedSize);
             return Math.max(0.85f, Math.min(1.15f, residual));
@@ -341,9 +353,17 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @Override
     public void onScaleEnd() {
         if (mScalingFontSize > 0) {
+            int finalSize = mScalingFontSize;
+            for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
+                if (terminalView.isAttachedToWindow()) {
+                    terminalView.flushPendingTextSize();
+                } else {
+                    terminalView.setTextSize(finalSize, false);
+                }
+            }
             TermuxAppSharedPreferences prefs = mActivity.getPreferences();
             if (prefs != null) {
-                prefs.setFontSize(mScalingFontSize);
+                prefs.setFontSize(finalSize);
             }
             mScalingFontSize = -1;
         }
@@ -360,13 +380,17 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     private void computeOverlayOffset(@NonNull TerminalView terminalView, @NonNull int[] outOffset) {
-        View overlayView = mActivity.findViewById(R.id.terminal_overlay_compose_view);
+        View overlayView = mCachedOverlayView;
+        if (overlayView == null || !overlayView.isAttachedToWindow()) {
+            overlayView = mActivity.findViewById(R.id.terminal_overlay_compose_view);
+            mCachedOverlayView = overlayView;
+        }
         View anchorView = (overlayView != null && overlayView.getVisibility() == View.VISIBLE)
             ? overlayView
             : (overlayView != null && overlayView.getParent() instanceof View ? (View) overlayView.getParent() : null);
         if (anchorView != null) {
-            int[] tvLoc = new int[2];
-            int[] ovLoc = new int[2];
+            int[] tvLoc = mTmpTvLoc;
+            int[] ovLoc = mTmpOvLoc;
             terminalView.getLocationInWindow(tvLoc);
             anchorView.getLocationInWindow(ovLoc);
             if (tvLoc[0] != 0 || tvLoc[1] != 0 || ovLoc[0] != 0 || ovLoc[1] != 0) {
@@ -384,7 +408,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         TerminalView terminalView = mActivity.getSelectingTerminalView();
         if (bridge == null || terminalView == null) return false;
-        int[] offset = new int[2];
+        int[] offset = mTmpOverlayOffset;
         computeOverlayOffset(terminalView, offset);
         bridge.showSelectionPill(left + offset[0], top + offset[1], right + offset[0], bottom + offset[1], isMultiLine, isBlockMode);
         return true;
@@ -395,7 +419,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         TerminalView terminalView = mActivity.getSelectingTerminalView();
         if (bridge == null || terminalView == null) return;
-        int[] offset = new int[2];
+        int[] offset = mTmpOverlayOffset;
         computeOverlayOffset(terminalView, offset);
         bridge.updateSelectionPill(left + offset[0], top + offset[1], right + offset[0], bottom + offset[1], isMultiLine, isBlockMode, hidden);
     }
@@ -426,7 +450,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     private void showTargetFloatingMenu(MotionEvent e, TerminalEmulator.LinkTarget linkTarget, boolean includeSelectText) {
-        TerminalView terminalView = mActivity.getTerminalView();
+        showTargetFloatingMenu(mActivity.getTerminalView(), e, linkTarget, includeSelectText);
+    }
+
+    private void showTargetFloatingMenu(@Nullable TerminalView terminalView, MotionEvent e, TerminalEmulator.LinkTarget linkTarget, boolean includeSelectText) {
         TerminalUiOverlayBridge bridge = mActivity.getTerminalUiOverlayBridge();
         if (terminalView == null || bridge == null) return;
         terminalView.stopTextSelectionMode();
@@ -585,11 +612,13 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 return true;
             case TERMUX_APP.GESTURE_ACTION_RESET_ZOOM: {
                 TermuxAppSharedPreferences prefs = mActivity.getPreferences();
-                if (prefs != null && terminalView != null) {
+                if (prefs != null) {
                     int defaultSize = prefs.getDefaultFontSize();
                     if (defaultSize > 0) {
                         prefs.setFontSize(defaultSize);
-                        terminalView.setTextSize(defaultSize);
+                        for (TerminalView view : mActivity.getAllPooledTerminalViews()) {
+                            view.setTextSize(defaultSize);
+                        }
                     }
                 }
                 return true;
@@ -761,10 +790,15 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onLongPress(MotionEvent event) {
-        TerminalSession currentSession = mActivity.getCurrentSession();
-        TerminalView terminalView = mActivity.getTerminalView();
-        if (currentSession == null || terminalView == null) return false;
-        TerminalEmulator term = currentSession.getEmulator();
+        return onLongPress(mActivity.getTerminalView(), event);
+    }
+
+    @Override
+    public boolean onLongPress(TerminalView view, MotionEvent event) {
+        TerminalView terminalView = view != null ? view : mActivity.getTerminalView();
+        TerminalSession targetSession = terminalView != null ? terminalView.getCurrentSession() : mActivity.getCurrentSession();
+        if (targetSession == null || terminalView == null) return false;
+        TerminalEmulator term = targetSession.getEmulator();
         if (term != null && term.isMouseTrackingActive()) {
             int[] colRow = terminalView.getColumnAndRow(event, true);
             TerminalEmulator.LinkTarget target = term.detectLinkOrPathAt(colRow[0], colRow[1]);
@@ -772,7 +806,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 if (terminalView.isGestureHapticEnabled()) {
                     terminalView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 }
-                showTargetFloatingMenu(event, target, true);
+                showTargetFloatingMenu(terminalView, event, target, true);
                 return true;
             }
         }
@@ -953,7 +987,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (prefs == null) return;
         prefs.changeFontSize(increase);
         int newSize = prefs.getFontSize();
-        for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+        for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
             terminalView.setTextSize(newSize);
         }
     }
@@ -982,7 +1016,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
                 if (mShowSoftKeyboardWithDelayOnce) {
                     mShowSoftKeyboardWithDelayOnce = false;
-                    mActivity.getTerminalView().postDelayed(getShowSoftKeyboardRunnable(), 500);
+                    TerminalView tv = mActivity.getTerminalView();
+                    if (tv != null) {
+                        tv.postDelayed(getShowSoftKeyboardRunnable(), 500);
+                    }
                     View targetView = mActivity.getActiveSoftInputTargetView();
                     if (targetView != null) targetView.requestFocus();
                 } else {
@@ -1019,8 +1056,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             mActivity.getPreferences().isSoftKeyboardEnabled(),
             mActivity.getPreferences().isSoftKeyboardEnabledOnlyIfNoHardware())) {
             Logger.logVerbose(LOG_TAG, "Maintaining disabled soft keyboard");
-            KeyboardUtils.disableSoftKeyboard(mActivity, mActivity.getTerminalView());
-            mActivity.getTerminalView().requestFocus();
+            TerminalView tv = mActivity.getTerminalView();
+            KeyboardUtils.disableSoftKeyboard(mActivity, tv);
+            if (tv != null) tv.requestFocus();
             noShowKeyboard = true;
             // Delay is only required if onCreate() is called like when Termux app is exited with
             // double back press, not when Termux app is switched back from another app and keyboard
@@ -1040,8 +1078,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 // Required to keep keyboard hidden when Termux app is switched back from another app
                 KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
 
-                KeyboardUtils.hideSoftKeyboard(mActivity, mActivity.getTerminalView());
-                mActivity.getTerminalView().requestFocus();
+                TerminalView tv = mActivity.getTerminalView();
+                KeyboardUtils.hideSoftKeyboard(mActivity, tv);
+                if (tv != null) tv.requestFocus();
                 noShowKeyboard = true;
                 // Required to keep keyboard hidden on app startup
                 mShowSoftKeyboardIgnoreOnce = true;
@@ -1052,10 +1091,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             mTerminalViewFocusChangeListener = new View.OnFocusChangeListener() {
                 @Override
                 public void onFocusChange(View view, boolean hasFocus) {
+                    if (mPendingHideSoftKeyboardRunnable != null) {
+                        mMainHandler.removeCallbacks(mPendingHideSoftKeyboardRunnable);
+                        mPendingHideSoftKeyboardRunnable = null;
+                    }
                     // Force show soft keyboard if TerminalView or toolbar text input view has
                     // focus and close it if they don't
                     boolean textInputViewHasFocus = false;
-                    final EditText textInputView =  mActivity.findViewById(R.id.terminal_toolbar_text_input);
+                    final EditText textInputView = mActivity.findViewById(R.id.terminal_toolbar_text_input);
                     if (textInputView != null) textInputViewHasFocus = textInputView.hasFocus();
                     boolean anyPaneHasFocus = hasFocus || mActivity.hasAnyTerminalPaneFocus();
 
@@ -1068,14 +1111,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                             mShowSoftKeyboardIgnoreOnce = false; return;
                         }
                         Logger.logVerbose(LOG_TAG, "Showing soft keyboard on focus change");
+                        KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), true);
                     } else {
-                        Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
+                        // Defer hide across pane focus handoffs so switching split panes does not bounce the IME.
+                        mPendingHideSoftKeyboardRunnable = () -> {
+                            mPendingHideSoftKeyboardRunnable = null;
+                            if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
+                            final EditText input = mActivity.findViewById(R.id.terminal_toolbar_text_input);
+                            boolean inputFocused = input != null && input.hasFocus();
+                            if (!mActivity.hasAnyTerminalPaneFocus() && !inputFocused) {
+                                Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
+                                KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), false);
+                            }
+                        };
+                        mMainHandler.post(mPendingHideSoftKeyboardRunnable);
                     }
-
-                    KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), anyPaneHasFocus || textInputViewHasFocus);
                 }
             };
-            for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+            for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
                 terminalView.setOnFocusChangeListener(mTerminalViewFocusChangeListener);
             }
         }
@@ -1089,8 +1142,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             // "Select URL" long press and returning to Termux app with back button. This
             // will also show keyboard even if it was closed before opening url. #2111
             Logger.logVerbose(LOG_TAG, "Requesting TerminalView focus and showing soft keyboard");
-            mActivity.getTerminalView().requestFocus();
-            mActivity.getTerminalView().postDelayed(getShowSoftKeyboardRunnable(), 300);
+            TerminalView tv = mActivity.getTerminalView();
+            if (tv != null) {
+                tv.requestFocus();
+                tv.postDelayed(getShowSoftKeyboardRunnable(), 300);
+            }
         }
     }
 
@@ -1151,7 +1207,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     public void shareSelectedText() {
-        TerminalView terminalView = mActivity.getTerminalView();
+        TerminalView terminalView = mActivity.getSelectingTerminalView();
         if (terminalView == null) return;
         String selectedText = terminalView.getStoredSelectedText();
         if (DataUtils.isNullOrEmpty(selectedText)) return;
@@ -1246,7 +1302,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     public void doPaste() {
         TerminalSession session = mActivity.getCurrentSession();
-        if (session == null || !session.isRunning() || session.getEmulator() == null) return;
+        if (session == null || !session.isRunning() || session.getEmulator() == null
+                || !session.isInputEnabled() || session.isViewerMode()) {
+            return;
+        }
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)

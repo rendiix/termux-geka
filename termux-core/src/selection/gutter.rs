@@ -30,8 +30,9 @@ fn is_gutter_bar(c: char) -> bool {
 }
 
 fn row_has_non_space_after(grid: &Grid<Cell>, row: i32, start_col: i32, end_col: i32) -> bool {
+    let row_cells = &grid[Line(row)];
     for c in start_col..=end_col {
-        let cell = &grid[Line(row)][Column(c as usize)];
+        let cell = &row_cells[Column(c as usize)];
         if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             && (cell.c != ' ' || cell.zerowidth().is_some_and(|z| !z.is_empty()))
         {
@@ -64,10 +65,11 @@ fn is_sign_prefix_only(
     start_col: i32,
     end_excl: i32,
 ) -> bool {
+    let row_cells = &grid[Line(row)];
     let mut non_space_count = 0usize;
     let mut skip_spacer = false;
     for c in start_col..end_excl {
-        let cell = &grid[Line(row)][Column(c as usize)];
+        let cell = &row_cells[Column(c as usize)];
         if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             if skip_spacer {
                 skip_spacer = false;
@@ -83,7 +85,7 @@ fn is_sign_prefix_only(
             return false;
         }
         let next_is_space = (c + if skip_spacer { 2 } else { 1 }) < end_excl
-            && grid[Line(row)][Column((c + if skip_spacer { 2 } else { 1 }) as usize)].c == ' ';
+            && row_cells[Column((c + if skip_spacer { 2 } else { 1 }) as usize)].c == ' ';
         let is_diag_letter = c_char_as_diag(cell.c).is_some() && next_is_space;
         if is_single_sign_marker(cell.c) || is_diag_letter {
             non_space_count += 1;
@@ -111,12 +113,13 @@ fn parse_gutter_digits(
     pane_left: i32,
     max_col_incl: i32,
 ) -> Option<(u32, i32, i32, usize, bool)> {
+    let row_cells = &grid[Line(row)];
     let scan_end = (pane_left + 12).min(max_col_incl + 1);
     let mut c = pane_left;
     let mut used_sign = false;
 
     while c < scan_end {
-        let cell = &grid[Line(row)][Column(c as usize)];
+        let cell = &row_cells[Column(c as usize)];
         if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             c += 1;
             continue;
@@ -138,12 +141,12 @@ fn parse_gutter_digits(
         };
         let next_c = c + width;
         let next_is_space_or_digit = next_c < scan_end && {
-            let nc = grid[Line(row)][Column(next_c as usize)].c;
+            let nc = row_cells[Column(next_c as usize)].c;
             nc == ' ' || nc.is_ascii_digit()
         };
         let diag = c_char_as_diag(cell.c).is_some()
             && next_c < scan_end
-            && grid[Line(row)][Column(next_c as usize)].c == ' ';
+            && row_cells[Column(next_c as usize)].c == ' ';
         if !(is_single_sign_marker(cell.c) && next_is_space_or_digit) && !diag {
             return None;
         }
@@ -151,7 +154,7 @@ fn parse_gutter_digits(
         c += width;
     }
 
-    if c >= scan_end || !grid[Line(row)][Column(c as usize)].c.is_ascii_digit() {
+    if c >= scan_end || !row_cells[Column(c as usize)].c.is_ascii_digit() {
         return None;
     }
 
@@ -160,7 +163,7 @@ fn parse_gutter_digits(
     let mut val: u32 = 0;
     let mut digits = 0;
     while c < scan_end && digits < 6 {
-        let cell = &grid[Line(row)][Column(c as usize)];
+        let cell = &row_cells[Column(c as usize)];
         if !cell.c.is_ascii_digit() {
             break;
         }
@@ -168,7 +171,7 @@ fn parse_gutter_digits(
         digits += 1;
         c += 1;
     }
-    if digits == 0 || (c < max_col_incl + 1 && grid[Line(row)][Column(c as usize)].c.is_ascii_digit()) {
+    if digits == 0 || (c < max_col_incl + 1 && row_cells[Column(c as usize)].c.is_ascii_digit()) {
         return None;
     }
     Some((val, num_start, c, leading_spaces, !used_sign))
@@ -245,26 +248,27 @@ pub(super) fn classify_gutter_row(
         return GutterRowKind::NonMatching;
     }
 
+    let row_cells = &grid[Line(row)];
     if let Some((num, num_start, num_end, _, plain_spaces_only)) =
         parse_gutter_digits(grid, row, pane_left, pane_right)
     {
         if let Some(bc) = cand.sep_bar_col {
             if num_end <= bc
                 && bc - num_end <= 2
-                && is_gutter_bar(grid[Line(row)][Column(bc as usize)].c)
-                && (num_end..bc).all(|c| grid[Line(row)][Column(c as usize)].c == ' ')
-                && (bc + 1..cs).all(|c| grid[Line(row)][Column(c as usize)].c == ' ')
+                && is_gutter_bar(row_cells[Column(bc as usize)].c)
+                && (num_end..bc).all(|c| row_cells[Column(c as usize)].c == ' ')
+                && (bc + 1..cs).all(|c| row_cells[Column(c as usize)].c == ' ')
             {
                 return GutterRowKind::Numbered(num);
             }
         } else if num_end == cs - 1
-            && grid[Line(row)][Column((cs - 1) as usize)].c == ' '
+            && row_cells[Column((cs - 1) as usize)].c == ' '
         {
             return GutterRowKind::Numbered(num);
         } else if num_end < cs
             && cs - num_end <= 4
             && (num_start == pane_left || !plain_spaces_only)
-            && (num_end..cs).all(|c| grid[Line(row)][Column(c as usize)].c == ' ')
+            && (num_end..cs).all(|c| row_cells[Column(c as usize)].c == ' ')
         {
             // Hybrid number + relativenumber left-aligned current line (e.g. `42  code`)
             return GutterRowKind::Numbered(num);
@@ -273,10 +277,10 @@ pub(super) fn classify_gutter_row(
 
     // Check Vim/Neovim `~` EOF line
     let first_non_space = (pane_left..=pane_right)
-        .find(|&c| grid[Line(row)][Column(c as usize)].c != ' ');
+        .find(|&c| row_cells[Column(c as usize)].c != ' ');
     if let Some(tc) = first_non_space {
         if tc < cs
-            && grid[Line(row)][Column(tc as usize)].c == '~'
+            && row_cells[Column(tc as usize)].c == '~'
             && !row_has_non_space_after(grid, row, tc + 1, pane_right)
         {
             return GutterRowKind::TildeEof;
@@ -285,9 +289,9 @@ pub(super) fn classify_gutter_row(
 
     if allow_blank_continuation {
         let gutter_ok = if let Some(bc) = cand.sep_bar_col {
-            is_gutter_bar(grid[Line(row)][Column(bc as usize)].c)
+            is_gutter_bar(row_cells[Column(bc as usize)].c)
                 && is_sign_prefix_only(grid, row, pane_left, bc)
-                && (bc + 1..cs).all(|c| grid[Line(row)][Column(c as usize)].c == ' ')
+                && (bc + 1..cs).all(|c| row_cells[Column(c as usize)].c == ' ')
         } else {
             is_sign_prefix_only(grid, row, pane_left, cs)
         };

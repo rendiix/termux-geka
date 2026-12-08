@@ -99,15 +99,22 @@ public class FileUtils {
      * @param path The {@code path} to convert.
      * @return Returns the {@code normalized path}.
      */
+    private static final Pattern MULTI_SLASH_PATTERN = Pattern.compile("/+");
+    private static final Pattern DOT_SLASH_PATTERN = Pattern.compile("\\./");
+    private static final Pattern TRAILING_SLASH_PATTERN = Pattern.compile("/+$");
+    private static final Pattern SANITIZE_WS_PATTERN = Pattern.compile("[\\\\/:*?\"<>| \t\n]");
+    private static final Pattern SANITIZE_PATTERN = Pattern.compile("[\\\\/:*?\"<>|]");
+    private static final Pattern PERM_STRING_PATTERN = Pattern.compile("^([r-])[w-][x-]$");
+
     @Nullable
     public static String normalizePath(String path) {
         if (path == null) return null;
 
-        path = path.replaceAll("/+", "/");
-        path = path.replaceAll("\\./", "");
+        path = MULTI_SLASH_PATTERN.matcher(path).replaceAll("/");
+        path = DOT_SLASH_PATTERN.matcher(path).replaceAll("");
 
         if (path.endsWith("/")) {
-            path = path.replaceAll("/+$", "");
+            path = TRAILING_SLASH_PATTERN.matcher(path).replaceAll("");
         }
 
         return path;
@@ -126,9 +133,9 @@ public class FileUtils {
         if (fileName == null) return null;
 
         if (sanitizeWhitespaces)
-            fileName = fileName.replaceAll("[\\\\/:*?\"<>| \t\n]", "_");
+            fileName = SANITIZE_WS_PATTERN.matcher(fileName).replaceAll("_");
         else
-            fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+            fileName = SANITIZE_PATTERN.matcher(fileName).replaceAll("_");
 
         if (toLower)
             return fileName.toLowerCase();
@@ -1955,7 +1962,7 @@ public class FileUtils {
      */
     public static boolean isValidPermissionString(final String string) {
         if (string == null || string.isEmpty()) return false;
-        return Pattern.compile("^([r-])[w-][x-]$", 0).matcher(string).matches();
+        return PERM_STRING_PATTERN.matcher(string).matches();
     }
 
 

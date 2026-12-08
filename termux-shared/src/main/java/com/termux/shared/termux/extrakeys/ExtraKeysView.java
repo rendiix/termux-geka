@@ -232,6 +232,7 @@ public final class ExtraKeysView extends GridLayout {
     private ColorStateList mRippleTintList;
     private int mActiveTouchPointerId = MotionEvent.INVALID_POINTER_ID;
     private View mActiveTouchView = null;
+    private boolean mVerticalPopupLocked = false;
 
     public void setFixedToolbarHeightPx(int heightPx) {
         int clamped = Math.max(0, heightPx);
@@ -540,6 +541,14 @@ public final class ExtraKeysView extends GridLayout {
     }
 
 
+    ColorStateList getCachedButtonBackgroundTintList(boolean active) {
+        ColorStateList list = active ? mActiveBgTintList : mNormalBgTintList;
+        if (list != null) {
+            return list;
+        }
+        return ColorStateList.valueOf(active ? mButtonActiveBackgroundColor : mButtonBackgroundColor);
+    }
+
     /** Get {@link #mButtonTextColor}. */
     public int getButtonTextColor() {
         return mButtonTextColor;
@@ -737,6 +746,7 @@ public final class ExtraKeysView extends GridLayout {
                             }
                             mActiveTouchView = view;
                             mActiveTouchPointerId = ptrId;
+                            mVerticalPopupLocked = false;
                             touchDown[0] = event.getX(0);
                             touchDown[1] = event.getY(0);
                             if (mOnVerticalPopupLockListener != null) {
@@ -761,7 +771,8 @@ public final class ExtraKeysView extends GridLayout {
                                 float dx = curX - touchDown[0];
                                 float dy = curY - touchDown[1];
                                 boolean lockVertical = mPopupWindow != null || shouldLockParentForVerticalPopup(dx, dy, touchSlop);
-                                if (lockVertical) {
+                                if (lockVertical && !mVerticalPopupLocked) {
+                                    mVerticalPopupLocked = true;
                                     if (mOnVerticalPopupLockListener != null) {
                                         mOnVerticalPopupLockListener.onVerticalPopupLockChanged(true);
                                     }

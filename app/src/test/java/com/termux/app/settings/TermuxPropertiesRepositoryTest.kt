@@ -129,4 +129,50 @@ class TermuxPropertiesRepositoryTest {
         assertEquals("block", loaded.cursorStyle)
         assertEquals("beep", loaded.bellBehaviour)
     }
+
+    @Test
+    fun updateProperties_refusesToOverwriteUnreadableExistingFile() {
+        val propsFile = File(tempFolder.root, "termux.properties")
+        val originalContent = "# keep me\nterminal-cursor-style = block\n"
+        propsFile.writeText(originalContent)
+        if (!propsFile.setReadable(false) || propsFile.canRead()) {
+            propsFile.setReadable(true)
+            return
+        }
+        try {
+            val repo = TermuxPropertiesRepository(
+                primaryPropertiesFile = propsFile,
+                candidatePropertiesFiles = listOf(propsFile.absolutePath)
+            )
+            val result = repo.updateProperties(
+                updates = mapOf(TermuxPropertyConstants.KEY_BELL_BEHAVIOUR to "beep"),
+                notifyRuntime = false
+            )
+            assertTrue(result.isFailure)
+        } finally {
+            propsFile.setReadable(true)
+        }
+        assertEquals(originalContent, propsFile.readText())
+    }
+
+    @Test
+    fun fromProperties_handlesTurkishLocaleCaseInsensitively() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            val props = java.util.Properties().apply {
+                setProperty("bell-character", "IGNORE")
+                setProperty("volume-keys", "VIRTUAL")
+                setProperty("soft-keyboard-toggle-behaviour", "ENABLE/DISABLE")
+                setProperty("terminal-cursor-style", "UNDERLINE")
+            }
+            val parsed = TermuxPropertiesRepository.fromProperties(props)
+            assertEquals("ignore", parsed.bellBehaviour)
+            assertEquals("virtual", parsed.volumeKeysBehaviour)
+            assertEquals("enable/disable", parsed.softKeyboardToggleBehaviour)
+            assertEquals("underline", parsed.cursorStyle)
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
 }

@@ -614,6 +614,19 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_SPLIT_PANE_DRAG_SWAP_ENABLED, value, false);
     }
 
+    @Nullable
+    public String getSplitPaneState() {
+        return SharedPreferenceUtils.getString(mSharedPreferences, TERMUX_APP.KEY_SPLIT_PANE_STATE, null, true);
+    }
+
+    public void setSplitPaneState(@Nullable String value) {
+        setSplitPaneState(value, false);
+    }
+
+    public void setSplitPaneState(@Nullable String value, boolean commitToFile) {
+        SharedPreferenceUtils.setString(mSharedPreferences, TERMUX_APP.KEY_SPLIT_PANE_STATE, value, commitToFile);
+    }
+
     public void resetSplitPanePreferencesToDefaults() {
         setSplitPaneEnabledPresetsCsv(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_ENABLED_PRESETS);
         setSplitPaneToolbarVisibility(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_TOOLBAR_VISIBILITY);

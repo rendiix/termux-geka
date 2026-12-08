@@ -4,6 +4,9 @@ use std::path::Path;
 use parking_lot::Mutex;
 use ttf_parser::Face;
 
+const CONSTRAINT_CACHE_SETS: usize = 1024;
+const CONSTRAINT_CACHE_MASK: usize = CONSTRAINT_CACHE_SETS - 1;
+
 #[derive(Debug, Clone, Copy)]
 pub struct FontProfile {
     pub is_monospace: bool,
@@ -15,13 +18,52 @@ pub struct FontProfile {
     pub cap_height: i16,
 }
 
-#[derive(Debug, Clone)]
+struct OwnedFace {
+    // Drop order invariant: `face` MUST be declared before `_bytes` so `face` drops first.
+    face: Face<'static>,
+    _bytes: Box<[u8]>,
+}
+
+impl OwnedFace {
+    fn parse(bytes: Vec<u8>) -> Option<Self> {
+        let boxed = bytes.into_boxed_slice();
+        let ptr = boxed.as_ptr();
+        let len = boxed.len();
+        // SAFETY: `boxed` lives at a stable heap address for the lifetime of `Self` and drops after `face`.
+        let static_slice: &'static [u8] = unsafe { std::slice::from_raw_parts(ptr, len) };
+        let face = Face::parse(static_slice, 0).ok()?;
+        Some(Self {
+            face,
+            _bytes: boxed,
+        })
+    }
+
+    #[inline]
+    fn as_face(&self) -> &Face<'_> {
+        &self.face
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ConstraintSlot {
+    key: u64, // 0 = empty sentinel; valid keys set bit 40 so key != 0
+    has_value: bool,
+    value: [f32; 8],
+}
+
+#[derive(Clone, Copy, Default)]
+struct ConstraintSet {
+    slots: [ConstraintSlot; 2],
+    lru_victim: u8,
+}
+
 struct ActiveFont {
     signature: u64,
-    bytes: Vec<u8>,
+    owned_face: OwnedFace,
     profile: FontProfile,
     ascii_scale: [f32; 95],
     ascii_dx_cells: [f32; 95],
+    constraint_cache: Box<[ConstraintSet]>,
 }
 
 static ACTIVE_FONT: Mutex<Option<ActiveFont>> = Mutex::new(None);
@@ -224,33 +266,40 @@ fn fill_profile_output(active: &ActiveFont, out_198: &mut [f32]) {
     out_198[103..198].copy_from_slice(&active.ascii_dx_cells);
 }
 
-pub fn load_from_bytes(bytes: &[u8], signature: u64, out_198: &mut [f32]) -> bool {
+pub fn is_signature_loaded(signature: u64, out_198: &mut [f32]) -> bool {
+    if signature == 0 || out_198.len() < 198 {
+        return false;
+    }
+    let guard = ACTIVE_FONT.lock();
+    if let Some(ref active) = *guard {
+        if active.signature == signature {
+            fill_profile_output(active, out_198);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn load_from_bytes(bytes: Vec<u8>, signature: u64, out_198: &mut [f32]) -> bool {
     if out_198.len() < 198 || bytes.is_empty() {
         return false;
     }
 
-    {
-        let guard = ACTIVE_FONT.lock();
-        if signature != 0 {
-            if let Some(ref active) = *guard {
-                if active.signature == signature {
-                    fill_profile_output(active, out_198);
-                    return true;
-                }
-            }
-        }
+    if is_signature_loaded(signature, out_198) {
+        return true;
     }
 
-    let Ok(face) = Face::parse(bytes, 0) else {
+    let Some(owned_face) = OwnedFace::parse(bytes) else {
         return false;
     };
-    let (profile, ascii_scale, ascii_dx_cells) = compute_profile_and_ascii(&face);
+    let (profile, ascii_scale, ascii_dx_cells) = compute_profile_and_ascii(owned_face.as_face());
     let active = ActiveFont {
         signature,
-        bytes: bytes.to_vec(),
+        owned_face,
         profile,
         ascii_scale,
         ascii_dx_cells,
+        constraint_cache: vec![ConstraintSet::default(); CONSTRAINT_CACHE_SETS].into_boxed_slice(),
     };
     fill_profile_output(&active, out_198);
     *ACTIVE_FONT.lock() = Some(active);
@@ -262,31 +311,24 @@ pub fn load_from_file(path: &Path, signature: u64, out_198: &mut [f32]) -> bool 
         return false;
     }
 
-    {
-        let guard = ACTIVE_FONT.lock();
-        if signature != 0 {
-            if let Some(ref active) = *guard {
-                if active.signature == signature {
-                    fill_profile_output(active, out_198);
-                    return true;
-                }
-            }
-        }
+    if is_signature_loaded(signature, out_198) {
+        return true;
     }
 
     let Ok(bytes) = fs::read(path) else {
         return false;
     };
-    let Ok(face) = Face::parse(&bytes, 0) else {
+    let Some(owned_face) = OwnedFace::parse(bytes) else {
         return false;
     };
-    let (profile, ascii_scale, ascii_dx_cells) = compute_profile_and_ascii(&face);
+    let (profile, ascii_scale, ascii_dx_cells) = compute_profile_and_ascii(owned_face.as_face());
     let active = ActiveFont {
         signature,
-        bytes,
+        owned_face,
         profile,
         ascii_scale,
         ascii_dx_cells,
+        constraint_cache: vec![ConstraintSet::default(); CONSTRAINT_CACHE_SETS].into_boxed_slice(),
     };
     fill_profile_output(&active, out_198);
     *ACTIVE_FONT.lock() = Some(active);
@@ -312,6 +354,11 @@ fn clamp_target_cy(
     }
 }
 
+#[inline]
+fn constraint_set_index(key: u64) -> usize {
+    ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 54) as usize & CONSTRAINT_CACHE_MASK
+}
+
 pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool {
     if out_8.len() < 8 {
         return false;
@@ -320,27 +367,66 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
         return false;
     };
 
-    let guard = ACTIVE_FONT.lock();
-    let Some(ref active) = *guard else {
+    let mut guard = ACTIVE_FONT.lock();
+    let Some(ref mut active) = *guard else {
         return false;
     };
-    let Ok(face) = Face::parse(&active.bytes, 0) else {
-        return false;
+    let cache_key = ((cp as u64) << 8) | (w_cols as u64) | (1u64 << 40);
+    let set_idx = constraint_set_index(cache_key);
+    {
+        let set = &mut active.constraint_cache[set_idx];
+        for w in 0..2 {
+            let slot = &set.slots[w];
+            if slot.key == cache_key {
+                set.lru_victim = (1 - w) as u8;
+                if slot.has_value {
+                    out_8[0..8].copy_from_slice(&slot.value);
+                    return true;
+                }
+                return false;
+            }
+        }
+    }
+
+    let computed = compute_glyph_constraint_uncached(
+        active.owned_face.as_face(),
+        active.profile,
+        cp,
+        ch,
+        w_cols,
+    );
+    let set = &mut active.constraint_cache[set_idx];
+    let victim = (set.lru_victim as usize) & 1;
+    set.slots[victim] = ConstraintSlot {
+        key: cache_key,
+        has_value: computed.is_some(),
+        value: computed.unwrap_or([0.0; 8]),
     };
-    let Some(gid) = face.glyph_index(ch) else {
-        return false;
-    };
+    set.lru_victim = (1 - victim) as u8;
+    if let Some(arr) = computed {
+        out_8[0..8].copy_from_slice(&arr);
+        true
+    } else {
+        false
+    }
+}
+
+fn compute_glyph_constraint_uncached(
+    face: &Face<'_>,
+    p: FontProfile,
+    cp: u32,
+    ch: char,
+    w_cols: u8,
+) -> Option<[f32; 8]> {
+    let gid = face.glyph_index(ch)?;
 
     let adv = face.glyph_hor_advance(gid);
     let Some(bbox) = face.glyph_bounding_box(gid) else {
         if ch.is_whitespace() || adv == Some(0) {
-            out_8[0..8].copy_from_slice(&[2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-            return true;
+            return Some([2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
         }
-        return false;
+        return None;
     };
-
-    let p = active.profile;
     let upem = p.units_per_em as f32;
     let cell_w = p.ref_cell_width as f32;
     let ascender = p.ascender as f32;
@@ -358,7 +444,7 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
 
     if is_seam_or_box(cp) {
         let overflow = w_cols == 1 && (ink_w > cell_w * 1.15 || x_max > cell_w * 1.15);
-        out_8[0..8].copy_from_slice(&[
+        return Some([
             1.0,
             1.0,
             0.0,
@@ -368,7 +454,6 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
             0.0,
             if overflow { 1.0 } else { 0.0 },
         ]);
-        return true;
     }
 
     let base_cols = w_cols.max(1) as f32;
@@ -431,7 +516,7 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
             (s2, dx2, dy2)
         };
 
-        out_8[0..8].copy_from_slice(&[
+        return Some([
             1.0,
             s1,
             dx1 / cell_w,
@@ -441,12 +526,11 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
             dy2 / upem,
             if overflow { 1.0 } else { 0.0 },
         ]);
-        return true;
     }
 
     // Non-icon characters (accents, Greek/Cyrillic, CJK, proportional text)
     if p.is_monospace && (adv_f - base_w).abs() <= cell_w * 0.02 && ink_w <= base_w * 1.05 {
-        out_8[0..8].copy_from_slice(&[1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        Some([1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
     } else if ink_w <= base_w * 0.96 {
         let centered = 0.5 * (base_w - adv_f);
         let min_dx = -x_min;
@@ -457,16 +541,15 @@ pub fn compute_glyph_constraint(cp: u32, w_cols: u8, out_8: &mut [f32]) -> bool 
             0.5 * (base_w - ink_w) - x_min
         };
         let dx_cells = dx1 / cell_w;
-        out_8[0..8].copy_from_slice(&[1.0, 1.0, dx_cells, 0.0, 1.0, dx_cells, 0.0, 0.0]);
+        Some([1.0, 1.0, dx_cells, 0.0, 1.0, dx_cells, 0.0, 0.0])
     } else {
         let s1 = ((base_w * 0.95) / ink_w.max(1.0))
             .min((font_h * 0.95) / ink_h.max(1.0))
             .min(1.0);
         let dx1 = 0.5 * (base_w - s1 * ink_w) - s1 * x_min;
         let dx_cells = dx1 / cell_w;
-        out_8[0..8].copy_from_slice(&[1.0, s1, dx_cells, 0.0, s1, dx_cells, 0.0, 0.0]);
+        Some([1.0, s1, dx_cells, 0.0, s1, dx_cells, 0.0, 0.0])
     }
-    true
 }
 
 #[cfg(test)]

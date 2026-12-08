@@ -315,92 +315,164 @@ pub fn wait_child_cancellable(
     wait_child_cancellable_with_wake(pid, cancelled, None)
 }
 
+#[cfg(target_os = "android")]
+fn android_pidfd_open_allowed() -> bool {
+    use std::sync::OnceLock;
+    static ALLOWED: OnceLock<bool> = OnceLock::new();
+    *ALLOWED.get_or_init(|| unsafe {
+        let sym = libc::dlsym(
+            libc::RTLD_DEFAULT,
+            c"android_get_device_api_level".as_ptr(),
+        );
+        if sym.is_null() {
+            return false;
+        }
+        let get_api: extern "C" fn() -> libc::c_int = std::mem::transmute(sym);
+        get_api() >= 31
+    })
+}
+
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+#[inline]
+fn android_pidfd_open_allowed() -> bool {
+    true
+}
+
 pub fn wait_child_cancellable_with_wake(
     pid: libc::pid_t,
     cancelled: &std::sync::atomic::AtomicBool,
     wake_read_fd: Option<libc::c_int>,
+) -> Option<i32> {
+    wait_child_cancellable_with_guard(pid, cancelled, wake_read_fd, None)
+}
+
+pub fn wait_child_cancellable_with_guard(
+    pid: libc::pid_t,
+    cancelled: &std::sync::atomic::AtomicBool,
+    wake_read_fd: Option<libc::c_int>,
+    child_reap_lock: Option<&parking_lot::Mutex<bool>>,
 ) -> Option<i32> {
     if pid <= 0 {
         return Some(0);
     }
     let mut status: libc::c_int = 0;
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    if let Some(wfd) = wake_read_fd {
-        if wfd >= 0 {
-            let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) as libc::c_int };
-            if pidfd >= 0 {
-                loop {
-                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-                        unsafe { libc::close(pidfd); }
-                        return None;
-                    }
-                    let rc = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-                    if rc == pid {
-                        unsafe { libc::close(pidfd); }
-                        return Some(decode_wait_status(status));
-                    }
-                    if rc < 0 {
-                        let err = std::io::Error::last_os_error().raw_os_error();
-                        if err == Some(libc::EINTR) {
-                            continue;
-                        }
-                        unsafe { libc::close(pidfd); }
-                        return Some(0);
-                    }
-                    let mut pfds = [
-                        libc::pollfd {
-                            fd: pidfd,
-                            events: libc::POLLIN,
-                            revents: 0,
-                        },
-                        libc::pollfd {
-                            fd: wfd,
-                            events: libc::POLLIN,
-                            revents: 0,
-                        },
-                    ];
-                    let poll_rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
-                    if poll_rc < 0 {
-                        let err = std::io::Error::last_os_error().raw_os_error();
-                        if err == Some(libc::EINTR) {
-                            continue;
-                        }
-                        break;
-                    }
-                    if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
-                        && cancelled.load(std::sync::atomic::Ordering::Acquire)
-                    {
-                        unsafe { libc::close(pidfd); }
-                        return None;
-                    }
-                    if (pfds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP)) != 0 {
-                        continue;
-                    }
+    let try_wait_nonblocking = |status: &mut libc::c_int| -> Result<libc::pid_t, Option<i32>> {
+        if let Some(lock) = child_reap_lock {
+            let mut reaped = lock.lock();
+            if *reaped {
+                return Err(Some(0));
+            }
+            let rc = unsafe { libc::waitpid(pid, status, libc::WNOHANG) };
+            if rc == pid {
+                *reaped = true;
+                return Ok(rc);
+            }
+            if rc < 0 {
+                let err = std::io::Error::last_os_error().raw_os_error();
+                if err == Some(libc::EINTR) {
+                    return Ok(-1); // retry
                 }
-                unsafe { libc::close(pidfd); }
+                *reaped = true;
+                return Err(Some(0));
+            }
+            Ok(rc)
+        } else {
+            let rc = unsafe { libc::waitpid(pid, status, libc::WNOHANG) };
+            if rc < 0 {
+                let err = std::io::Error::last_os_error().raw_os_error();
+                if err == Some(libc::EINTR) {
+                    return Ok(-1);
+                }
+                return Err(Some(0));
+            }
+            Ok(rc)
+        }
+    };
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if android_pidfd_open_allowed() {
+        if let Some(wfd) = wake_read_fd {
+            if wfd >= 0 {
+                let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0 as libc::c_uint) as libc::c_int };
+                if pidfd >= 0 {
+                    loop {
+                        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                            unsafe { libc::close(pidfd); }
+                            return None;
+                        }
+                        match try_wait_nonblocking(&mut status) {
+                            Ok(rc) if rc == pid => {
+                                unsafe { libc::close(pidfd); }
+                                return Some(decode_wait_status(status));
+                            }
+                            Ok(-1) => continue,
+                            Ok(_) => {}
+                            Err(res) => {
+                                unsafe { libc::close(pidfd); }
+                                return res;
+                            }
+                        }
+                        let mut pfds = [
+                            libc::pollfd {
+                                fd: pidfd,
+                                events: libc::POLLIN,
+                                revents: 0,
+                            },
+                            libc::pollfd {
+                                fd: wfd,
+                                events: libc::POLLIN,
+                                revents: 0,
+                            },
+                        ];
+                        let poll_rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
+                        if poll_rc < 0 {
+                            let err = std::io::Error::last_os_error().raw_os_error();
+                            if err == Some(libc::EINTR) {
+                                continue;
+                            }
+                            break;
+                        }
+                        if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+                            && cancelled.load(std::sync::atomic::Ordering::Acquire)
+                        {
+                            unsafe { libc::close(pidfd); }
+                            return None;
+                        }
+                        if (pfds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP)) != 0 {
+                            continue;
+                        }
+                    }
+                    unsafe { libc::close(pidfd); }
+                }
             }
         }
     }
 
-    let _ = wake_read_fd;
     let mut sleep_ms = 5u64;
     loop {
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
-        let rc = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-        if rc == pid {
-            break;
+        match try_wait_nonblocking(&mut status) {
+            Ok(rc) if rc == pid => break,
+            Ok(-1) => continue,
+            Ok(_) => {}
+            Err(res) => return res,
         }
-        if rc < 0 {
-            let err = std::io::Error::last_os_error().raw_os_error();
-            if err == Some(libc::EINTR) {
-                continue;
+        if let Some(wfd) = wake_read_fd.filter(|&fd| fd >= 0) {
+            let mut pfd = libc::pollfd {
+                fd: wfd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let poll_rc = unsafe { libc::poll(&mut pfd, 1, sleep_ms as libc::c_int) };
+            if poll_rc > 0 && cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                return None;
             }
-            return Some(0);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
         }
-        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
         sleep_ms = (sleep_ms * 2).min(2000);
     }
     Some(decode_wait_status(status))

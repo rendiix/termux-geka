@@ -147,6 +147,9 @@ final class TerminalInputConnection extends BaseInputConnection {
             mView.mClient.logInfo(TerminalView.LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
         }
         Editable editable = getEditable();
+        if (editable == null) {
+            return super.deleteSurroundingText(leftLength, rightLength);
+        }
         int[] counts = TerminalInputUtils.computeTerminalDeleteCounts(
             editable.length(),
             Selection.getSelectionStart(editable),
@@ -169,6 +172,9 @@ final class TerminalInputConnection extends BaseInputConnection {
             mView.mClient.logInfo(TerminalView.LOG_TAG, "IME: deleteSurroundingTextInCodePoints(" + beforeLength + ", " + afterLength + ")");
         }
         Editable editable = getEditable();
+        if (editable == null) {
+            return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength);
+        }
         int[] counts = TerminalInputUtils.computeTerminalDeleteCountsForCodePoints(
             editable,
             Selection.getSelectionStart(editable),
@@ -224,6 +230,51 @@ final class TerminalInputConnection extends BaseInputConnection {
         mView.scrollToBottomIfScrolled();
         boolean consumedCtrlOrAlt = false;
         final int textLengthInChars = text.length();
+
+        boolean firstModifiersRead = false;
+        boolean firstShift = false;
+        boolean firstCtrl = false;
+        boolean firstAlt = false;
+
+        // Fast-path bulk UTF-8 write for multi-character plain text commits without active modifiers or control chars.
+        if (textLengthInChars > 1 && mView.mInputEnabled && mView.mTermSession != null
+                && !TerminalView.TERMINAL_VIEW_KEY_LOGGING_ENABLED
+                && (mView.mClient == null || !mView.mClient.readFnKey())) {
+            boolean plainTextSafe = true;
+            for (int i = 0; i < textLengthInChars; i++) {
+                char c = text.charAt(i);
+                if (c <= 31 || Character.isLowSurrogate(c)) {
+                    plainTextSafe = false;
+                    break;
+                }
+                if (Character.isHighSurrogate(c)) {
+                    if (i + 1 >= textLengthInChars || !Character.isLowSurrogate(text.charAt(i + 1))) {
+                        plainTextSafe = false;
+                        break;
+                    }
+                    i++;
+                }
+            }
+            if (plainTextSafe) {
+                firstModifiersRead = true;
+                if (mView.mClient != null) {
+                    firstShift = mView.mClient.readShiftKey();
+                    firstCtrl = mView.mClient.readControlKey();
+                    firstAlt = mView.mClient.readAltKey();
+                }
+                if (!firstShift && !firstCtrl && !firstAlt) {
+                    if (mView.mClient != null) {
+                        mView.mClient.dismissLinkActionMode();
+                    }
+                    if (mView.mEmulator != null) {
+                        mView.mEmulator.setCursorBlinkState(true);
+                    }
+                    mView.mTermSession.write(text.toString());
+                    return false;
+                }
+            }
+        }
+
         for (int i = 0; i < textLengthInChars; i++) {
             char firstChar = text.charAt(i);
             int codePoint;
@@ -238,8 +289,13 @@ final class TerminalInputConnection extends BaseInputConnection {
                 codePoint = firstChar;
             }
 
+            final boolean useFirstModifiers = (firstModifiersRead && i == (codePoint > 0xFFFF ? 1 : 0));
+
             // Check onKeyDown() for details.
-            if (mView.mClient != null && mView.mClient.readShiftKey())
+            final boolean shiftHeld = useFirstModifiers
+                ? firstShift
+                : (mView.mClient != null && mView.mClient.readShiftKey());
+            if (shiftHeld)
                 codePoint = Character.toUpperCase(codePoint);
 
             boolean ctrlHeld = false;
@@ -257,6 +313,9 @@ final class TerminalInputConnection extends BaseInputConnection {
                 ctrlHeld = true;
                 consumedCtrlOrAlt = true;
                 switch (codePoint) {
+                    case 0:
+                        codePoint = ' ';
+                        break;
                     case 31:
                         codePoint = '_';
                         break;
@@ -273,11 +332,11 @@ final class TerminalInputConnection extends BaseInputConnection {
                         codePoint += 96;
                         break;
                 }
-            } else if (mView.mClient != null && mView.mClient.readControlKey()) {
+            } else if (useFirstModifiers ? firstCtrl : (mView.mClient != null && mView.mClient.readControlKey())) {
                 ctrlHeld = true;
                 consumedCtrlOrAlt = true;
             }
-            if (mView.mClient != null && mView.mClient.readAltKey()) {
+            if (useFirstModifiers ? firstAlt : (mView.mClient != null && mView.mClient.readAltKey())) {
                 altHeld = true;
                 consumedCtrlOrAlt = true;
             }

@@ -165,7 +165,7 @@ public abstract class TermuxSharedProperties {
             // If the value is not null since key was found or if the value was null since the
             // object stored for the key was itself null, we detect the later by checking if the key
             // exists in the map.
-            if (value != null || mSharedProperties.getInternalProperties().containsKey(key)) {
+            if (value != null || mSharedProperties.containsInternalProperty(key)) {
                 return value;
             } else {
                 // This should not happen normally unless mMap was modified after the

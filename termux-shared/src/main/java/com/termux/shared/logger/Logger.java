@@ -77,8 +77,21 @@ public class Logger {
             Log.v(getFullTag(tag), message);
     }
 
+    private static boolean isLogLevelEnabled(int logPriority) {
+        if (logPriority == Log.ERROR || logPriority == Log.WARN || logPriority == Log.INFO) {
+            return CURRENT_LOG_LEVEL >= LOG_LEVEL_NORMAL;
+        }
+        if (logPriority == Log.DEBUG) {
+            return CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG;
+        }
+        if (logPriority == Log.VERBOSE) {
+            return CURRENT_LOG_LEVEL >= LOG_LEVEL_VERBOSE;
+        }
+        return false;
+    }
+
     public static void logExtendedMessage(int logLevel, String tag, String message) {
-        if (message == null) return;
+        if (message == null || !isLogLevelEnabled(logLevel)) return;
 
         int cutOffIndex;
         int nextNewlineIndex;
@@ -86,27 +99,36 @@ public class Logger {
 
         // -8 for prefix "(xx/xx)" (max 99 sections), - log tag length, -4 for log tag prefix "D/" and suffix ": "
         int maxEntrySize = LOGGER_ENTRY_MAX_PAYLOAD - 8 - getFullTag(tag).length() - 4;
+        if (maxEntrySize <= 0) maxEntrySize = 1;
 
-        List<String> messagesList = new ArrayList<>();
+        int len = message.length();
+        if (len <= maxEntrySize) {
+            logMessage(logLevel, tag, message);
+            return;
+        }
 
-        while(!message.isEmpty()) {
-            if (message.length() > maxEntrySize) {
-                cutOffIndex = maxEntrySize;
+        List<String> messagesList = new ArrayList<>((len / maxEntrySize) + 1);
+        int start = 0;
+        while (start < len) {
+            int remaining = len - start;
+            if (remaining > maxEntrySize) {
+                cutOffIndex = start + maxEntrySize;
                 nextNewlineIndex = message.lastIndexOf('\n', cutOffIndex);
-                if (nextNewlineIndex != -1) {
+                if (nextNewlineIndex >= start) {
                     cutOffIndex = nextNewlineIndex + 1;
                 }
-                messagesList.add(message.substring(0, cutOffIndex));
-                message = message.substring(cutOffIndex);
+                messagesList.add(message.substring(start, cutOffIndex));
+                start = cutOffIndex;
             } else {
-                messagesList.add(message);
+                messagesList.add(message.substring(start));
                 break;
             }
         }
 
-        for(int i=0; i<messagesList.size(); i++) {
-            if (messagesList.size() > 1)
-                prefix = "(" + (i + 1) + "/" + messagesList.size() + ")\n";
+        int count = messagesList.size();
+        for (int i = 0; i < count; i++) {
+            if (count > 1)
+                prefix = "(" + (i + 1) + "/" + count + ")\n";
             logMessage(logLevel, tag, prefix + messagesList.get(i));
         }
     }

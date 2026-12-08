@@ -32,27 +32,35 @@ fn path_regex() -> &'static Regex {
 }
 
 fn trim_trailing_url_punct(raw: &str) -> &str {
+    let mut open_paren = 0usize;
+    let mut close_paren = 0usize;
+    let mut open_bracket = 0usize;
+    let mut close_bracket = 0usize;
+    for b in raw.bytes() {
+        match b {
+            b'(' => open_paren += 1,
+            b')' => close_paren += 1,
+            b'[' => open_bracket += 1,
+            b']' => close_bracket += 1,
+            _ => {}
+        }
+    }
+
     let mut s = raw;
-    while let Some(last) = s.chars().last() {
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"') {
-            s = &s[..s.len() - last.len_utf8()];
+    while let Some(&last) = s.as_bytes().last() {
+        if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"') {
+            s = &s[..s.len() - 1];
             continue;
         }
-        if last == ')' {
-            let open = s.chars().filter(|&ch| ch == '(').count();
-            let close = s.chars().filter(|&ch| ch == ')').count();
-            if close > open {
-                s = &s[..s.len() - 1];
-                continue;
-            }
+        if last == b')' && close_paren > open_paren {
+            close_paren -= 1;
+            s = &s[..s.len() - 1];
+            continue;
         }
-        if last == ']' {
-            let open = s.chars().filter(|&ch| ch == '[').count();
-            let close = s.chars().filter(|&ch| ch == ']').count();
-            if close > open {
-                s = &s[..s.len() - 1];
-                continue;
-            }
+        if last == b']' && close_bracket > open_bracket {
+            close_bracket -= 1;
+            s = &s[..s.len() - 1];
+            continue;
         }
         break;
     }
@@ -165,16 +173,17 @@ struct LogicalSpan {
 }
 
 fn find_row_horizontal_pane(grid: &Grid<Cell>, col: i32, row: i32, cols: i32) -> (i32, i32) {
+    let row_cells = &grid[Line(row)];
     let mut pane_left = 0i32;
     for c in (0..col).rev() {
-        if is_tui_border(grid[Line(row)][Column(c as usize)].c) {
+        if is_tui_border(row_cells[Column(c as usize)].c) {
             pane_left = c + 1;
             break;
         }
     }
     let mut pane_right = cols - 1;
     for c in (col + 1)..cols {
-        if is_tui_border(grid[Line(row)][Column(c as usize)].c) {
+        if is_tui_border(row_cells[Column(c as usize)].c) {
             pane_right = c - 1;
             break;
         }
@@ -183,15 +192,16 @@ fn find_row_horizontal_pane(grid: &Grid<Cell>, col: i32, row: i32, cols: i32) ->
 }
 
 fn row_respects_walls(grid: &Grid<Cell>, row: i32, pane_left: i32, pane_right: i32) -> bool {
-    if pane_left > 0 && !is_tui_border(grid[Line(row)][Column((pane_left - 1) as usize)].c) {
+    let row_cells = &grid[Line(row)];
+    if pane_left > 0 && !is_tui_border(row_cells[Column((pane_left - 1) as usize)].c) {
         return false;
     }
     if pane_right + 1 < grid.columns() as i32
-        && !is_tui_border(grid[Line(row)][Column((pane_right + 1) as usize)].c)
+        && !is_tui_border(row_cells[Column((pane_right + 1) as usize)].c)
     {
         return false;
     }
-    !(pane_left..=pane_right).any(|c| is_tui_border(grid[Line(row)][Column(c as usize)].c))
+    !(pane_left..=pane_right).any(|c| is_tui_border(row_cells[Column(c as usize)].c))
 }
 
 fn can_join_logical_rows(
@@ -308,9 +318,11 @@ fn build_pane_logical_span(
         }
     }
 
-    let mut text = String::new();
-    let mut char_starts = Vec::new();
-    let mut char_coords = Vec::new();
+    let span_rows = (end_row - start_row + 1).max(0) as usize;
+    let est_cells = span_rows.saturating_mul((pane_right - content_left + 1).max(0) as usize);
+    let mut text = String::with_capacity(est_cells);
+    let mut char_starts = Vec::with_capacity(est_cells);
+    let mut char_coords = Vec::with_capacity(est_cells);
     let mut cursor_char_idx = 0usize;
     let mut found_cursor = false;
 
@@ -319,16 +331,17 @@ fn build_pane_logical_span(
         let soft_joined_prev = idx > 0 && soft_joins.get(idx - 1).copied().unwrap_or(false);
         let soft_joined_next = soft_joins.get(idx).copied().unwrap_or(false);
 
+        let row_cells = &grid[Line(r)];
         let mut c_lo = content_left;
         let mut c_hi = pane_right;
 
         if soft_joined_prev && gutter.is_none() {
-            while c_lo <= c_hi && grid[Line(r)][Column(c_lo as usize)].c == ' ' {
+            while c_lo <= c_hi && row_cells[Column(c_lo as usize)].c == ' ' {
                 c_lo += 1;
             }
         }
         if soft_joined_next {
-            while c_hi >= c_lo && grid[Line(r)][Column(c_hi as usize)].c == ' ' {
+            while c_hi >= c_lo && row_cells[Column(c_hi as usize)].c == ' ' {
                 c_hi -= 1;
             }
         }
@@ -338,7 +351,7 @@ fn build_pane_logical_span(
 
         let mut prev_wide = false;
         for c in c_lo..=c_hi {
-            let cell = &grid[Line(r)][Column(c as usize)];
+            let cell = &row_cells[Column(c as usize)];
             if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                 prev_wide = false;
                 continue;
@@ -494,6 +507,9 @@ fn find_link_or_path_with_span(
     let cursor_byte = span.char_starts[span.cursor_char_idx];
 
     for m in url_regex().find_iter(&span.text) {
+        if m.start() > cursor_byte {
+            break;
+        }
         let trimmed = trim_trailing_url_punct(m.as_str());
         let end_byte = m.start() + trimmed.len();
         if cursor_byte >= m.start() && cursor_byte < end_byte {
@@ -518,6 +534,9 @@ fn find_link_or_path_with_span(
     }
 
     for m in path_regex().find_iter(&span.text) {
+        if m.start() > cursor_byte {
+            break;
+        }
         let trimmed = trim_trailing_url_punct(m.as_str());
         if trimmed.len() <= 1 || trimmed == "//" {
             continue;
@@ -616,21 +635,26 @@ pub fn expand_selection(engine: &TerminalEngine, col: i32, row: i32, mode: i32) 
         ];
     }
 
-    let chars: Vec<char> = span.text.chars().collect();
-    if chars.is_empty() || span.cursor_char_idx >= chars.len() {
+    let char_count = span.char_starts.len();
+    let idx = span.cursor_char_idx;
+    if char_count == 0 || idx >= char_count {
         return [col, row, col, row];
     }
-    let idx = span.cursor_char_idx;
-    if !is_word_char(chars[idx]) {
+    let char_at = |ci: usize| -> char {
+        let start = span.char_starts[ci];
+        let end = span.char_starts.get(ci + 1).copied().unwrap_or(span.text.len());
+        span.text[start..end].chars().next().unwrap_or(' ')
+    };
+    if !is_word_char(char_at(idx)) {
         return [col, row, col, row];
     }
 
     let mut cs = idx;
-    while cs > 0 && is_word_char(chars[cs - 1]) {
+    while cs > 0 && is_word_char(char_at(cs - 1)) {
         cs -= 1;
     }
     let mut ce = idx;
-    while ce + 1 < chars.len() && is_word_char(chars[ce + 1]) {
+    while ce + 1 < char_count && is_word_char(char_at(ce + 1)) {
         ce += 1;
     }
     let (x1, y1) = span.char_coords[cs];

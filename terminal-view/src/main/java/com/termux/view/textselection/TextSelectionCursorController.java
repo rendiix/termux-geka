@@ -169,6 +169,7 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void show(MotionEvent event) {
+        if (event == null) return;
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
         if (terminalView.mEmulator != null) {
             int[] bounds = terminalView.mEmulator.expandSelection(columnAndRow[0], columnAndRow[1], 0);
@@ -199,8 +200,8 @@ public class TextSelectionCursorController implements CursorController {
         mUsingClientSelectionMenu = false;
         mAnchorStartHandle = mStartHandle;
         mAnchorEndHandle = mEndHandle;
-        mStartHandle.setOrientation(TextSelectionHandleView.LEFT);
-        mEndHandle.setOrientation(TextSelectionHandleView.RIGHT);
+        mStartHandle.setLogicalOrientation(TextSelectionHandleView.LEFT);
+        mEndHandle.setLogicalOrientation(TextSelectionHandleView.RIGHT);
 
         mSelX1 = selX1;
         mSelY1 = selY1;
@@ -274,13 +275,23 @@ public class TextSelectionCursorController implements CursorController {
     public void render() {
         if (!isActive()) return;
 
+        if (mBlockSelectionMode) {
+            boolean startIsLeft = mSelX1 <= mSelX2;
+            mAnchorStartHandle.setLogicalOrientation(
+                startIsLeft ? TextSelectionHandleView.LEFT : TextSelectionHandleView.RIGHT);
+            mAnchorEndHandle.setLogicalOrientation(
+                startIsLeft ? TextSelectionHandleView.RIGHT : TextSelectionHandleView.LEFT);
+            mAnchorStartHandle.positionAtCursor(startIsLeft ? mSelX1 : (mSelX1 + 1), mSelY1, false);
+            mAnchorEndHandle.positionAtCursor(startIsLeft ? (mSelX2 + 1) : mSelX2, mSelY2, false);
+        } else {
+            mAnchorStartHandle.positionAtCursor(mSelX1, mSelY1, false);
+            mAnchorEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, false);
+        }
+
         int dispX1 = mBlockSelectionMode ? Math.min(mSelX1, mSelX2) : mSelX1;
         int dispY1 = mBlockSelectionMode ? Math.min(mSelY1, mSelY2) : mSelY1;
         int dispX2 = mBlockSelectionMode ? Math.max(mSelX1, mSelX2) : mSelX2;
         int dispY2 = mBlockSelectionMode ? Math.max(mSelY1, mSelY2) : mSelY2;
-
-        mAnchorStartHandle.positionAtCursor(dispX1, dispY1, false);
-        mAnchorEndHandle.positionAtCursor(dispX2 + 1, dispY2, false);
 
         if (mUsingClientSelectionMenu || mActionMode != null) {
             int topRow = terminalView.getTopRow();
@@ -413,6 +424,8 @@ public class TextSelectionCursorController implements CursorController {
             mSelX2 = nx2;
             mSelY1 = ny1;
             mSelY2 = ny2;
+            mAnchorStartHandle.setLogicalOrientation(TextSelectionHandleView.LEFT);
+            mAnchorEndHandle.setLogicalOrientation(TextSelectionHandleView.RIGHT);
         }
         if (mActionMode != null) {
             mActionMode.invalidate();
@@ -545,7 +558,12 @@ public class TextSelectionCursorController implements CursorController {
         final int rows = terminalView.mEmulator.mRows;
         final int cols = terminalView.mEmulator.mColumns;
 
-        int nx = Math.max(0, Math.min(cols - 1, terminalView.getCursorX(x)));
+        final float fontWidth = (terminalView.mRenderer != null) ? terminalView.mRenderer.getFontWidth() : 0f;
+        final boolean isRightEdgeHandle = mBlockSelectionMode
+            ? ((handle == mAnchorStartHandle) ? (mSelX1 > mSelX2) : (mSelX2 >= mSelX1))
+            : (handle == mAnchorEndHandle);
+        final float adjustedX = isRightEdgeHandle ? (x - 0.5f * fontWidth) : (x + 0.5f);
+        int nx = Math.max(0, Math.min(cols - 1, terminalView.getCursorX(adjustedX)));
         int ny = Math.max(-scrollRows, Math.min(rows - 1, terminalView.getCursorY(y)));
 
         int focalCol = nx;
@@ -569,8 +587,8 @@ public class TextSelectionCursorController implements CursorController {
                     TextSelectionHandleView tmp = mAnchorStartHandle;
                     mAnchorStartHandle = mAnchorEndHandle;
                     mAnchorEndHandle = tmp;
-                    mAnchorStartHandle.changeOrientation(TextSelectionHandleView.LEFT);
-                    mAnchorEndHandle.changeOrientation(TextSelectionHandleView.RIGHT);
+                    mAnchorStartHandle.setLogicalOrientation(TextSelectionHandleView.LEFT);
+                    mAnchorEndHandle.setLogicalOrientation(TextSelectionHandleView.RIGHT);
                     if (terminalView.isGestureHapticEnabled()) {
                         terminalView.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE);
                     }
@@ -587,8 +605,8 @@ public class TextSelectionCursorController implements CursorController {
                     TextSelectionHandleView tmp = mAnchorStartHandle;
                     mAnchorStartHandle = mAnchorEndHandle;
                     mAnchorEndHandle = tmp;
-                    mAnchorStartHandle.changeOrientation(TextSelectionHandleView.LEFT);
-                    mAnchorEndHandle.changeOrientation(TextSelectionHandleView.RIGHT);
+                    mAnchorStartHandle.setLogicalOrientation(TextSelectionHandleView.LEFT);
+                    mAnchorEndHandle.setLogicalOrientation(TextSelectionHandleView.RIGHT);
                     if (terminalView.isGestureHapticEnabled()) {
                         terminalView.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE);
                     }
@@ -686,7 +704,16 @@ public class TextSelectionCursorController implements CursorController {
     /** Get the currently selected text. */
     public String getSelectedText() {
         if (terminalView.mEmulator == null) return "";
-        return terminalView.mEmulator.getSelectedText(mSelX1, mSelY1, mSelX2, mSelY2, mBlockSelectionMode);
+        if (mBlockSelectionMode) {
+            return terminalView.mEmulator.getSelectedText(
+                Math.min(mSelX1, mSelX2),
+                Math.min(mSelY1, mSelY2),
+                Math.max(mSelX1, mSelX2),
+                Math.max(mSelY1, mSelY2),
+                true
+            );
+        }
+        return terminalView.mEmulator.getSelectedText(mSelX1, mSelY1, mSelX2, mSelY2, false);
     }
 
     /**
@@ -722,22 +749,25 @@ public class TextSelectionCursorController implements CursorController {
                 out.append(trimmed);
                 continue;
             }
-            int lastSpace = out.lastIndexOf(" ");
-            String lastTok = (lastSpace >= 0) ? out.substring(lastSpace + 1) : out.toString();
-            boolean looksLikeUrlOrPath = lastTok.contains("://")
-                || lastTok.startsWith("www.")
-                || lastTok.startsWith("/")
-                || lastTok.startsWith("~/")
-                || lastTok.startsWith("./")
-                || lastTok.startsWith("../");
+            int outEnd = out.length();
+            int tokStart = outEnd;
+            while (tokStart > 0 && out.charAt(tokStart - 1) != ' ') {
+                tokStart--;
+            }
+            boolean looksLikeUrlOrPath = regionStartsWith(out, tokStart, "www.")
+                || regionStartsWith(out, tokStart, "/")
+                || regionStartsWith(out, tokStart, "~/")
+                || regionStartsWith(out, tokStart, "./")
+                || regionStartsWith(out, tokStart, "../")
+                || regionContainsSchemeSep(out, tokStart, outEnd);
             char firstNext = trimmed.charAt(0);
-            char lastPrev = out.charAt(out.length() - 1);
+            char lastPrev = out.charAt(outEnd - 1);
             boolean prevEndedWithDelimiter = "/-_=&?+%:#.".indexOf(lastPrev) >= 0;
             int nextSpaceIdx = trimmed.indexOf(' ');
-            String nextFirstTok = (nextSpaceIdx >= 0) ? trimmed.substring(0, nextSpaceIdx) : trimmed;
+            int nextTokEnd = (nextSpaceIdx >= 0) ? nextSpaceIdx : trimmed.length();
             boolean nextTokHasUrlCue = false;
-            for (int k = 0; k < nextFirstTok.length(); k++) {
-                char c = nextFirstTok.charAt(k);
+            for (int k = 0; k < nextTokEnd; k++) {
+                char c = trimmed.charAt(k);
                 if ("/?&=:#_-%".indexOf(c) >= 0 || c == '.') {
                     nextTokHasUrlCue = true;
                     break;
@@ -745,7 +775,7 @@ public class TextSelectionCursorController implements CursorController {
             }
             boolean nextIsUrlOrPathCont = !Character.isWhitespace(firstNext)
                 && "<>\"'`{}|\\^".indexOf(firstNext) < 0
-                && !nextFirstTok.contains("://")
+                && !regionContainsSchemeSep(trimmed, 0, nextTokEnd)
                 && (prevEndedWithDelimiter || nextTokHasUrlCue || nextSpaceIdx < 0);
             if (looksLikeUrlOrPath && nextIsUrlOrPathCont) {
                 out.append(trimmed);
@@ -754,6 +784,24 @@ public class TextSelectionCursorController implements CursorController {
             }
         }
         return out.toString();
+    }
+
+    private static boolean regionStartsWith(CharSequence cs, int start, String prefix) {
+        int plen = prefix.length();
+        if (cs.length() - start < plen) return false;
+        for (int i = 0; i < plen; i++) {
+            if (cs.charAt(start + i) != prefix.charAt(i)) return false;
+        }
+        return true;
+    }
+
+    private static boolean regionContainsSchemeSep(CharSequence cs, int start, int end) {
+        for (int i = start; i + 2 < end; i++) {
+            if (cs.charAt(i) == ':' && cs.charAt(i + 1) == '/' && cs.charAt(i + 2) == '/') {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable

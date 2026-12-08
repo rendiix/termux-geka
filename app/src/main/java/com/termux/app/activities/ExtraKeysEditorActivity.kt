@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.termux.app.extrakeys.ExtraKeysRepository
@@ -49,9 +50,8 @@ class ExtraKeysEditorActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            val viewModel: ExtraKeysEditorViewModel = viewModel(
-                factory = ExtraKeysEditorViewModel.Factory(repository)
-            )
+            val factory = remember(repository) { ExtraKeysEditorViewModel.Factory(repository) }
+            val viewModel: ExtraKeysEditorViewModel = viewModel(factory = factory)
             TermuxTheme(darkTheme = darkTheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ExtraKeysEditorScreen(

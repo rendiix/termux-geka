@@ -7,10 +7,11 @@ import java.util.regex.Pattern;
 
 public class TerminalUrlUtils {
 
-    private static Pattern URL_MATCH_REGEX;
+    private static volatile Pattern URL_MATCH_REGEX;
 
     public static Pattern getUrlMatchRegex() {
-        if (URL_MATCH_REGEX != null) return URL_MATCH_REGEX;
+        Pattern existing = URL_MATCH_REGEX;
+        if (existing != null) return existing;
 
         StringBuilder regex_sb = new StringBuilder();
 
@@ -53,7 +54,7 @@ public class TerminalUrlUtils {
         regex_sb.append("(");
 
         // User name and/or password in format 'user:pass@'.
-        regex_sb.append("(?:\\S+(?::\\S*)?@)?");
+        regex_sb.append("(?:[^\\s:@]+(?::[^\\s@]*)?@)?");
 
         // Begin host group.
         regex_sb.append("(?:");
@@ -171,22 +172,38 @@ public class TerminalUrlUtils {
         while (matcher.find()) {
             int matchStart = matcher.start(1);
             int matchEnd = matcher.end();
-            String url = text.substring(matchStart, matchEnd);
-            while (url.endsWith(".") || url.endsWith(",") || url.endsWith(";") ||
-                   url.endsWith("!") || url.endsWith("?") || url.endsWith(">")) {
-                url = url.substring(0, url.length() - 1);
+            while (matchEnd > matchStart) {
+                char last = text.charAt(matchEnd - 1);
+                if (last == '.' || last == ',' || last == ';' ||
+                    last == '!' || last == '?' || last == '>') {
+                    matchEnd--;
+                } else {
+                    break;
+                }
             }
-            if (url.endsWith(")") && !url.contains("(")) {
-                url = url.substring(0, url.length() - 1);
+            if (matchEnd > matchStart && text.charAt(matchEnd - 1) == ')' && text.indexOf('(', matchStart) < 0) {
+                // Only check '(' before matchEnd
+                matchEnd--;
+            } else if (matchEnd > matchStart && text.charAt(matchEnd - 1) == ')') {
+                int openIdx = text.indexOf('(', matchStart);
+                if (openIdx < 0 || openIdx >= matchEnd) {
+                    matchEnd--;
+                }
             }
-            if (url.endsWith("]") && !url.contains("[")) {
-                url = url.substring(0, url.length() - 1);
+            if (matchEnd > matchStart && text.charAt(matchEnd - 1) == ']') {
+                int openIdx = text.indexOf('[', matchStart);
+                if (openIdx < 0 || openIdx >= matchEnd) {
+                    matchEnd--;
+                }
             }
-            if (url.endsWith("\"") || url.endsWith("'") || url.endsWith("`")) {
-                url = url.substring(0, url.length() - 1);
+            if (matchEnd > matchStart) {
+                char last = text.charAt(matchEnd - 1);
+                if (last == '"' || last == '\'' || last == '`') {
+                    matchEnd--;
+                }
             }
-            if (!url.isEmpty()) {
-                urlSet.add(url);
+            if (matchEnd > matchStart) {
+                urlSet.add(text.substring(matchStart, matchEnd));
             }
         }
 

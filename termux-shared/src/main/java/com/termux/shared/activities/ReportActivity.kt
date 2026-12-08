@@ -201,10 +201,19 @@ open class ReportActivity : ComponentActivity() {
                 "${ReportInfo::class.java.simpleName} serialized object will be read from file at path \"$filePath\""
             )
             if (filePath != null) {
+                val reportInfoDirectoryPath = getReportInfoDirectoryPath(this)
+                val canonicalPath = FileUtils.getCanonicalPath(filePath, null)
+                if (canonicalPath == reportInfoDirectoryPath || !canonicalPath.startsWith("$reportInfoDirectoryPath/")) {
+                    Logger.logError(
+                        LOG_TAG,
+                        "Refusing to read ${ReportInfo::class.java.simpleName} from unconfined path \"$canonicalPath\""
+                    )
+                    return false
+                }
                 try {
                     val result = FileUtils.readSerializableObjectFromFile(
                         ReportInfo::class.java.simpleName,
-                        filePath,
+                        canonicalPath,
                         ReportInfo::class.java,
                         false
                     )
@@ -253,7 +262,9 @@ open class ReportActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         Logger.logVerbose(LOG_TAG, "onDestroy")
-        deleteReportInfoFile(this, mReportInfoFilePath)
+        if (!isChangingConfigurations) {
+            deleteReportInfoFile(this, mReportInfoFilePath)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -291,7 +302,7 @@ open class ReportActivity : ComponentActivity() {
         }
 
         var reportMarkdownString: String? = ReportInfo.getReportInfoMarkdownString(info)
-        val reportMarkdownStringSize = reportMarkdownString!!.toByteArray().size
+        val reportMarkdownStringSize = utf8ByteLength(reportMarkdownString!!)
         var truncated = false
         if (reportMarkdownStringSize > ACTIVITY_TEXT_SIZE_LIMIT_IN_BYTES) {
             Logger.logVerbose(
@@ -656,6 +667,8 @@ private fun ReportScreen(
                     .padding(innerPadding)
             ) {
                 items(blocks) { block ->
+                    val linkColor = MaterialTheme.colorScheme.primary
+                    val codeBgColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     when (block) {
                         is MarkdownBlock.Heading -> {
                             val style = when (block.level) {
@@ -663,12 +676,11 @@ private fun ReportScreen(
                                 2 -> MaterialTheme.typography.titleMedium
                                 else -> MaterialTheme.typography.titleSmall
                             }
+                            val annotated = remember(block.text, linkColor, codeBgColor) {
+                                formatInlineMarkdown(block.text, linkColor, codeBgColor)
+                            }
                             Text(
-                                text = formatInlineMarkdown(
-                                    block.text,
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                ),
+                                text = annotated,
                                 style = style,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -736,12 +748,11 @@ private fun ReportScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
+                                val bulletAnnotated = remember(block.text, linkColor, codeBgColor) {
+                                    formatInlineMarkdown(block.text, linkColor, codeBgColor)
+                                }
                                 Text(
-                                    text = formatInlineMarkdown(
-                                        block.text,
-                                        MaterialTheme.colorScheme.primary,
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    ),
+                                    text = bulletAnnotated,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
@@ -749,12 +760,11 @@ private fun ReportScreen(
                             }
                         }
                         is MarkdownBlock.Paragraph -> {
+                            val paraAnnotated = remember(block.text, linkColor, codeBgColor) {
+                                formatInlineMarkdown(block.text, linkColor, codeBgColor)
+                            }
                             Text(
-                                text = formatInlineMarkdown(
-                                    block.text,
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                ),
+                                text = paraAnnotated,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -806,19 +816,25 @@ private fun formatInlineMarkdown(
                 val sep = token.indexOf("](")
                 val label = token.substring(1, sep)
                 val url = token.substring(sep + 2, token.length - 1)
-                pushLink(
-                    LinkAnnotation.Url(
-                        url = url,
-                        styles = TextLinkStyles(
-                            SpanStyle(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline
+                if (url.startsWith("http://", ignoreCase = true) ||
+                    url.startsWith("https://", ignoreCase = true)
+                ) {
+                    pushLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(
+                                SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline
+                                )
                             )
                         )
                     )
-                )
-                append(label)
-                pop()
+                    append(label)
+                    pop()
+                } else {
+                    append(label)
+                }
             }
             token.startsWith("http://") || token.startsWith("https://") -> {
                 val cleaned = token.trimEnd('.', ',', ')', ';')
@@ -845,4 +861,24 @@ private fun formatInlineMarkdown(
     if (cursor < text.length) {
         append(text.substring(cursor))
     }
+}
+
+private fun utf8ByteLength(s: String): Int {
+    var count = 0
+    var i = 0
+    val len = s.length
+    while (i < len) {
+        val ch = s[i]
+        when {
+            ch.code <= 0x7F -> count += 1
+            ch.code <= 0x7FF -> count += 2
+            Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(s[i + 1]) -> {
+                count += 4
+                i++
+            }
+            else -> count += 3
+        }
+        i++
+    }
+    return count
 }

@@ -131,7 +131,8 @@ fun TermuxSessionDrawer(
                 ) {
                     items(
                         items = items,
-                        key = { it.handle }
+                        key = { it.handle },
+                        contentType = { "session" }
                     ) { item ->
                         SessionItemRow(
                             item = item,

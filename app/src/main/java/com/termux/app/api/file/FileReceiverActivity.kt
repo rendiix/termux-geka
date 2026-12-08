@@ -70,6 +70,10 @@ import com.termux.shared.termux.TermuxConstants.TERMUX_APP
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties
 import com.termux.shared.ui.ExpressiveToastHost
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -95,6 +99,7 @@ class FileReceiverActivity : ComponentActivity() {
     }
 
     private var dialogState by mutableStateOf<DialogState>(DialogState.None)
+    private var isSaving by mutableStateOf(false)
     private var pendingInputStream: InputStream? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,6 +130,7 @@ class FileReceiverActivity : ComponentActivity() {
                         is DialogState.PromptFileName -> {
                             FileReceiveNameDialog(
                                 initialFileName = state.initialName,
+                                isSaving = isSaving,
                                 onEdit = { fileName -> handleEditFile(state.inputStream, fileName) },
                                 onOpenDir = { fileName -> handleOpenDirectory(state.inputStream, fileName) },
                                 onCancel = { finish() }
@@ -227,6 +233,10 @@ class FileReceiverActivity : ComponentActivity() {
                         return
                     }
                     val file = File(path)
+                    if (!isAllowedExternalFileUri(file)) {
+                        showErrorDialogAndQuit("Access denied for file URI.")
+                        return
+                    }
                     try {
                         promptNameAndSave(FileInputStream(file), file.name)
                     } catch (e: FileNotFoundException) {
@@ -238,35 +248,62 @@ class FileReceiverActivity : ComponentActivity() {
         }
     }
 
+    private fun isAllowedExternalFileUri(file: File): Boolean {
+        return try {
+            if (!file.isFile) return false
+            val canonicalPath = file.canonicalPath
+            val privateRoots = listOf(
+                File(applicationInfo.dataDir).canonicalPath,
+                File(TermuxConstants.TERMUX_FILES_DIR_PATH).canonicalPath
+            )
+            for (root in privateRoots) {
+                if (canonicalPath == root || canonicalPath.startsWith("$root/")) {
+                    return false
+                }
+            }
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     private fun showErrorDialogAndQuit(message: String) {
         closePendingStream()
         dialogState = DialogState.Error(title = API_TAG, message = message)
     }
 
     private fun handleContentUri(uri: Uri, subjectFromIntent: String?) {
-        try {
-            Logger.logVerbose(
-                LOG_TAG,
-                "uri: \"$uri\", path: \"${uri.path}\", fragment: \"${uri.fragment}\""
-            )
-
-            var attachmentFileName: String? = null
-            val projection = arrayOf(OpenableColumns.DISPLAY_NAME)
-            contentResolver.query(uri, projection, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val fileNameColumnId = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (fileNameColumnId >= 0) attachmentFileName = c.getString(fileNameColumnId)
+        Logger.logVerbose(
+            LOG_TAG,
+            "uri: \"$uri\", path: \"${uri.path}\", fragment: \"${uri.fragment}\""
+        )
+        lifecycleScope.launch {
+            try {
+                val (inputStream, attachmentFileName) = withContext(Dispatchers.IO) {
+                    var displayName: String? = null
+                    val projection = arrayOf(OpenableColumns.DISPLAY_NAME)
+                    contentResolver.query(uri, projection, null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val fileNameColumnId = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (fileNameColumnId >= 0) displayName = c.getString(fileNameColumnId)
+                        }
+                    }
+                    if (displayName == null) displayName = subjectFromIntent
+                    if (displayName == null) displayName = UriUtils.getUriFileBasename(uri, true)
+                    val stream = contentResolver.openInputStream(uri)
+                    stream to displayName
                 }
+                if (!isFinishing && !isDestroyed) {
+                    promptNameAndSave(inputStream, attachmentFileName)
+                } else {
+                    try { inputStream?.close() } catch (_: IOException) {}
+                }
+            } catch (e: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    showErrorDialogAndQuit("Unable to handle shared content:\n\n${e.message}")
+                }
+                Logger.logStackTraceWithMessage(LOG_TAG, "handleContentUri(uri=$uri) failed", e)
             }
-
-            if (attachmentFileName == null) attachmentFileName = subjectFromIntent
-            if (attachmentFileName == null) attachmentFileName = UriUtils.getUriFileBasename(uri, true)
-
-            val inputStream = contentResolver.openInputStream(uri)
-            promptNameAndSave(inputStream, attachmentFileName)
-        } catch (e: Exception) {
-            showErrorDialogAndQuit("Unable to handle shared content:\n\n${e.message}")
-            Logger.logStackTraceWithMessage(LOG_TAG, "handleContentUri(uri=$uri) failed", e)
         }
     }
 
@@ -274,77 +311,125 @@ class FileReceiverActivity : ComponentActivity() {
         closePendingStream()
         pendingInputStream = inputStream
         dialogState = DialogState.PromptFileName(
-            initialName = attachmentFileName ?: "",
+            initialName = sanitizeAttachmentFileName(attachmentFileName) ?: "",
             inputStream = inputStream
         )
     }
 
     private fun handleEditFile(inputStream: InputStream?, fileName: String) {
-        val outFile = saveStreamWithName(inputStream, fileName) ?: return
+        if (isSaving) return
+        isSaving = true
+        lifecycleScope.launch {
+            val (outFile, errMsg) = withContext(Dispatchers.IO) {
+                saveStreamInternal(inputStream, fileName)
+            }
+            isSaving = false
+            if (isFinishing || isDestroyed) return@launch
+            if (outFile == null) {
+                showErrorDialogAndQuit(errMsg ?: "Failed saving file")
+                return@launch
+            }
+            closePendingStream()
 
-        val editorProgramFile = File(EDITOR_PROGRAM)
-        if (!editorProgramFile.isFile) {
-            showErrorDialogAndQuit(
-                "The following file does not exist:\n\$HOME/bin/termux-file-editor\n\n" +
-                    "Create this file as a script or a symlink - it will be called with the received file as only argument."
-            )
-            return
+            val editorProgramFile = File(EDITOR_PROGRAM)
+            if (!editorProgramFile.isFile) {
+                showErrorDialogAndQuit(
+                    "The following file does not exist:\n\$HOME/bin/termux-file-editor\n\n" +
+                        "Create this file as a script or a symlink - it will be called with the received file as only argument."
+                )
+                return@launch
+            }
+
+            editorProgramFile.setExecutable(true)
+            val scriptUri = UriUtils.getFileUri(EDITOR_PROGRAM)
+
+            val executeIntent = Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE, scriptUri).apply {
+                setClass(this@FileReceiverActivity, TermuxService::class.java)
+                putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, arrayOf(outFile.absolutePath))
+            }
+            startService(executeIntent)
+            finish()
         }
-
-        editorProgramFile.setExecutable(true)
-        val scriptUri = UriUtils.getFileUri(EDITOR_PROGRAM)
-
-        val executeIntent = Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE, scriptUri).apply {
-            setClass(this@FileReceiverActivity, TermuxService::class.java)
-            putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, arrayOf(outFile.absolutePath))
-        }
-        startService(executeIntent)
-        finish()
     }
 
     private fun handleOpenDirectory(inputStream: InputStream?, fileName: String) {
-        if (saveStreamWithName(inputStream, fileName) == null) return
+        if (isSaving) return
+        isSaving = true
+        lifecycleScope.launch {
+            val (outFile, errMsg) = withContext(Dispatchers.IO) {
+                saveStreamInternal(inputStream, fileName)
+            }
+            isSaving = false
+            if (isFinishing || isDestroyed) return@launch
+            if (outFile == null) {
+                showErrorDialogAndQuit(errMsg ?: "Failed saving file")
+                return@launch
+            }
+            closePendingStream()
 
-        val executeIntent = Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE).apply {
-            putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, TERMUX_RECEIVEDIR)
-            setClass(this@FileReceiverActivity, TermuxService::class.java)
+            val executeIntent = Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE).apply {
+                putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, TERMUX_RECEIVEDIR)
+                setClass(this@FileReceiverActivity, TermuxService::class.java)
+            }
+            startService(executeIntent)
+            finish()
         }
-        startService(executeIntent)
-        finish()
     }
 
     fun saveStreamWithName(inStream: InputStream?, attachmentFileName: String?): File? {
-        val receiveDir = File(TERMUX_RECEIVEDIR)
-
-        if (DataUtils.isNullOrEmpty(attachmentFileName)) {
-            showErrorDialogAndQuit("File name cannot be null or empty")
+        val (outFile, errMsg) = saveStreamInternal(inStream, attachmentFileName)
+        if (outFile == null) {
+            showErrorDialogAndQuit(errMsg ?: "Error saving file")
             return null
         }
+        closePendingStream()
+        return outFile
+    }
+
+    private fun saveStreamInternal(inStream: InputStream?, attachmentFileName: String?): Pair<File?, String?> {
+        val receiveDir = File(TERMUX_RECEIVEDIR)
+
+        val safeName = sanitizeAttachmentFileName(attachmentFileName)
+            ?: return null to "File name cannot be null, empty, or contain path traversal"
         if (inStream == null) {
-            showErrorDialogAndQuit("Input stream cannot be null")
-            return null
+            return null to "Input stream cannot be null"
         }
 
         if (!receiveDir.isDirectory && !receiveDir.mkdirs()) {
-            showErrorDialogAndQuit("Cannot create directory: ${receiveDir.absolutePath}")
-            return null
+            return null to "Cannot create directory: ${receiveDir.absolutePath}"
         }
 
+        var tmpFile: File? = null
         return try {
-            val outFile = File(receiveDir, attachmentFileName!!)
-            FileOutputStream(outFile).use { f ->
-                val buffer = ByteArray(4096)
+            val canonicalReceiveDir = receiveDir.canonicalFile
+            val outFile = File(canonicalReceiveDir, safeName).canonicalFile
+            if (outFile.parentFile != canonicalReceiveDir) {
+                return null to "Invalid file path outside receive directory"
+            }
+            tmpFile = File.createTempFile(".recv_", ".tmp", canonicalReceiveDir)
+            FileOutputStream(tmpFile).use { f ->
+                val buffer = ByteArray(64 * 1024)
+                var totalBytes = 0L
                 var readBytes: Int
-                while (inStream.read(buffer).also { readBytes = it } > 0) {
+                while (inStream.read(buffer).also { readBytes = it } != -1) {
+                    if (readBytes == 0) continue
+                    totalBytes += readBytes
+                    if (totalBytes > MAX_RECEIVE_BYTES) {
+                        throw IOException("Received file exceeds maximum allowed size")
+                    }
                     f.write(buffer, 0, readBytes)
                 }
+                f.fd.sync()
             }
-            closePendingStream()
-            outFile
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            outFile to null
         } catch (e: IOException) {
-            showErrorDialogAndQuit("Error saving file:\n\n$e")
+            tmpFile?.delete()
             Logger.logStackTraceWithMessage(LOG_TAG, "Error saving file", e)
-            null
+            null to "Error saving file:\n\n$e"
         }
     }
 
@@ -379,12 +464,25 @@ class FileReceiverActivity : ComponentActivity() {
 
         private val API_TAG = "${TermuxConstants.TERMUX_APP_NAME}FileReceiver"
         private const val LOG_TAG = "FileReceiverActivity"
+        private const val MAX_RECEIVE_BYTES = 512L * 1024L * 1024L
+        private val MAGNET_PATTERN = Pattern.compile("magnet:\\?xt=urn:btih:.*?")
+
+        @JvmStatic
+        fun sanitizeAttachmentFileName(rawName: String?): String? {
+            if (rawName.isNullOrEmpty()) return null
+            val cleaned = rawName.replace('\u0000', '_').replace('\\', '/')
+            val baseName = cleaned.substringAfterLast('/').trim()
+            if (baseName.isEmpty() || baseName == "." || baseName == "..") {
+                return null
+            }
+            return baseName
+        }
 
         @JvmStatic
         fun isSharedTextAnUrl(sharedText: String?): Boolean {
             if (sharedText.isNullOrEmpty()) return false
             return Patterns.WEB_URL.matcher(sharedText).matches() ||
-                Pattern.matches("magnet:\\?xt=urn:btih:.*?", sharedText)
+                MAGNET_PATTERN.matcher(sharedText).matches()
         }
 
         /**
@@ -433,6 +531,7 @@ class FileReceiverActivity : ComponentActivity() {
 @Composable
 private fun FileReceiveNameDialog(
     initialFileName: String,
+    isSaving: Boolean,
     onEdit: (String) -> Unit,
     onOpenDir: (String) -> Unit,
     onCancel: () -> Unit
@@ -480,7 +579,7 @@ private fun FileReceiveNameDialog(
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onEdit(fileName) }),
+                keyboardActions = KeyboardActions(onDone = { if (!isSaving) onEdit(fileName) }),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -493,18 +592,21 @@ private fun FileReceiveNameDialog(
             ) {
                 TextButton(
                     onClick = onCancel,
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(text = stringResource(android.R.string.cancel))
                 }
                 FilledTonalButton(
                     onClick = { onOpenDir(fileName) },
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(text = stringResource(R.string.action_file_received_open_directory))
                 }
                 Button(
                     onClick = { onEdit(fileName) },
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(

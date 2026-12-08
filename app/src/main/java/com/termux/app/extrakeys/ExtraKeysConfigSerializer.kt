@@ -63,7 +63,7 @@ object ExtraKeysConfigSerializer {
                 // Single cell row form supported by ExtraKeysInfo.
                 val cellObj = matrixJson.opt(r)
                 if (cellObj != null && cellObj != JSONObject.NULL) {
-                    rows += listOf(parseCell(cellObj))
+                    rows.add(listOf(parseCell(cellObj)))
                 }
                 continue
             }
@@ -71,9 +71,9 @@ object ExtraKeysConfigSerializer {
             for (c in 0 until rawRow.length()) {
                 val cellObj = rawRow.opt(c) ?: continue
                 if (cellObj == JSONObject.NULL) continue
-                row += parseCell(cellObj)
+                row.add(parseCell(cellObj))
             }
-            rows += row
+            rows.add(row)
         }
         return rows
     }

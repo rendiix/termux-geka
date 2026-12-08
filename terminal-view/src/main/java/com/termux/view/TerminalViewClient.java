@@ -53,6 +53,10 @@ public interface TerminalViewClient {
 
     boolean onLongPress(MotionEvent event);
 
+    default boolean onLongPress(TerminalView view, MotionEvent event) {
+        return onLongPress(event);
+    }
+
 
 
     boolean readControlKey();

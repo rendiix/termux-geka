@@ -287,6 +287,8 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_SPLIT_PANE_DRAG_SWAP_ENABLED = "split_pane_drag_swap_enabled";
         public static final boolean DEFAULT_VALUE_SPLIT_PANE_DRAG_SWAP_ENABLED = true;
 
+        public static final String KEY_SPLIT_PANE_STATE = "split_pane_state";
+
     }
 
 

@@ -62,7 +62,7 @@ final class MultiTapConfirmationTracker {
         try {
             if (targetCount == 1) {
                 mListener.onSingleTapConfirmed(ev);
-            } else if (targetCount == 2) {
+            } else if (targetCount == 2 && mDoubleTapEnabled) {
                 mListener.onDoubleTap(ev);
             }
         } finally {
@@ -127,7 +127,9 @@ final class MultiTapConfirmationTracker {
                 if (!mTripleTapEnabled) {
                     mPendingTapCount = 0;
                 }
-                mListener.onDoubleTap(e);
+                if (mDoubleTapEnabled) {
+                    mListener.onDoubleTap(e);
+                }
             } else {
                 mPendingTapEvent = MotionEvent.obtain(e);
                 mPendingConfirmTargetCount = 2;

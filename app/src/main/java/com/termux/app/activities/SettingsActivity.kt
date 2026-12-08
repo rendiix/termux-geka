@@ -12,11 +12,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.termux.BuildConfig
 import com.termux.R
@@ -65,7 +65,7 @@ class SettingsActivity : ComponentActivity() {
         )[SettingsViewModel::class.java]
 
         setContent {
-            val uiState by settingsViewModel.uiState.collectAsState()
+            val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
             val darkTheme = when (uiState.corePrefs.properties.nightMode) {
                 TermuxPropertyConstants.IVALUE_NIGHT_MODE_TRUE -> true
                 TermuxPropertyConstants.IVALUE_NIGHT_MODE_FALSE -> false
@@ -112,7 +112,7 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (hasResumedOnce) {
-            settingsViewModel.reload()
+            settingsViewModel.reloadAsync()
         } else {
             hasResumedOnce = true
         }

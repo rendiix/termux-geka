@@ -226,11 +226,14 @@ public class LocalServerSocket implements Closeable {
                 continue;
             }
 
-            LocalClientSocket clientSocket =  new LocalClientSocket(mLocalSocketManager, clientFD, peerCred);
-            Logger.logVerbose(LOG_TAG, "Client socket accept for \"" + mLocalSocketRunConfig.getTitle() + "\" server\n" + clientSocket.getLogString());
+            LocalClientSocket clientSocket = new LocalClientSocket(mLocalSocketManager, clientFD, peerCred, false);
+            if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE) {
+                Logger.logVerbose(LOG_TAG, "Client socket accept for \"" + mLocalSocketRunConfig.getTitle() + "\" server\n" + clientSocket.getLogString());
+            }
 
             // Only allow connection if the peer has the same uid as server app's user id or root user id
             if (peerUid != mLocalSocketManager.getContext().getApplicationInfo().uid && peerUid != 0) {
+                clientSocket.getPeerCred().fillPeerCred(mLocalSocketManager.getContext());
                 mLocalSocketManager.onDisallowedClientConnected(clientSocket,
                     LocalSocketErrno.ERRNO_CLIENT_SOCKET_PEER_UID_DISALLOWED.getError(clientSocket.getPeerCred().getMinimalString(),
                         mLocalSocketManager.getLocalSocketRunConfig().getTitle()));

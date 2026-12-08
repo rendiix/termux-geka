@@ -56,6 +56,8 @@ public final class NativeTerminal {
     public static native int fillSnapshotVersioned(long handle, ByteBuffer directBuf, long knownVersion, long[] outVersion1);
     public static native String getSelectedText(long handle, int x1, int y1, int x2, int y2, boolean blockMode);
     public static native String getTranscriptText(long handle, boolean linesJoined);
+    public static native String getTranscriptTailText(long handle, int maxLines, boolean linesJoined);
+    public static native long getSnapshotVersion(long handle);
     public static native String getHyperlinkAt(long handle, int col, int row);
     public static native int[] expandSelection(long handle, int col, int row, int mode);
     public static native String detectLinkOrPathAt(long handle, int col, int row);

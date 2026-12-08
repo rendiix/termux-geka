@@ -275,7 +275,7 @@ internal fun TerminalLivePreviewCard(
 
             // 16-color compact ANSI strip
             val ansiColors = remember(palette) {
-                listOf(
+                intArrayOf(
                     palette.color0, palette.color1, palette.color2, palette.color3,
                     palette.color4, palette.color5, palette.color6, palette.color7,
                     palette.color8, palette.color9, palette.color10, palette.color11,
@@ -286,13 +286,13 @@ internal fun TerminalLivePreviewCard(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                ansiColors.forEach { argb ->
+                for (i in ansiColors.indices) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color(argb))
+                            .background(Color(ansiColors[i]))
                     )
                 }
             }

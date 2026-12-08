@@ -6,7 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -36,7 +36,15 @@ data class SessionDrawerItem(
  */
 class SessionDrawerBridge(private val activity: TermuxActivity) {
 
-    private var updateTick by mutableIntStateOf(0)
+    @Immutable
+    private data class DrawerUiSnapshot(
+        val items: List<SessionDrawerItem> = emptyList(),
+        val currentSplitPreset: SplitLayoutPreset = SplitLayoutPreset.SINGLE,
+        val activeSplitSlotIndex: Int = 0,
+        val enabledSplitPresets: List<SplitLayoutPreset> = SplitLayoutPreset.DEFAULT_ENABLED_PRESETS
+    )
+
+    private var snapshot by mutableStateOf(DrawerUiSnapshot())
     private var isDrawerOpen = false
     private var hasPendingUpdate = false
     private var lastDrawerRefreshUptime = 0L
@@ -46,7 +54,24 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
         if (!activity.isFinishing && !activity.isDestroyed && isDrawerOpen) {
             hasPendingUpdate = false
             lastDrawerRefreshUptime = SystemClock.uptimeMillis()
-            updateTick++
+            refreshSnapshot()
+        }
+    }
+
+    private fun refreshSnapshot() {
+        val rawSessions = activity.termuxService?.termuxSessions ?: emptyList()
+        val currentSession = activity.currentSession
+        val items = buildSessionDrawerItemsInline(rawSessions, currentSession) { handle ->
+            activity.getSplitPaneSlotForHandle(handle)
+        }
+        val next = DrawerUiSnapshot(
+            items = items,
+            currentSplitPreset = activity.currentSplitPreset,
+            activeSplitSlotIndex = activity.activeSplitSlotIndex,
+            enabledSplitPresets = activity.enabledSplitPresets
+        )
+        if (snapshot != next) {
+            snapshot = next
         }
     }
 
@@ -63,7 +88,7 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
                 mainHandler.removeCallbacks(throttledRefreshRunnable)
                 hasPendingUpdate = false
                 lastDrawerRefreshUptime = now
-                updateTick++
+                refreshSnapshot()
             } else {
                 mainHandler.removeCallbacks(throttledRefreshRunnable)
                 mainHandler.postDelayed(throttledRefreshRunnable, DRAWER_REFRESH_THROTTLE_MS - elapsed)
@@ -79,14 +104,18 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
             mainHandler.post { setDrawerOpen(open) }
             return
         }
+        if (isDrawerOpen == open && (!open || !hasPendingUpdate)) {
+            return
+        }
+        val transitioningOpen = open && !isDrawerOpen
         isDrawerOpen = open
         if (!open) {
             mainHandler.removeCallbacks(throttledRefreshRunnable)
-        } else if (hasPendingUpdate) {
+        } else if (transitioningOpen || hasPendingUpdate) {
             mainHandler.removeCallbacks(throttledRefreshRunnable)
             hasPendingUpdate = false
             lastDrawerRefreshUptime = SystemClock.uptimeMillis()
-            updateTick++
+            refreshSnapshot()
         }
     }
 
@@ -102,23 +131,13 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
             return
         }
         attachedComposeView = composeView
+        refreshSnapshot()
         composeView.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
         )
         composeView.setContent {
             TermuxTheme {
-                // Read updateTick inside TermuxTheme so session updates don't re-evaluate dynamic colors
-                @Suppress("UNUSED_VARIABLE")
-                val tick = updateTick
-
-                val service = activity.termuxService
-                val rawSessions = service?.termuxSessions ?: emptyList()
-                val currentSession = activity.currentSession
-                val currentSplitPreset = activity.currentSplitPreset
-                val activeSplitSlotIndex = activity.activeSplitSlotIndex
-                val items = buildSessionDrawerItems(rawSessions, currentSession) { handle ->
-                    activity.getSplitPaneSlotForHandle(handle)
-                }
+                val cur = snapshot
 
                 val onSessionClick = remember(activity) {
                     { handle: String ->
@@ -194,11 +213,11 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
                 }
 
                 TermuxSessionDrawer(
-                    items = items,
+                    items = cur.items,
                     appVersion = BuildConfig.VERSION_NAME,
-                    currentSplitPreset = currentSplitPreset,
-                    activeSplitSlotIndex = activeSplitSlotIndex,
-                    enabledSplitPresets = activity.enabledSplitPresets,
+                    currentSplitPreset = cur.currentSplitPreset,
+                    activeSplitSlotIndex = cur.activeSplitSlotIndex,
+                    enabledSplitPresets = cur.enabledSplitPresets,
                     onSessionClick = onSessionClick,
                     onRenameSession = onRenameSession,
                     onCloseSession = onCloseSession,
@@ -252,21 +271,27 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
             currentSession: TerminalSession?
         ): List<SessionDrawerItem> = buildSessionDrawerItems(sessions, currentSession) { -1 }
 
-        @JvmStatic
-        fun buildSessionDrawerItems(
+        private inline fun buildSessionDrawerItemsInline(
             sessions: List<TermuxSession>,
             currentSession: TerminalSession?,
             paneSlotLookup: (String) -> Int
         ): List<SessionDrawerItem> {
             val result = ArrayList<SessionDrawerItem>(sessions.size)
             var displayIndex = 1
-            for (termuxSession in sessions) {
-                val ts = termuxSession.terminalSession ?: continue
+            for (i in sessions.indices) {
+                val ts = sessions[i].terminalSession ?: continue
                 val paneSlot = paneSlotLookup(ts.mHandle)
                 result.add(toDrawerItem(displayIndex, ts, currentSession, paneSlot))
                 displayIndex++
             }
             return result
         }
+
+        @JvmStatic
+        fun buildSessionDrawerItems(
+            sessions: List<TermuxSession>,
+            currentSession: TerminalSession?,
+            paneSlotLookup: (String) -> Int
+        ): List<SessionDrawerItem> = buildSessionDrawerItemsInline(sessions, currentSession, paneSlotLookup)
     }
 }

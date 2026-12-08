@@ -131,7 +131,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxService service = mActivity.getTermuxService();
         if (service != null) {
             service.setTermuxTerminalSessionClient(this);
-            setCurrentSession(getCurrentStoredSessionOrLast());
+            if (!mActivity.reconcileSplitStateOnStart()) {
+                setCurrentSession(getCurrentStoredSessionOrLast());
+            }
             updateSessionsForegroundState(true);
             termuxSessionListNotifyUpdated();
         }
@@ -307,8 +309,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
         if (!mActivity.isVisible()) return;
 
+        TerminalSession target = session != null ? session : mActivity.getCurrentSession();
+        if (target != null && (!target.isInputEnabled() || target.isViewerMode())) {
+            return;
+        }
+
         TerminalView terminalView = mActivity.getTerminalView();
-        if (terminalView == null || terminalView.mEmulator == null) return;
+        if (terminalView == null || terminalView.mEmulator == null || !terminalView.isInputEnabled()) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)
@@ -486,6 +493,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             notifyOfSessionChange();
             termuxSessionListNotifyUpdated();
         }
+        setCurrentStoredSession();
         updateSessionsForegroundState(mActivity.isVisible());
         updateBackgroundColor();
     }
@@ -500,6 +508,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (notifyChange) {
             notifyOfSessionChange();
         }
+        setCurrentStoredSession();
         termuxSessionListNotifyUpdated();
         updateSessionsForegroundState(mActivity.isVisible());
         updateBackgroundColor();
@@ -701,10 +710,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // If a stored session is in the list of currently running sessions, then return it
             return stored;
         } else {
-            // Else return the last session currently running
+            // Else return the last input-enabled session, or last session if none accept input
             TermuxService service = mActivity.getTermuxService();
             if (service == null) return null;
 
+            List<TermuxSession> sessions = service.getTermuxSessions();
+            for (int i = sessions.size() - 1; i >= 0; i--) {
+                TerminalSession ts = sessions.get(i).getTerminalSession();
+                if (ts != null && ts.isInputEnabled()) {
+                    return ts;
+                }
+            }
             TermuxSession termuxSession = service.getLastTermuxSession();
             if (termuxSession != null)
                 return termuxSession.getTerminalSession();
@@ -995,7 +1011,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                     mLastItalic = finalItalic;
                     mLastBoldItalic = finalBoldItalic;
                     mLastThin = finalThin;
-                    for (TerminalView terminalView : mActivity.getAllVisibleTerminalViews()) {
+                    for (TerminalView terminalView : mActivity.getAllPooledTerminalViews()) {
                         terminalView.setTypefaces(finalRegular, finalBold, finalItalic, finalBoldItalic, finalThin);
                     }
                 });

@@ -5,6 +5,22 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::vte::ansi::Rgb;
 use parking_lot::Mutex;
 
+pub const MAX_TITLE_BYTES: usize = 4096;
+pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+pub const MAX_PTY_WRITES_BYTES: usize = 256 * 1024;
+
+#[inline]
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if s.len() <= max_bytes {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
 #[derive(Default, Debug)]
 pub struct AtomicEventFlags {
     pub screen_dirty: AtomicBool,
@@ -20,9 +36,23 @@ pub struct PendingEvents {
     pub title: Option<String>,
     pub current_title: String,
     pub clipboard_text: Option<String>,
-    pub pty_writes: Vec<Vec<u8>>,
+    pub pty_writes: Vec<u8>,
     pub cursor_blinking: Option<bool>,
     pub exit_status: Option<i32>,
+}
+
+impl PendingEvents {
+    /// Appends a terminal reply atomically up to `MAX_PTY_WRITES_BYTES`,
+    /// dropping oversized/overflowing replies rather than truncating mid-sequence.
+    #[inline]
+    pub fn push_pty_write(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.pty_writes.len().saturating_add(bytes.len()) <= MAX_PTY_WRITES_BYTES {
+            self.pty_writes.extend_from_slice(bytes);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -90,7 +120,11 @@ impl EventListener for TermuxEventProxy {
                 self.flags.bell_count.fetch_add(1, Ordering::Relaxed);
                 self.flags.urgent_dirty.store(true, Ordering::Release);
             },
-            Event::Title(title) => {
+            Event::Title(mut title) => {
+                if title.len() > MAX_TITLE_BYTES {
+                    let end = floor_char_boundary(&title, MAX_TITLE_BYTES);
+                    title.truncate(end);
+                }
                 let changed = {
                     let mut ev = self.events.lock();
                     if ev.current_title == title {
@@ -121,11 +155,13 @@ impl EventListener for TermuxEventProxy {
                 }
             },
             Event::ClipboardStore(_, text) => {
-                self.events.lock().clipboard_text = Some(text);
-                self.flags.urgent_dirty.store(true, Ordering::Release);
+                if text.len() <= MAX_CLIPBOARD_BYTES {
+                    self.events.lock().clipboard_text = Some(text);
+                    self.flags.urgent_dirty.store(true, Ordering::Release);
+                }
             },
             Event::PtyWrite(text) => {
-                self.events.lock().pty_writes.push(text.into_bytes());
+                self.events.lock().push_pty_write(text.as_bytes());
             },
             Event::ColorRequest(index, formatter) => {
                 let argb = {
@@ -138,13 +174,13 @@ impl EventListener for TermuxEventProxy {
                     b: (argb & 0xff) as u8,
                 };
                 let reply = formatter(rgb);
-                self.events.lock().pty_writes.push(reply.into_bytes());
+                self.events.lock().push_pty_write(reply.as_bytes());
             },
             Event::TextAreaSizeRequest(formatter) => {
                 let packed = self.window_size.load(Ordering::Relaxed);
                 let ws = Self::unpack_window_size(packed);
                 let reply = formatter(ws);
-                self.events.lock().pty_writes.push(reply.into_bytes());
+                self.events.lock().push_pty_write(reply.as_bytes());
             },
             Event::CursorBlinkingChange => {
                 self.flags.screen_dirty.store(true, Ordering::Release);
@@ -154,5 +190,26 @@ impl EventListener for TermuxEventProxy {
             Event::ChildExit(_) => {},
             Event::Exit => {},
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pending_events_pty_write_bounded_atomically() {
+        let mut ev = PendingEvents::default();
+        let big = vec![b'A'; MAX_PTY_WRITES_BYTES - 4];
+        ev.push_pty_write(&big);
+        assert_eq!(ev.pty_writes.len(), MAX_PTY_WRITES_BYTES - 4);
+
+        // 10-byte reply would exceed MAX_PTY_WRITES_BYTES -> dropped atomically, not truncated
+        ev.push_pty_write(b"\x1b[?2026;1$y");
+        assert_eq!(ev.pty_writes.len(), MAX_PTY_WRITES_BYTES - 4);
+
+        // 4-byte reply fits exact remaining capacity
+        ev.push_pty_write(b"1234");
+        assert_eq!(ev.pty_writes.len(), MAX_PTY_WRITES_BYTES);
     }
 }

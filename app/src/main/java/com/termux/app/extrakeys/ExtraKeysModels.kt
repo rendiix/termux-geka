@@ -282,8 +282,11 @@ object ExtraKeyCatalog {
         )
     }
 
+    private val templatesByCategory: Map<ExtraKeyCategory, List<PaletteKeyTemplate>> =
+        allTemplates.groupBy { it.category }
+
     fun templatesFor(category: ExtraKeyCategory): List<PaletteKeyTemplate> =
-        allTemplates.filter { it.category == category }
+        templatesByCategory[category].orEmpty()
 
     fun builderKeysFor(group: MacroBuilderKeyGroup): List<PaletteKeyTemplate> = when (group) {
         MacroBuilderKeyGroup.MODIFIERS -> templatesFor(ExtraKeyCategory.MODIFIERS)
@@ -302,15 +305,20 @@ val MACRO_MODIFIER_TOKENS: Set<String> = setOf(
 fun isModifierToken(token: String): Boolean {
     val trimmed = token.trim()
     if (trimmed.isEmpty()) return false
-    val upper = trimmed.uppercase()
+    val upper = trimmed.uppercase(java.util.Locale.ROOT)
     if (upper in MACRO_MODIFIER_TOKENS) return true
     val aliased = ExtraKeysConstants.CONTROL_CHARS_ALIASES[trimmed]
         ?: ExtraKeysConstants.CONTROL_CHARS_ALIASES[upper]
     return aliased != null && aliased in MACRO_MODIFIER_TOKENS
 }
 
-fun parseMacroTokens(raw: String): List<String> =
-    raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+private val MACRO_WHITESPACE_REGEX = Regex("\\s+")
+
+fun parseMacroTokens(raw: String): List<String> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return trimmed.split(MACRO_WHITESPACE_REGEX)
+}
 
 fun normalizeSpecValue(raw: String, isMacro: Boolean): String =
     if (isMacro) parseMacroTokens(raw).joinToString(" ") else raw.trim()

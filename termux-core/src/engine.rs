@@ -24,19 +24,15 @@ const ESU_SEQ: &[u8] = b"\x1b[?2026l";
 
 #[inline]
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
+    let (&first, rest) = needle.split_first()?;
     if haystack.len() < needle.len() {
         return None;
     }
-    let first = needle[0];
-    let limit = haystack.len() - needle.len();
+    let limit = haystack.len() - needle.len() + 1;
     let mut pos = 0;
-    while pos <= limit {
-        let rel = haystack[pos..=limit].iter().position(|&b| b == first)?;
+    while let Some(rel) = memchr::memchr(first, &haystack[pos..limit]) {
         let idx = pos + rel;
-        if haystack[idx..idx + needle.len()] == *needle {
+        if haystack[idx + 1..idx + needle.len()] == *rest {
             return Some(idx);
         }
         pos = idx + 1;
@@ -106,9 +102,8 @@ pub fn default_xterm_palette() -> [u32; 259] {
     c
 }
 
-pub struct TerminalEngine {
+pub struct EngineState {
     pub term: Term<TermuxEventProxy>,
-    parser: ansi::Processor,
     pub event_proxy: TermuxEventProxy,
     pub cols: usize,
     pub rows: usize,
@@ -132,16 +127,35 @@ pub struct TerminalEngine {
     pub base_palette: [u32; 259],
     pub merged_palette: [u32; 259],
     palette_shared: Arc<Mutex<[u32; 259]>>,
-    pub title: String,
     pub snapshot_version: u64,
     shared_snapshot_version: Option<Arc<AtomicU64>>,
     shared_sync_active: Option<Arc<AtomicBool>>,
     foreground: bool,
     pub(crate) combining_meta: Vec<(u32, u32, u32)>,
     pub(crate) combining_cps: Vec<u32>,
+    pub visible_placements_scratch: Vec<i32>,
     pub graphics: GraphicsStore,
+}
+
+pub struct TerminalEngine {
+    pub state: EngineState,
+    parser: ansi::Processor,
     stream_interceptor: StreamInterceptor,
-    reset_requested: bool,
+}
+
+impl std::ops::Deref for TerminalEngine {
+    type Target = EngineState;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl std::ops::DerefMut for TerminalEngine {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
 }
 
 impl TerminalEngine {
@@ -176,41 +190,42 @@ impl TerminalEngine {
         *palette_shared.lock() = base_palette;
 
         Self {
-            term,
+            state: EngineState {
+                term,
+                event_proxy,
+                cols,
+                rows,
+                cell_width,
+                cell_height,
+                reverse_video: false,
+                sync_update_since: None,
+                sync_frozen_snapshot: Vec::new(),
+                sync_frozen_len: 0,
+                sync_frozen_top_row: 0,
+                sync_buffer: Vec::new(),
+                auto_scroll_disabled: false,
+                scroll_counter: 0,
+                primary_scroll_total: 0,
+                scroll_region_top: 0,
+                scroll_region_bottom: rows,
+                cursor_blink_enabled: false,
+                cursor_blink_state: true,
+                default_cursor_shape,
+                transcript_rows,
+                base_palette,
+                merged_palette: base_palette,
+                palette_shared,
+                snapshot_version: 1,
+                shared_snapshot_version: None,
+                shared_sync_active: None,
+                foreground: true,
+                combining_meta: Vec::new(),
+                combining_cps: Vec::new(),
+                visible_placements_scratch: Vec::new(),
+                graphics: GraphicsStore::new(),
+            },
             parser: ansi::Processor::new(),
-            event_proxy,
-            cols,
-            rows,
-            cell_width,
-            cell_height,
-            reverse_video: false,
-            sync_update_since: None,
-            sync_frozen_snapshot: Vec::new(),
-            sync_frozen_len: 0,
-            sync_frozen_top_row: 0,
-            sync_buffer: Vec::new(),
-            auto_scroll_disabled: false,
-            scroll_counter: 0,
-            primary_scroll_total: 0,
-            scroll_region_top: 0,
-            scroll_region_bottom: rows,
-            cursor_blink_enabled: false,
-            cursor_blink_state: true,
-            default_cursor_shape,
-            transcript_rows,
-            base_palette,
-            merged_palette: base_palette,
-            palette_shared,
-            title: String::new(),
-            snapshot_version: 1,
-            shared_snapshot_version: None,
-            shared_sync_active: None,
-            foreground: true,
-            combining_meta: Vec::new(),
-            combining_cps: Vec::new(),
-            graphics: GraphicsStore::new(),
             stream_interceptor: StreamInterceptor::new(),
-            reset_requested: false,
         }
     }
 
@@ -219,22 +234,389 @@ impl TerminalEngine {
         snapshot_version: Arc<AtomicU64>,
         sync_active: Arc<AtomicBool>,
     ) {
-        snapshot_version.store(self.snapshot_version, Ordering::Release);
+        snapshot_version.store(self.state.snapshot_version, Ordering::Release);
         sync_active.store(self.is_sync_update_active(), Ordering::Release);
-        self.shared_snapshot_version = Some(snapshot_version);
-        self.shared_sync_active = Some(sync_active);
+        self.state.shared_snapshot_version = Some(snapshot_version);
+        self.state.shared_sync_active = Some(sync_active);
     }
 
     #[inline]
     pub fn set_foreground(&mut self, fg: bool) {
-        self.foreground = fg;
+        self.state.foreground = fg;
     }
 
     #[inline]
     fn update_shared_sync_active(&self) {
+        self.state
+            .update_shared_sync_active(self.parser.sync_timeout().pending_timeout());
+    }
+
+    pub fn set_cursor_style_code(&mut self, style_code: i32, clear_override: bool) -> i32 {
+        self.state.set_cursor_style_code(style_code, clear_override)
+    }
+
+    pub fn set_transcript_rows(&mut self, transcript_rows: usize) {
+        self.state.set_transcript_rows(transcript_rows);
+    }
+
+    #[inline]
+    pub fn bump_snapshot_version(&mut self) {
+        self.state.bump_snapshot_version();
+    }
+
+    #[inline]
+    pub fn set_cursor_blinking_enabled(&mut self, enabled: bool) {
+        self.state.set_cursor_blinking_enabled(enabled);
+    }
+
+    #[inline]
+    pub fn set_cursor_blink_state(&mut self, visible: bool) {
+        self.state.set_cursor_blink_state(visible);
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub fn set_auto_scroll_disabled(&mut self, disabled: bool) {
+        self.state.set_auto_scroll_disabled(disabled);
+    }
+
+    #[inline]
+    pub fn toggle_auto_scroll_disabled(&mut self) -> bool {
+        self.state.toggle_auto_scroll_disabled()
+    }
+
+    #[inline]
+    pub fn clear_scroll_counter(&mut self) {
+        self.state.scroll_counter = 0;
+    }
+
+    #[inline]
+    pub fn viewport_abs_top(&self) -> i64 {
+        self.state.viewport_abs_top()
+    }
+
+    fn feed_unsynced(&mut self, bytes: &[u8]) -> bool {
+        if bytes.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let state = &mut self.state;
+        let parser = &mut self.parser;
+        let interceptor = &mut self.stream_interceptor;
+
+        interceptor.feed(bytes, |act| match act {
+            StreamAction::PassThrough(slice) => {
+                let mut handler = TermHandler { engine: state };
+                parser.advance(&mut handler, slice);
+                changed = true;
+            }
+            StreamAction::KittyApc(data) => {
+                let env = state.placement_env();
+                let res = handle_kitty_apc(&mut state.graphics, &data, env);
+                changed |= res.mutated;
+                state.apply_graphics_result(res);
+            }
+            StreamAction::KittyApcSlice(slice) => {
+                let env = state.placement_env();
+                let res = handle_kitty_apc(&mut state.graphics, slice, env);
+                changed |= res.mutated;
+                state.apply_graphics_result(res);
+            }
+            StreamAction::SixelDcs { params, data } => {
+                let env = state.placement_env();
+                let res = handle_sixel_dcs(&mut state.graphics, &params, &data, env);
+                changed |= res.mutated;
+                state.apply_graphics_result(res);
+            }
+            StreamAction::ITermOsc(data) => {
+                let env = state.placement_env();
+                let res = handle_iterm_osc(&mut state.graphics, &data, env);
+                changed |= res.mutated;
+                state.apply_graphics_result(res);
+            }
+            StreamAction::QueryCellSize => {
+                let reply = format!(
+                    "\x1b[6;{};{}t",
+                    state.cell_height.max(1),
+                    state.cell_width.max(1)
+                );
+                state
+                    .event_proxy
+                    .events
+                    .lock()
+                    .push_pty_write(reply.as_bytes());
+            }
+            StreamAction::QuerySixelGraphics { item, action, value } => {
+                let reply = match (item, action) {
+                    (1, 1 | 2) => "\x1b[?1;0;1024S".to_string(),
+                    (2, 1 | 2) => {
+                        let w = (state.cols * state.cell_width.max(1) as usize)
+                            .clamp(64, crate::graphics::MAX_IMAGE_DIM as usize);
+                        let h = (state.rows * state.cell_height.max(1) as usize)
+                            .clamp(64, crate::graphics::MAX_IMAGE_DIM as usize);
+                        format!("\x1b[?2;0;{w};{h}S")
+                    }
+                    _ => {
+                        let _ = value;
+                        format!("\x1b[?{item};3;0S")
+                    }
+                };
+                state
+                    .event_proxy
+                    .events
+                    .lock()
+                    .push_pty_write(reply.as_bytes());
+            }
+        });
+        changed
+    }
+
+    #[inline]
+    fn drain_parser_sync_if_pending(&mut self) {
+        if self.parser.sync_timeout().pending_timeout() {
+            let mut handler = TermHandler {
+                engine: &mut self.state,
+            };
+            self.parser.stop_sync(&mut handler);
+            self.state.sync_update_since = None;
+            self.state.sync_frozen_len = 0;
+            self.update_shared_sync_active();
+        }
+    }
+
+    #[inline]
+    pub fn force_end_sync_update(&mut self) -> bool {
+        let was_active = self.state.sync_update_since.is_some()
+            || !self.state.sync_buffer.is_empty()
+            || self.parser.sync_timeout().pending_timeout();
+        if !was_active {
+            return false;
+        }
+        self.state.sync_update_since = None;
+        self.state.sync_frozen_len = 0;
+        let buffered = std::mem::take(&mut self.state.sync_buffer);
+        if !buffered.is_empty() {
+            self.feed_unsynced(&buffered);
+        }
+        self.drain_parser_sync_if_pending();
+        self.state.sync_update_since = None;
+        self.state.sync_frozen_len = 0;
+        self.update_shared_sync_active();
+        self.bump_snapshot_version();
+        self.state.event_proxy.mark_screen_dirty();
+        true
+    }
+
+    #[inline]
+    pub fn expire_sync_update_if_needed(&mut self) -> bool {
+        if self.state.sync_update_since.is_some() && !self.is_sync_update_active() {
+            return self.force_end_sync_update();
+        }
+        false
+    }
+
+    pub fn process_bytes(&mut self, bytes: &[u8]) {
+        let _ = self.process_bytes_visible_change(bytes);
+    }
+
+    pub fn process_bytes_visible_change(&mut self, bytes: &[u8]) -> bool {
+        let mut visible_change = self.expire_sync_update_if_needed();
+        if bytes.is_empty() {
+            return visible_change;
+        }
+
+        // Fallback if vte itself entered sync mode via split BSU sequence.
+        if self.parser.sync_timeout().pending_timeout() {
+            let prev_vte_deadline = self.parser.sync_timeout().sync_timeout();
+            let prev_sync_len = self.parser.sync_bytes_count();
+            let _ = self.feed_unsynced(bytes);
+            let new_vte_deadline = self.parser.sync_timeout().sync_timeout();
+            let new_sync_len = self.parser.sync_bytes_count();
+            if new_vte_deadline.is_none() {
+                self.state.sync_update_since = None;
+                self.state.sync_frozen_len = 0;
+                self.update_shared_sync_active();
+                self.bump_snapshot_version();
+                self.state.event_proxy.mark_screen_dirty();
+                return true;
+            }
+            if new_sync_len < prev_sync_len.saturating_add(bytes.len()) {
+                if self.state.foreground {
+                    self.state.capture_sync_snapshot();
+                } else {
+                    self.state.sync_frozen_len = 0;
+                }
+                self.state.sync_update_since = Some(Instant::now());
+                self.update_shared_sync_active();
+                self.bump_snapshot_version();
+                self.state.event_proxy.mark_screen_dirty();
+                return true;
+            }
+            if new_vte_deadline != prev_vte_deadline {
+                self.state.sync_update_since = Some(Instant::now());
+                self.update_shared_sync_active();
+            }
+            return visible_change;
+        }
+
+        let mut remaining = bytes;
+
+        while !remaining.is_empty() {
+            if self.state.sync_update_since.is_some() {
+                let prev_len = self.state.sync_buffer.len();
+                self.state.sync_buffer.extend_from_slice(remaining);
+                remaining = &[];
+
+                let search_start = prev_len.saturating_sub(ESU_SEQ.len() - 1);
+                if let Some(rel_pos) = find_subslice(&self.state.sync_buffer[search_start..], ESU_SEQ) {
+                    let esu_pos = search_start + rel_pos;
+                    let tail_start = esu_pos + ESU_SEQ.len();
+                    let mut full_buf = std::mem::take(&mut self.state.sync_buffer);
+                    self.state.sync_update_since = None;
+                    self.state.sync_frozen_len = 0;
+                    self.update_shared_sync_active();
+                    self.feed_unsynced(&full_buf[..esu_pos]);
+                    self.drain_parser_sync_if_pending();
+                    self.bump_snapshot_version();
+                    self.state.event_proxy.mark_screen_dirty();
+                    visible_change = true;
+
+                    let tail = &full_buf[tail_start..];
+                    if !tail.is_empty() {
+                        // Process tail after ESU (which may contain another BSU).
+                        let mut tail_slice = tail;
+                        while !tail_slice.is_empty() {
+                            if let Some(bsu_pos) = find_subslice(tail_slice, BSU_SEQ) {
+                                if bsu_pos > 0 {
+                                    self.feed_unsynced(&tail_slice[..bsu_pos]);
+                                    self.bump_snapshot_version();
+                                    self.state.event_proxy.mark_screen_dirty();
+                                }
+                                let after_bsu = &tail_slice[bsu_pos + BSU_SEQ.len()..];
+                                if let Some(next_esu) = find_subslice(after_bsu, ESU_SEQ) {
+                                    self.state.sync_update_since = None;
+                                    self.state.sync_frozen_len = 0;
+                                    self.update_shared_sync_active();
+                                    self.feed_unsynced(&after_bsu[..next_esu]);
+                                    self.drain_parser_sync_if_pending();
+                                    self.bump_snapshot_version();
+                                    self.state.event_proxy.mark_screen_dirty();
+                                    tail_slice = &after_bsu[next_esu + ESU_SEQ.len()..];
+                                } else {
+                                    // `self.term` still holds the committed frame untouched while buffering BSU.
+                                    self.state.sync_frozen_len = 0;
+                                    self.state.sync_update_since = Some(Instant::now());
+                                    self.update_shared_sync_active();
+                                    self.state.sync_buffer.extend_from_slice(after_bsu);
+                                    if self.state.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
+                                        self.force_end_sync_update();
+                                    }
+                                    tail_slice = &[];
+                                }
+                            } else {
+                                self.feed_unsynced(tail_slice);
+                                self.bump_snapshot_version();
+                                self.state.event_proxy.mark_screen_dirty();
+                                tail_slice = &[];
+                            }
+                        }
+                    }
+                    if self.state.sync_buffer.is_empty() && self.state.sync_buffer.capacity() == 0 {
+                        full_buf.clear();
+                        self.state.sync_buffer = full_buf;
+                    }
+                } else if self.state.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
+                    self.force_end_sync_update();
+                    visible_change = true;
+                }
+            } else if let Some(bsu_pos) = find_subslice(remaining, BSU_SEQ) {
+                if bsu_pos > 0 {
+                    visible_change |= self.feed_unsynced(&remaining[..bsu_pos]);
+                }
+                let after_bsu = &remaining[bsu_pos + BSU_SEQ.len()..];
+                if let Some(esu_pos) = find_subslice(after_bsu, ESU_SEQ) {
+                    // Complete BSU..ESU frame in the same chunk: feed inner slice directly
+                    // without serializing an expensive throwaway frozen snapshot.
+                    let _ = self.feed_unsynced(&after_bsu[..esu_pos]);
+                    self.drain_parser_sync_if_pending();
+                    self.bump_snapshot_version();
+                    self.state.event_proxy.mark_screen_dirty();
+                    visible_change = true;
+                    remaining = &after_bsu[esu_pos + ESU_SEQ.len()..];
+                } else {
+                    // `self.term` stays untouched until ESU arrives; skip eager frozen snapshot & dirty bump.
+                    self.state.sync_frozen_len = 0;
+                    self.state.sync_update_since = Some(Instant::now());
+                    self.update_shared_sync_active();
+                    remaining = after_bsu;
+                }
+            } else {
+                if self.feed_unsynced(remaining) {
+                    self.bump_snapshot_version();
+                    self.state.event_proxy.mark_screen_dirty();
+                    visible_change = true;
+                }
+                remaining = &[];
+            }
+        }
+
+        visible_change
+    }
+
+    pub fn resize(&mut self, cols: usize, rows: usize, cell_width: u16, cell_height: u16) {
+        let cols = cols.max(2);
+        let rows = rows.max(1);
+        let size_changed = cols != self.state.cols || rows != self.state.rows;
+        self.state.cols = cols;
+        self.state.rows = rows;
+        self.state.cell_width = cell_width;
+        self.state.cell_height = cell_height;
+        self.state.event_proxy.window_size.store(
+            TermuxEventProxy::pack_window_size(
+                cols.min(u16::MAX as usize) as u16,
+                rows.min(u16::MAX as usize) as u16,
+                cell_width,
+                cell_height,
+            ),
+            Ordering::Relaxed,
+        );
+        if size_changed {
+            self.force_end_sync_update();
+            if self.state.sync_buffer.capacity() > 65_536 {
+                self.state.sync_buffer.shrink_to(65_536);
+            }
+            let old_hist = self.state.term.grid().history_size();
+            let was_alt = self.is_alt_screen();
+            self.state.term.resize(TerminalSize {
+                cols,
+                screen_lines: rows,
+            });
+            if !was_alt {
+                let new_hist = self.state.term.grid().history_size();
+                let delta = new_hist as i64 - old_hist as i64;
+                if delta != 0 {
+                    self.state.primary_scroll_total = self.state.primary_scroll_total.saturating_add(delta);
+                }
+            }
+            self.state.scroll_region_top = 0;
+            self.state.scroll_region_bottom = rows;
+            self.bump_snapshot_version();
+            self.state.event_proxy.mark_screen_dirty();
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.parser = ansi::Processor::new();
+        self.stream_interceptor.reset();
+        self.state.reset_state_inner(false);
+    }
+}
+
+impl EngineState {
+    #[inline]
+    fn update_shared_sync_active(&self, parser_sync_pending: bool) {
         if let Some(ref flag) = self.shared_sync_active {
-            let active = self.sync_update_since.is_some()
-                || self.parser.sync_timeout().pending_timeout();
+            let active = self.sync_update_since.is_some() || parser_sync_pending;
             flag.store(active, Ordering::Release);
         }
     }
@@ -249,12 +631,12 @@ impl TerminalEngine {
             },
             ..Config::default()
         };
-        // Term::set_options emits Event::Title/ResetTitle and marks urgent_dirty; preserve existing state.
+        // Term::set_options emits Event::Title/ResetTitle and marks metadata_dirty; preserve existing state.
         let (prev_title, prev_current_title) = {
             let ev = self.event_proxy.events.lock();
             (ev.title.clone(), ev.current_title.clone())
         };
-        let prev_urgent = self.event_proxy.flags.urgent_dirty.load(Ordering::Acquire);
+        let prev_metadata = self.event_proxy.flags.metadata_dirty.load(Ordering::Acquire);
         self.term.set_options(config);
         {
             let mut ev = self.event_proxy.events.lock();
@@ -263,8 +645,8 @@ impl TerminalEngine {
         }
         self.event_proxy
             .flags
-            .urgent_dirty
-            .store(prev_urgent, Ordering::Release);
+            .metadata_dirty
+            .store(prev_metadata, Ordering::Release);
     }
 
     pub fn set_cursor_style_code(&mut self, style_code: i32, clear_override: bool) -> i32 {
@@ -341,14 +723,6 @@ impl TerminalEngine {
     }
 
     #[inline]
-    pub fn clear_scroll_counter(&mut self) {
-        if self.scroll_counter != 0 {
-            self.scroll_counter = 0;
-            self.bump_snapshot_version();
-        }
-    }
-
-    #[inline]
     pub fn viewport_abs_top(&self) -> i64 {
         if self.is_alt_screen() {
             0
@@ -379,7 +753,11 @@ impl TerminalEngine {
     fn placement_env(&self) -> PlacementEnv {
         PlacementEnv {
             is_alt_screen: self.is_alt_screen(),
-            viewport_abs_top: self.viewport_abs_top(),
+            active_screen_abs_top: if self.is_alt_screen() {
+                0
+            } else {
+                self.primary_scroll_total
+            },
             cursor_abs_row: self.cursor_abs_row(),
             cursor_col: self.cursor_col(),
             screen_cols: self.cols as i32,
@@ -391,7 +769,7 @@ impl TerminalEngine {
 
     fn apply_graphics_result(&mut self, res: GraphicsActionResult) {
         if let Some(reply) = res.reply {
-            self.event_proxy.events.lock().pty_writes.push(reply);
+            self.event_proxy.events.lock().push_pty_write(&reply);
         }
         if let Some((start_col, cols, rows, move_to_next_line)) = res.advance_cursor {
             self.advance_cursor_for_image(start_col, cols, rows, move_to_next_line);
@@ -433,329 +811,7 @@ impl TerminalEngine {
         }
     }
 
-    fn feed_unsynced(&mut self, bytes: &[u8]) -> bool {
-        if bytes.is_empty() {
-            return false;
-        }
-        let mut changed = false;
-        self.reset_requested = false;
-        let mut interceptor = std::mem::take(&mut self.stream_interceptor);
-        let mut parser = std::mem::take(&mut self.parser);
-
-        interceptor.feed(bytes, |act| match act {
-            StreamAction::PassThrough(slice) => {
-                let mut handler = TermHandler { engine: self };
-                parser.advance(&mut handler, slice);
-                changed = true;
-            }
-            StreamAction::KittyApc(data) => {
-                self.parser = std::mem::take(&mut parser);
-                let env = self.placement_env();
-                let res = handle_kitty_apc(&mut self.graphics, &data, env);
-                changed |= res.mutated;
-                self.apply_graphics_result(res);
-                parser = std::mem::take(&mut self.parser);
-            }
-            StreamAction::KittyApcSlice(slice) => {
-                self.parser = std::mem::take(&mut parser);
-                let env = self.placement_env();
-                let res = handle_kitty_apc(&mut self.graphics, slice, env);
-                changed |= res.mutated;
-                self.apply_graphics_result(res);
-                parser = std::mem::take(&mut self.parser);
-            }
-            StreamAction::SixelDcs { params, data } => {
-                self.parser = std::mem::take(&mut parser);
-                let env = self.placement_env();
-                let res = handle_sixel_dcs(&mut self.graphics, &params, &data, env);
-                changed |= res.mutated;
-                self.apply_graphics_result(res);
-                parser = std::mem::take(&mut self.parser);
-            }
-            StreamAction::ITermOsc(data) => {
-                self.parser = std::mem::take(&mut parser);
-                let env = self.placement_env();
-                let res = handle_iterm_osc(&mut self.graphics, &data, env);
-                changed |= res.mutated;
-                self.apply_graphics_result(res);
-                parser = std::mem::take(&mut self.parser);
-            }
-            StreamAction::QueryCellSize => {
-                let reply = format!(
-                    "\x1b[6;{};{}t",
-                    self.cell_height.max(1),
-                    self.cell_width.max(1)
-                );
-                self.event_proxy
-                    .events
-                    .lock()
-                    .pty_writes
-                    .push(reply.into_bytes());
-            }
-            StreamAction::QuerySixelGraphics { item, action, value } => {
-                let reply = match (item, action) {
-                    (1, 1 | 2) => "\x1b[?1;0;1024S".to_string(),
-                    (2, 1 | 2) => {
-                        let w = (self.cols * self.cell_width.max(1) as usize)
-                            .clamp(64, crate::graphics::MAX_IMAGE_DIM as usize);
-                        let h = (self.rows * self.cell_height.max(1) as usize)
-                            .clamp(64, crate::graphics::MAX_IMAGE_DIM as usize);
-                        format!("\x1b[?2;0;{w};{h}S")
-                    }
-                    _ => {
-                        let _ = value;
-                        format!("\x1b[?{item};3;0S")
-                    }
-                };
-                self.event_proxy
-                    .events
-                    .lock()
-                    .pty_writes
-                    .push(reply.into_bytes());
-            }
-        });
-        if self.reset_requested {
-            // RIS (\x1bc) called self.reset() mid-advance; keep the freshly reset parser/interceptor.
-            self.reset_requested = false;
-        } else {
-            self.parser = parser;
-            self.stream_interceptor = interceptor;
-        }
-        changed
-    }
-
-    #[inline]
-    pub fn force_end_sync_update(&mut self) -> bool {
-        let was_active = self.sync_update_since.is_some()
-            || !self.sync_buffer.is_empty()
-            || self.parser.sync_timeout().pending_timeout();
-        if !was_active {
-            return false;
-        }
-        self.sync_update_since = None;
-        self.sync_frozen_len = 0;
-        let buffered = std::mem::take(&mut self.sync_buffer);
-        if !buffered.is_empty() {
-            self.feed_unsynced(&buffered);
-        }
-        if self.parser.sync_timeout().pending_timeout() {
-            let mut parser = std::mem::take(&mut self.parser);
-            let mut handler = TermHandler { engine: self };
-            parser.stop_sync(&mut handler);
-            self.parser = parser;
-        }
-        self.sync_update_since = None;
-        self.sync_frozen_len = 0;
-        self.update_shared_sync_active();
-        self.bump_snapshot_version();
-        self.event_proxy.mark_screen_dirty();
-        true
-    }
-
-    #[inline]
-    pub fn expire_sync_update_if_needed(&mut self) -> bool {
-        if self.sync_update_since.is_some() && !self.is_sync_update_active() {
-            return self.force_end_sync_update();
-        }
-        false
-    }
-
-    pub fn process_bytes(&mut self, bytes: &[u8]) {
-        let _ = self.process_bytes_visible_change(bytes);
-    }
-
-    pub fn process_bytes_visible_change(&mut self, bytes: &[u8]) -> bool {
-        self.expire_sync_update_if_needed();
-        if bytes.is_empty() {
-            return false;
-        }
-
-        // Fallback if vte itself entered sync mode via split BSU sequence.
-        if self.parser.sync_timeout().pending_timeout() {
-            let prev_vte_deadline = self.parser.sync_timeout().sync_timeout();
-            let prev_sync_len = self.parser.sync_bytes_count();
-            let _ = self.feed_unsynced(bytes);
-            let new_vte_deadline = self.parser.sync_timeout().sync_timeout();
-            let new_sync_len = self.parser.sync_bytes_count();
-            if new_vte_deadline.is_none() {
-                self.sync_update_since = None;
-                self.sync_frozen_len = 0;
-                self.update_shared_sync_active();
-                self.bump_snapshot_version();
-                self.event_proxy.mark_screen_dirty();
-                return true;
-            }
-            if new_sync_len < prev_sync_len.saturating_add(bytes.len()) {
-                if self.foreground {
-                    self.capture_sync_snapshot();
-                } else {
-                    self.sync_frozen_len = 0;
-                }
-                self.sync_update_since = Some(Instant::now());
-                self.update_shared_sync_active();
-                self.bump_snapshot_version();
-                self.event_proxy.mark_screen_dirty();
-                return true;
-            }
-            if new_vte_deadline != prev_vte_deadline {
-                self.sync_update_since = Some(Instant::now());
-                self.update_shared_sync_active();
-            }
-            return false;
-        }
-
-        let mut remaining = bytes;
-        let mut visible_change = false;
-
-        while !remaining.is_empty() {
-            if self.sync_update_since.is_some() {
-                let prev_len = self.sync_buffer.len();
-                self.sync_buffer.extend_from_slice(remaining);
-                remaining = &[];
-
-                let search_start = prev_len.saturating_sub(ESU_SEQ.len() - 1);
-                if let Some(rel_pos) = find_subslice(&self.sync_buffer[search_start..], ESU_SEQ) {
-                    let esu_pos = search_start + rel_pos;
-                    let tail_start = esu_pos + ESU_SEQ.len();
-                    let full_buf = std::mem::take(&mut self.sync_buffer);
-                    self.sync_update_since = None;
-                    self.sync_frozen_len = 0;
-                    self.update_shared_sync_active();
-                    self.feed_unsynced(&full_buf[..esu_pos]);
-                    self.bump_snapshot_version();
-                    self.event_proxy.mark_screen_dirty();
-                    visible_change = true;
-
-                    let tail = &full_buf[tail_start..];
-                    if !tail.is_empty() {
-                        // Process tail after ESU (which may contain another BSU).
-                        let mut tail_slice = tail;
-                        while !tail_slice.is_empty() {
-                            if let Some(bsu_pos) = find_subslice(tail_slice, BSU_SEQ) {
-                                if bsu_pos > 0 {
-                                    self.feed_unsynced(&tail_slice[..bsu_pos]);
-                                    self.bump_snapshot_version();
-                                    self.event_proxy.mark_screen_dirty();
-                                }
-                                let after_bsu = &tail_slice[bsu_pos + BSU_SEQ.len()..];
-                                if let Some(next_esu) = find_subslice(after_bsu, ESU_SEQ) {
-                                    self.sync_update_since = None;
-                                    self.sync_frozen_len = 0;
-                                    self.update_shared_sync_active();
-                                    self.feed_unsynced(&after_bsu[..next_esu]);
-                                    self.bump_snapshot_version();
-                                    self.event_proxy.mark_screen_dirty();
-                                    tail_slice = &after_bsu[next_esu + ESU_SEQ.len()..];
-                                } else {
-                                    if self.foreground {
-                                        self.capture_sync_snapshot();
-                                    } else {
-                                        self.sync_frozen_len = 0;
-                                    }
-                                    self.sync_update_since = Some(Instant::now());
-                                    self.update_shared_sync_active();
-                                    self.sync_buffer.extend_from_slice(after_bsu);
-                                    if self.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
-                                        self.force_end_sync_update();
-                                    }
-                                    tail_slice = &[];
-                                }
-                            } else {
-                                self.feed_unsynced(tail_slice);
-                                self.bump_snapshot_version();
-                                self.event_proxy.mark_screen_dirty();
-                                tail_slice = &[];
-                            }
-                        }
-                    }
-                } else if self.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
-                    self.force_end_sync_update();
-                    visible_change = true;
-                }
-            } else if let Some(bsu_pos) = find_subslice(remaining, BSU_SEQ) {
-                if bsu_pos > 0 {
-                    visible_change |= self.feed_unsynced(&remaining[..bsu_pos]);
-                }
-                let after_bsu = &remaining[bsu_pos + BSU_SEQ.len()..];
-                if let Some(esu_pos) = find_subslice(after_bsu, ESU_SEQ) {
-                    // Complete BSU..ESU frame in the same chunk: feed inner slice directly
-                    // without serializing an expensive throwaway frozen snapshot.
-                    let _ = self.feed_unsynced(&after_bsu[..esu_pos]);
-                    self.bump_snapshot_version();
-                    self.event_proxy.mark_screen_dirty();
-                    visible_change = true;
-                    remaining = &after_bsu[esu_pos + ESU_SEQ.len()..];
-                } else {
-                    if self.foreground {
-                        self.capture_sync_snapshot();
-                    } else {
-                        self.sync_frozen_len = 0;
-                    }
-                    self.sync_update_since = Some(Instant::now());
-                    self.update_shared_sync_active();
-                    self.bump_snapshot_version();
-                    self.event_proxy.mark_screen_dirty();
-                    remaining = after_bsu;
-                }
-            } else {
-                if self.feed_unsynced(remaining) {
-                    self.bump_snapshot_version();
-                    self.event_proxy.mark_screen_dirty();
-                    visible_change = true;
-                }
-                remaining = &[];
-            }
-        }
-
-        visible_change
-    }
-
-    pub fn resize(&mut self, cols: usize, rows: usize, cell_width: u16, cell_height: u16) {
-        let cols = cols.max(2);
-        let rows = rows.max(1);
-        let size_changed = cols != self.cols || rows != self.rows;
-        self.cols = cols;
-        self.rows = rows;
-        self.cell_width = cell_width;
-        self.cell_height = cell_height;
-        self.event_proxy.window_size.store(
-            TermuxEventProxy::pack_window_size(
-                cols.min(u16::MAX as usize) as u16,
-                rows.min(u16::MAX as usize) as u16,
-                cell_width,
-                cell_height,
-            ),
-            Ordering::Relaxed,
-        );
-        if size_changed {
-            self.force_end_sync_update();
-            if self.sync_buffer.capacity() > 65_536 {
-                self.sync_buffer.shrink_to(65_536);
-            }
-            let old_hist = self.term.grid().history_size();
-            let was_alt = self.is_alt_screen();
-            self.term.resize(TerminalSize {
-                cols,
-                screen_lines: rows,
-            });
-            if !was_alt {
-                let new_hist = self.term.grid().history_size();
-                let delta = new_hist as i64 - old_hist as i64;
-                if delta != 0 {
-                    self.primary_scroll_total = self.primary_scroll_total.saturating_add(delta);
-                }
-            }
-            self.scroll_region_top = 0;
-            self.scroll_region_bottom = rows;
-            self.bump_snapshot_version();
-            self.event_proxy.mark_screen_dirty();
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.reset_requested = true;
-        self.parser = ansi::Processor::new();
-        self.stream_interceptor.reset();
+    fn reset_state_inner(&mut self, parser_sync_pending: bool) {
         self.sync_buffer.clear();
         if self.sync_buffer.capacity() > 65_536 {
             self.sync_buffer.shrink_to(65_536);
@@ -769,13 +825,12 @@ impl TerminalEngine {
         self.sync_frozen_snapshot.clear();
         self.sync_frozen_snapshot.shrink_to(0);
         self.sync_frozen_len = 0;
-        self.update_shared_sync_active();
+        self.update_shared_sync_active(parser_sync_pending);
         self.scroll_counter = 0;
         self.primary_scroll_total = 0;
         self.graphics.clear_all();
         self.scroll_region_top = 0;
         self.scroll_region_bottom = self.rows;
-        self.title.clear();
         {
             let mut ev = self.event_proxy.events.lock();
             if !ev.current_title.is_empty() {
@@ -802,6 +857,8 @@ impl TerminalEngine {
         if aggressive {
             self.combining_meta.clear();
             self.combining_meta.shrink_to(0);
+            self.visible_placements_scratch.clear();
+            self.visible_placements_scratch.shrink_to(0);
             self.combining_cps.clear();
             self.combining_cps.shrink_to(0);
             if self.sync_buffer.is_empty() && self.sync_buffer.capacity() > 0 {
@@ -920,11 +977,11 @@ impl TerminalEngine {
         if buf.len() < min_bytes {
             buf.resize(min_bytes, 0);
         }
-        let written = match crate::snapshot::write_live_viewport_snapshot(self, &mut buf) {
+        let written = match crate::snapshot::write_live_viewport_snapshot_state(self, &mut buf) {
             Ok(w) => w,
             Err(needed) => {
                 buf.resize(needed, 0);
-                crate::snapshot::write_live_viewport_snapshot(self, &mut buf).unwrap_or(0)
+                crate::snapshot::write_live_viewport_snapshot_state(self, &mut buf).unwrap_or(0)
             },
         };
         self.sync_frozen_snapshot = buf;
@@ -1139,7 +1196,7 @@ impl TerminalEngine {
 }
 
 struct TermHandler<'a> {
-    engine: &'a mut TerminalEngine,
+    engine: &'a mut EngineState,
 }
 
 impl<'a> TermHandler<'a> {
@@ -1240,8 +1297,7 @@ impl<'a> Handler for TermHandler<'a> {
                 .event_proxy
                 .events
                 .lock()
-                .pty_writes
-                .push(b"\x1b[?62;4;22c".to_vec());
+                .push_pty_write(b"\x1b[?62;4;22c");
         } else {
             self.engine.term.identify_terminal(intermediate);
         }
@@ -1322,9 +1378,16 @@ impl<'a> Handler for TermHandler<'a> {
             && self.engine.scroll_region_bottom == self.engine.rows
             && !self.engine.term.mode().contains(TermMode::ALT_SCREEN);
         let offset_before = self.engine.term.grid().display_offset();
+        let region_rows = self
+            .engine
+            .scroll_region_bottom
+            .saturating_sub(self.engine.scroll_region_top)
+            .max(1);
+        let effective_lines = lines.min(region_rows);
         self.engine.term.scroll_up(lines);
         if count_scroll {
-            self.engine.note_scrolled_lines_after(lines, offset_before);
+            self.engine
+                .note_scrolled_lines_after(effective_lines, offset_before);
         }
     }
 
@@ -1440,7 +1503,7 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn reset_state(&mut self) {
-        self.engine.reset();
+        self.engine.reset_state_inner(false);
     }
 
     fn reverse_index(&mut self) {
@@ -1486,10 +1549,11 @@ impl<'a> Handler for TermHandler<'a> {
     fn set_private_mode(&mut self, mode: PrivateMode) {
         match mode {
             PrivateMode::Named(NamedPrivateMode::SyncUpdate) => {
-                if !self.engine.is_sync_update_active() {
+                if !self.engine.is_sync_update_active() && self.engine.foreground {
                     self.engine.capture_sync_snapshot();
                 }
                 self.engine.sync_update_since = Some(Instant::now());
+                self.engine.update_shared_sync_active(true);
             },
             PrivateMode::Unknown(5) => {
                 self.engine.reverse_video = true;
@@ -1519,6 +1583,7 @@ impl<'a> Handler for TermHandler<'a> {
             PrivateMode::Named(NamedPrivateMode::SyncUpdate) => {
                 self.engine.sync_update_since = None;
                 self.engine.sync_frozen_len = 0;
+                self.engine.update_shared_sync_active(false);
                 self.engine.event_proxy.mark_screen_dirty();
             },
             PrivateMode::Unknown(5) => {
@@ -1547,7 +1612,11 @@ impl<'a> Handler for TermHandler<'a> {
     fn report_private_mode(&mut self, mode: PrivateMode) {
         match mode {
             PrivateMode::Named(NamedPrivateMode::SyncUpdate) => {
-                self.engine.expire_sync_update_if_needed();
+                if self.engine.sync_update_since.is_some() && !self.engine.is_sync_update_active() {
+                    self.engine.sync_update_since = None;
+                    self.engine.sync_frozen_len = 0;
+                    self.engine.update_shared_sync_active(false);
+                }
                 let state = if self.engine.is_sync_update_active() {
                     1
                 } else {
@@ -1557,8 +1626,7 @@ impl<'a> Handler for TermHandler<'a> {
                     .event_proxy
                     .events
                     .lock()
-                    .pty_writes
-                    .push(format!("\x1b[?2026;{state}$y").into_bytes());
+                    .push_pty_write(format!("\x1b[?2026;{state}$y").as_bytes());
             },
             PrivateMode::Unknown(5) => {
                 let state = if self.engine.reverse_video { 1 } else { 2 };
@@ -1566,8 +1634,7 @@ impl<'a> Handler for TermHandler<'a> {
                     .event_proxy
                     .events
                     .lock()
-                    .pty_writes
-                    .push(format!("\x1b[?5;{state}$y").into_bytes());
+                    .push_pty_write(format!("\x1b[?5;{state}$y").as_bytes());
             },
             other => self.engine.term.report_private_mode(other),
         }
@@ -1622,7 +1689,6 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn set_title(&mut self, title: Option<String>) {
-        self.engine.title = title.clone().unwrap_or_default();
         self.engine.term.set_title(title);
     }
 
@@ -1805,7 +1871,7 @@ pub(crate) mod tests {
         use crate::selection::get_screen_line_text;
         let mut engine = make_test_engine(40, 5);
         engine.process_bytes(b"\x1b[?2026$p");
-        let reply_off = engine.event_proxy.events.lock().pty_writes.pop().unwrap();
+        let reply_off = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
         assert_eq!(reply_off, b"\x1b[?2026;2$y");
 
         // Begin sync update with buffered content and no ESU
@@ -1815,10 +1881,12 @@ pub(crate) mod tests {
 
         // Direct DECRQM report while sync update is active
         {
-            let mut handler = TermHandler { engine: &mut engine };
+            let mut handler = TermHandler {
+                engine: &mut engine.state,
+            };
             handler.report_private_mode(PrivateMode::Named(NamedPrivateMode::SyncUpdate));
         }
-        let reply_on = engine.event_proxy.events.lock().pty_writes.pop().unwrap();
+        let reply_on = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
         assert_eq!(reply_on, b"\x1b[?2026;1$y");
 
         // Simulate expired sync update (> SYNC_UPDATE_TIMEOUT_MS): must flush sync buffer
@@ -1828,7 +1896,7 @@ pub(crate) mod tests {
         assert_eq!(get_screen_line_text(&engine, 0), "HelloSync");
 
         engine.process_bytes(b"\x1b[?2026$p");
-        let reply_expired = engine.event_proxy.events.lock().pty_writes.pop().unwrap();
+        let reply_expired = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
         assert_eq!(reply_expired, b"\x1b[?2026;2$y");
 
         // Resize while sync update is active must also clear sync buffer state
@@ -1885,22 +1953,22 @@ pub(crate) mod tests {
         let mut engine = make_test_engine(80, 24);
         engine.process_bytes(b"\x1b[c");
         assert_eq!(
-            engine.event_proxy.events.lock().pty_writes.pop().unwrap(),
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
             b"\x1b[?62;4;22c"
         );
         engine.process_bytes(b"\x1b[16t");
         assert_eq!(
-            engine.event_proxy.events.lock().pty_writes.pop().unwrap(),
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
             b"\x1b[6;20;10t"
         );
         engine.process_bytes(b"\x1b[?1;1;0S");
         assert_eq!(
-            engine.event_proxy.events.lock().pty_writes.pop().unwrap(),
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
             b"\x1b[?1;0;1024S"
         );
         engine.process_bytes(b"\x1b[?2;1;0S");
         assert_eq!(
-            engine.event_proxy.events.lock().pty_writes.pop().unwrap(),
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
             b"\x1b[?2;0;800;480S"
         );
     }
@@ -1981,6 +2049,40 @@ pub(crate) mod tests {
         // Feed partial CSI then RIS (\x1bc) followed by normal text
         engine.process_bytes(b"\x1b[31mred\x1bcplain");
         assert_eq!(crate::selection::get_screen_line_text(&engine, 0), "plain");
+
+        // RIS followed by split CSI and split UTF-8 across chunks must preserve post-RIS state
+        engine.process_bytes(b"\x1bc\x1b[3");
+        engine.process_bytes(b"1mA\xe4\xb8");
+        engine.process_bytes(b"\xad");
+        assert_eq!(crate::selection::get_screen_line_text(&engine, 0), "A中");
+    }
+
+    #[test]
+    fn test_nested_sync_update_and_split_bsu_shared_flag() {
+        let mut engine = make_test_engine(40, 5);
+        let sync_flag = Arc::new(AtomicBool::new(false));
+        engine.shared_sync_active = Some(sync_flag.clone());
+        // Nested BSU inside outer BSU..ESU must drain cleanly at outer ESU
+        engine.process_bytes(b"\x1b[?2026h\x1b[?2026hNestedOK\x1b[?2026l");
+        assert!(!engine.is_sync_update_active());
+        assert_eq!(crate::selection::get_screen_line_text(&engine, 0), "NestedOK");
+
+        // Split BSU across chunks must update shared_sync_active
+        engine.process_bytes(b"\x1b[?20");
+        engine.process_bytes(b"26h");
+        assert!(engine.is_sync_update_active());
+        assert!(sync_flag.load(Ordering::Acquire));
+        engine.process_bytes(b"\x1b[?2026l");
+        assert!(!sync_flag.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn test_scroll_up_clamps_lines_to_screen_height() {
+        let mut engine = make_test_engine(20, 4);
+        engine.clear_scroll_counter();
+        engine.process_bytes(b"\x1b[1000S");
+        assert!(engine.scroll_counter <= 4);
+        assert!(engine.primary_scroll_total <= 4);
     }
 
     #[test]
@@ -2087,5 +2189,15 @@ pub(crate) mod tests {
         engine.process_bytes(b"\x1b]4;2;#112233\x07");
         assert!(!engine.event_proxy.flags.colors_dirty.load(Ordering::Acquire));
         assert!(!engine.event_proxy.flags.metadata_dirty.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn test_aborted_csi_and_osc_do_not_strand_vte_parser() {
+        use crate::selection::get_screen_line_text;
+        let mut engine = make_test_engine(40, 5);
+        // Aborted CSI interrupted by Kitty APC, then unterminated OSC interrupted by Kitty APC, then text
+        let payload = b"\x1b[\x1b_Ga=t,f=32,s=1,v=1,i=1;AAAA\x1b\\Hello\x1b]9;msg\x1b_Ga=t,f=32,s=1,v=1,i=2;BBBB\x1b\\World";
+        engine.process_bytes(payload);
+        assert_eq!(get_screen_line_text(&engine, 0), "HelloWorld");
     }
 }

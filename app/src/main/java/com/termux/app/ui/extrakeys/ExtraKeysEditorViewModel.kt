@@ -18,14 +18,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+sealed interface ExtraKeysEditorEvent {
+    data class SaveSucceeded(val file: File) : ExtraKeysEditorEvent
+    data class SaveFailed(val message: String) : ExtraKeysEditorEvent
+}
 
 @Immutable
 data class ExtraKeysEditorUiState(
@@ -83,6 +90,9 @@ class ExtraKeysEditorViewModel(
 
     private val _uiState = MutableStateFlow(ExtraKeysEditorUiState())
     val uiState: StateFlow<ExtraKeysEditorUiState> = _uiState.asStateFlow()
+
+    private val _events = Channel<ExtraKeysEditorEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
 
     private var loadJob: Job? = null
 
@@ -212,13 +222,28 @@ class ExtraKeysEditorViewModel(
         }
 
         _uiState.update { state ->
-            val updated = state.rows.map { row ->
-                row.map { item ->
-                    if (item.id == keyId) item.copy(tap = cleanedTap, popup = cleanedPopup) else item
+            var targetRowIdx = -1
+            var targetColIdx = -1
+            var foundItem: EditableExtraKey? = null
+            for (r in state.rows.indices) {
+                val row = state.rows[r]
+                for (c in row.indices) {
+                    if (row[c].id == keyId) {
+                        targetRowIdx = r
+                        targetColIdx = c
+                        foundItem = row[c]
+                        break
+                    }
                 }
+                if (foundItem != null) break
             }
+            if (foundItem == null) return@update state
+            val nextRows = state.rows.toMutableList()
+            val nextRow = nextRows[targetRowIdx].toMutableList()
+            nextRow[targetColIdx] = foundItem.copy(tap = cleanedTap, popup = cleanedPopup)
+            nextRows[targetRowIdx] = nextRow
             state.copy(
-                rows = updated,
+                rows = nextRows,
                 editingTargetKey = null,
                 isDirty = true
             )
@@ -270,16 +295,23 @@ class ExtraKeysEditorViewModel(
 
     private fun insertKeyItem(item: EditableExtraKey, targetRow: Int, targetIndex: Int?) {
         _uiState.update { state ->
-            val mutableRows = state.rows.map { it.toMutableList() }.toMutableList()
-            if (mutableRows.isEmpty()) {
-                mutableRows.add(mutableListOf())
+            val nextRows = state.rows.toMutableList()
+            if (nextRows.isEmpty()) {
+                nextRows.add(listOf(item))
+                return@update state.copy(
+                    rows = nextRows,
+                    activeRowIndex = 0,
+                    selectedKeyId = item.id,
+                    isDirty = true
+                )
             }
-            val safeRow = targetRow.coerceIn(0, mutableRows.lastIndex)
-            val row = mutableRows[safeRow]
-            val insertAt = (targetIndex ?: row.size).coerceIn(0, row.size)
-            row.add(insertAt, item)
+            val safeRow = targetRow.coerceIn(0, nextRows.lastIndex)
+            val nextRow = nextRows[safeRow].toMutableList()
+            val insertAt = (targetIndex ?: nextRow.size).coerceIn(0, nextRow.size)
+            nextRow.add(insertAt, item)
+            nextRows[safeRow] = nextRow
             state.copy(
-                rows = mutableRows.map { it.toList() },
+                rows = nextRows,
                 activeRowIndex = safeRow,
                 selectedKeyId = item.id,
                 isDirty = true
@@ -289,21 +321,28 @@ class ExtraKeysEditorViewModel(
 
     fun duplicateKey(keyId: String) {
         _uiState.update { state ->
-            val mutableRows = state.rows.map { it.toMutableList() }.toMutableList()
-            var duplicatedId: String? = null
-            for (r in mutableRows.indices) {
-                val col = mutableRows[r].indexOfFirst { it.id == keyId }
-                if (col >= 0) {
-                    val copy = mutableRows[r][col].copy(id = UUID.randomUUID().toString())
-                    mutableRows[r].add(col + 1, copy)
-                    duplicatedId = copy.id
+            var targetRow = -1
+            var targetCol = -1
+            var sourceKey: EditableExtraKey? = null
+            for (r in state.rows.indices) {
+                val row = state.rows[r]
+                val c = row.indexOfFirst { it.id == keyId }
+                if (c >= 0) {
+                    targetRow = r
+                    targetCol = c
+                    sourceKey = row[c]
                     break
                 }
             }
-            if (duplicatedId == null) return@update state
+            if (sourceKey == null) return@update state
+            val copy = sourceKey.copy(id = UUID.randomUUID().toString())
+            val nextRows = state.rows.toMutableList()
+            val nextRow = nextRows[targetRow].toMutableList()
+            nextRow.add(targetCol + 1, copy)
+            nextRows[targetRow] = nextRow
             state.copy(
-                rows = mutableRows.map { it.toList() },
-                selectedKeyId = duplicatedId,
+                rows = nextRows,
+                selectedKeyId = copy.id,
                 isDirty = true
             )
         }
@@ -311,28 +350,29 @@ class ExtraKeysEditorViewModel(
 
     fun deleteKey(keyId: String) {
         _uiState.update { state ->
-            val mutableRows = state.rows.map { it.toMutableList() }.toMutableList()
             var removedRow = -1
             var removedCol = -1
-            for (r in mutableRows.indices) {
-                val c = mutableRows[r].indexOfFirst { it.id == keyId }
+            for (r in state.rows.indices) {
+                val c = state.rows[r].indexOfFirst { it.id == keyId }
                 if (c >= 0) {
-                    mutableRows[r].removeAt(c)
                     removedRow = r
                     removedCol = c
                     break
                 }
             }
             if (removedRow < 0) return@update state
+            val nextRows = state.rows.toMutableList()
+            val nextRow = nextRows[removedRow].toMutableList()
+            nextRow.removeAt(removedCol)
+            nextRows[removedRow] = nextRow
             val nextSelected = if (state.selectedKeyId == keyId) {
-                val rowList = mutableRows.getOrNull(removedRow).orEmpty()
-                rowList.getOrNull(removedCol.coerceAtMost((rowList.size - 1).coerceAtLeast(0)))?.id
-                    ?: mutableRows.firstOrNull { it.isNotEmpty() }?.firstOrNull()?.id
+                nextRow.getOrNull(removedCol.coerceAtMost((nextRow.size - 1).coerceAtLeast(0)))?.id
+                    ?: nextRows.firstOrNull { it.isNotEmpty() }?.firstOrNull()?.id
             } else {
                 state.selectedKeyId
             }
             state.copy(
-                rows = mutableRows.map { it.toList() },
+                rows = nextRows,
                 selectedKeyId = nextSelected,
                 editingTargetKey = if (state.editingTargetKey?.id == keyId) null else state.editingTargetKey,
                 isDirty = true
@@ -349,18 +389,21 @@ class ExtraKeysEditorViewModel(
             val sourceRow = state.rows[fromRow]
             if (fromCol !in sourceRow.indices) return@update state
 
-            val mutableRows = state.rows.map { it.toMutableList() }.toMutableList()
-            val moving = mutableRows[fromRow].removeAt(fromCol)
-            val destRow = mutableRows[toRow]
+            val nextRows = state.rows.toMutableList()
+            val mutableFrom = sourceRow.toMutableList()
+            val moving = mutableFrom.removeAt(fromCol)
+            nextRows[fromRow] = mutableFrom
+            val mutableDest = if (fromRow == toRow) mutableFrom else nextRows[toRow].toMutableList()
             val adjustedCol = if (fromRow == toRow && insertBeforeCol > fromCol) {
                 insertBeforeCol - 1
             } else {
                 insertBeforeCol
-            }.coerceIn(0, destRow.size)
-            destRow.add(adjustedCol, moving)
+            }.coerceIn(0, mutableDest.size)
+            mutableDest.add(adjustedCol, moving)
+            nextRows[toRow] = mutableDest
 
             state.copy(
-                rows = mutableRows.map { it.toList() },
+                rows = nextRows,
                 activeRowIndex = toRow,
                 selectedKeyId = moving.id,
                 isDirty = true
@@ -369,17 +412,18 @@ class ExtraKeysEditorViewModel(
     }
 
     fun nudgeSelectedKey(delta: Int) {
-        val state = _uiState.value
-        val (r, c) = state.selectedKeyLocation ?: return
-        val row = state.rows.getOrNull(r) ?: return
-        val targetCol = (c + delta).coerceIn(0, row.lastIndex)
-        if (targetCol == c) return
-        val mutableRows = state.rows.map { it.toMutableList() }.toMutableList()
-        val item = mutableRows[r].removeAt(c)
-        mutableRows[r].add(targetCol, item)
-        _uiState.update {
-            it.copy(
-                rows = mutableRows.map { rowList -> rowList.toList() },
+        _uiState.update { state ->
+            val (r, c) = state.selectedKeyLocation ?: return@update state
+            val row = state.rows.getOrNull(r) ?: return@update state
+            val targetCol = (c + delta).coerceIn(0, row.lastIndex)
+            if (targetCol == c) return@update state
+            val nextRows = state.rows.toMutableList()
+            val nextRow = row.toMutableList()
+            val item = nextRow.removeAt(c)
+            nextRow.add(targetCol, item)
+            nextRows[r] = nextRow
+            state.copy(
+                rows = nextRows,
                 isDirty = true
             )
         }
@@ -412,7 +456,7 @@ class ExtraKeysEditorViewModel(
         _uiState.update { it.copy(warningMessage = null) }
     }
 
-    fun save(onSuccess: (File) -> Unit, onFailure: (Throwable) -> Unit) {
+    fun save() {
         val snapshot = _uiState.value
         if (snapshot.isSaving) return
         _uiState.update { it.copy(isSaving = true, warningMessage = null) }
@@ -423,17 +467,24 @@ class ExtraKeysEditorViewModel(
             }
             result.fold(
                 onSuccess = { savedFile ->
-                    _uiState.update { it.copy(isSaving = false, isDirty = false) }
-                    onSuccess(savedFile)
+                    _uiState.update {
+                        val stillMatchesSnapshot = it.rows == snapshot.rows && it.styleId == snapshot.styleId
+                        it.copy(
+                            isSaving = false,
+                            isDirty = if (stillMatchesSnapshot) false else it.isDirty
+                        )
+                    }
+                    _events.send(ExtraKeysEditorEvent.SaveSucceeded(savedFile))
                 },
                 onFailure = { err ->
+                    val message = err.message ?: "Failed to save extra keys configuration"
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            warningMessage = err.message ?: "Failed to save extra keys configuration"
+                            warningMessage = message
                         )
                     }
-                    onFailure(err)
+                    _events.send(ExtraKeysEditorEvent.SaveFailed(message))
                 }
             )
         }

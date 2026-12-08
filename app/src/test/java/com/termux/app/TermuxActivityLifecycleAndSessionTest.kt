@@ -544,14 +544,16 @@ class TermuxActivityLifecycleAndSessionTest {
     fun termuxActivity_backKeyMappedToEscape_doesNotFinishActivityOnBackPressed() {
         val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
         val activity = activityController.get()
+        val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+        sharedPropsField.isAccessible = true
+        val sharedProps = sharedPropsField.get(activity.properties)
+        val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+        mapField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+        val hadPrevious = internalMap.containsKey(TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR)
+        val previousValue = internalMap[TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR]
         try {
-            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
-            sharedPropsField.isAccessible = true
-            val sharedProps = sharedPropsField.get(activity.properties)
-            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
-            mapField.isAccessible = true
-            @Suppress("UNCHECKED_CAST")
-            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
             internalMap[TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR] =
                 TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE
 
@@ -563,6 +565,11 @@ class TermuxActivityLifecycleAndSessionTest {
 
             assertFalse("Activity should stay open when back-key is mapped to escape", activity.isFinishing)
         } finally {
+            if (hadPrevious && previousValue != null) {
+                internalMap[TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR] = previousValue
+            } else {
+                internalMap.remove(TermuxPropertyConstants.KEY_BACK_KEY_BEHAVIOUR)
+            }
             activityController.pause().stop().destroy()
             serviceController.destroy()
         }
@@ -675,6 +682,350 @@ class TermuxActivityLifecycleAndSessionTest {
             activity.termuxTerminalSessionClient.removeFinishedSession(secondSession)
             assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity.currentSplitPreset)
             assertEquals(2, activity.allVisibleTerminalViews.size)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_stopAndStart_preservesMultiPaneLayoutAndActiveSlot() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity.currentSplitPreset)
+            assertEquals(2, activity.allVisibleTerminalViews.size)
+            assertEquals(1, activity.activeSplitSlotIndex)
+            assertSame(secondSession, activity.currentSession)
+
+            // Minimize (pause -> stop) and return (start -> resume) without destroying activity
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse(activity.isVisible)
+
+            activityController.start().resume()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertTrue(activity.isVisible)
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity.currentSplitPreset)
+            assertEquals(2, activity.allVisibleTerminalViews.size)
+            assertEquals(1, activity.activeSplitSlotIndex)
+            assertSame(secondSession, activity.currentSession)
+            assertTrue(activity.isSessionVisibleInAnyPane(firstSession))
+            assertTrue(activity.isSessionVisibleInAnyPane(secondSession))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_finishAndRelaunchWithoutSavedState_restoresMultiPaneFromService() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity1.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 2)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            val expectedHandles = activity1.allVisibleTerminalViews.mapNotNull { it.currentSession?.mHandle }
+            assertEquals(3, expectedHandles.size)
+            assertEquals(2, activity1.activeSplitSlotIndex)
+            assertSame(secondSession, activity1.currentSession)
+
+            // Simulate user pressing Back to finish/minimize while TermuxService stays alive
+            activity1.finish()
+            ac1.pause().stop().destroy()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Relaunch TermuxActivity cleanly with savedInstanceState == null
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SPLIT_3_TOP_WIDE, activity2.currentSplitPreset)
+            assertEquals(3, activity2.allVisibleTerminalViews.size)
+            assertEquals(2, activity2.activeSplitSlotIndex)
+            assertSame(secondSession, activity2.currentSession)
+            assertEquals(expectedHandles, activity2.allVisibleTerminalViews.mapNotNull { it.currentSession?.mHandle })
+            assertTrue(activity2.isSessionVisibleInAnyPane(firstSession))
+            assertTrue(activity2.isSessionVisibleInAnyPane(secondSession))
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_sessionRemovedWhileDetached_downgradesRestoredMultiPaneAndPreservesActiveHandle() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            val thirdTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "third", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(thirdTermux)
+            val secondSession = secondTermux.terminalSession!!
+            val thirdSession = thirdTermux.terminalSession!!
+
+            activity1.applySplitLayout(thirdSession.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 2)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity1.focusSplitPane(2)
+            assertSame(thirdSession, activity1.currentSession)
+
+            // Destroy activity while service keeps running
+            activity1.finish()
+            ac1.pause().stop().destroy()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Non-active pane (firstSession) exits/is removed directly in TermuxService while detached
+            service.removeTermuxSession(firstSession)
+            assertEquals(2, service.termuxSessionsSize)
+
+            // Relaunch TermuxActivity -> downgrades 3->2 panes cleanly and preserves focus on thirdSession
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity2.currentSplitPreset)
+            assertEquals(2, activity2.allVisibleTerminalViews.size)
+            assertSame(thirdSession, activity2.currentSession)
+            assertTrue(activity2.isSessionVisibleInAnyPane(secondSession))
+            assertTrue(activity2.isSessionVisibleInAnyPane(thirdSession))
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_exitSplitModeAndRelaunch_staysSinglePane() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity1.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity1.currentSplitPreset)
+
+            // Explicitly exit back to single pane
+            activity1.exitSplitMode()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SINGLE, activity1.currentSplitPreset)
+            assertEquals(1, activity1.allVisibleTerminalViews.size)
+
+            activity1.finish()
+            ac1.pause().stop().destroy()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SINGLE, activity2.currentSplitPreset)
+            assertEquals(1, activity2.allVisibleTerminalViews.size)
+            assertSame(secondSession, activity2.currentSession)
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_saveInstanceStateBeforeServiceConnected_preservesPendingSplitState() {
+        val serviceController = Robolectric.buildService(TermuxService::class.java).create()
+        val service = serviceController.get()
+        val s1 = createTestTermuxSession(NoOpSessionClient, "s1", exitCode = 0, pendingPluginResult = false)
+        val s2 = createTestTermuxSession(NoOpSessionClient, "s2", exitCode = 0, pendingPluginResult = false)
+        TermuxShellManager.getShellManager().mTermuxSessions.add(s1)
+        TermuxShellManager.getShellManager().mTermuxSessions.add(s2)
+
+        shadowOf(app).setComponentNameAndServiceForBindService(
+            ComponentName(app, TermuxService::class.java),
+            service.onBind(Intent(app, TermuxService::class.java))
+        )
+
+        val initialSavedState = Bundle().apply {
+            putBoolean("activity_recreated", true)
+            putString("split_preset", SplitLayoutPreset.SPLIT_2_HORIZONTAL.id)
+            putStringArrayList("split_handles", arrayListOf(s1.terminalSession!!.mHandle, s2.terminalSession!!.mHandle))
+            putInt("split_active_slot", 1)
+        }
+
+        // Create and save state BEFORE main looper delivers onServiceConnected
+        val activityController = Robolectric.buildActivity(TermuxActivity::class.java).create(initialSavedState)
+        val activity = activityController.get()
+        assertNull(activity.termuxService)
+
+        val outState = Bundle()
+        activityController.saveInstanceState(outState)
+
+        assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL.id, outState.getString("split_preset"))
+        assertEquals(
+            arrayListOf(s1.terminalSession!!.mHandle, s2.terminalSession!!.mHandle),
+            outState.getStringArrayList("split_handles")
+        )
+        assertEquals(1, outState.getInt("split_active_slot", -1))
+
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+        activityController.pause().stop().destroy()
+        serviceController.destroy()
+    }
+
+    @Test
+    fun termuxActivity_minimizeClearRecentAndRelaunch_restoresMultiPaneLayout() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity1.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity1.currentSplitPreset)
+            assertEquals(1, activity1.activeSplitSlotIndex)
+            assertSame(secondSession, activity1.currentSession)
+
+            // Minimize -> saveInstanceState -> clear Recents (activity destroyed + service.onTaskRemoved)
+            ac1.pause().stop().saveInstanceState(Bundle()).destroy()
+            service.onTaskRemoved(Intent(Intent.ACTION_MAIN))
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Relaunch cleanly without savedInstanceState
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity2.currentSplitPreset)
+            assertEquals(2, activity2.allVisibleTerminalViews.size)
+            assertEquals(1, activity2.activeSplitSlotIndex)
+            assertSame(secondSession, activity2.currentSession)
+            assertTrue(activity2.isSessionVisibleInAnyPane(firstSession))
+            assertTrue(activity2.isSessionVisibleInAnyPane(secondSession))
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_serviceInMemorySplitStateCleared_restoresFromSharedPreferences() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity1.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 2)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val expectedHandles = activity1.allVisibleTerminalViews.mapNotNull { it.currentSession?.mHandle }
+            assertEquals(3, expectedHandles.size)
+
+            ac1.pause().stop().destroy()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Simulate TermuxService instance & static fields cleared while sessions + prefs remain
+            val savedPrefsValue = activity1.preferences.splitPaneState
+            assertNotNull(savedPrefsValue)
+            val mSplitField = TermuxService::class.java.getDeclaredField("mSplitPaneState")
+            mSplitField.isAccessible = true
+            mSplitField.set(service, null)
+            val sSplitField = TermuxService::class.java.getDeclaredField("sLastSplitPaneState")
+            sSplitField.isAccessible = true
+            sSplitField.set(null, null)
+
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SPLIT_3_TOP_WIDE, activity2.currentSplitPreset)
+            assertEquals(3, activity2.allVisibleTerminalViews.size)
+            assertEquals(2, activity2.activeSplitSlotIndex)
+            assertSame(secondSession, activity2.currentSession)
+            assertTrue(activity2.isSessionVisibleInAnyPane(firstSession))
+            assertTrue(activity2.isSessionVisibleInAnyPane(secondSession))
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_relaunchWithActionRun_preservesSavedMultiPaneLayout() {
+        val (ac1, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var ac2: ActivityController<TermuxActivity>? = null
+        try {
+            val activity1 = ac1.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity1.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity1.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            ac1.pause().stop().destroy()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            val actionRunIntent = Intent(app, TermuxActivity::class.java).apply {
+                action = Intent.ACTION_RUN
+            }
+            ac2 = Robolectric.buildActivity(TermuxActivity::class.java, actionRunIntent).setup()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            val activity2 = ac2.get()
+
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity2.currentSplitPreset)
+            assertEquals(2, activity2.allVisibleTerminalViews.size)
+            assertTrue(activity2.isSessionVisibleInAnyPane(firstSession))
+            assertEquals(3, service.termuxSessionsSize)
+        } finally {
+            ac2?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun termuxActivity_stalePersistedSplitHandlesAfterProcessRestart_fallsBackToSinglePane() {
+        val prefs = com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences.build(app)!!
+        prefs.setSplitPaneState("v1|split_2_h|1|stale-uuid-1,stale-uuid-2", true)
+
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertEquals(1, activity.allVisibleTerminalViews.size)
+            assertNull(prefs.splitPaneState)
         } finally {
             activityController.pause().stop().destroy()
             serviceController.destroy()

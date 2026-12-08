@@ -128,7 +128,7 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     @Override
     public boolean sendText(@NonNull String handle, @NonNull String text) {
         TerminalSession ts = mService.getTerminalSessionForHandle(handle);
-        if (ts == null || !ts.isRunning()) return false;
+        if (ts == null || !ts.isRunning() || !ts.isInputEnabled() || ts.isViewerMode()) return false;
         ts.write(text);
         return true;
     }
@@ -138,6 +138,21 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
         TerminalSession ts = mService.getTerminalSessionForHandle(handle);
         TerminalEmulator emulator = ts != null ? ts.getEmulator() : null;
         return emulator != null ? emulator.getTranscriptText(joined) : null;
+    }
+
+    @Override
+    public String readTranscriptTail(@NonNull String handle, int lines, boolean joined) {
+        TerminalSession ts = mService.getTerminalSessionForHandle(handle);
+        TerminalEmulator emulator = ts != null ? ts.getEmulator() : null;
+        if (emulator == null) return null;
+        return emulator.getTranscriptTailText(lines, joined);
+    }
+
+    @Override
+    public long getSnapshotVersion(@NonNull String handle) {
+        TerminalSession ts = mService.getTerminalSessionForHandle(handle);
+        TerminalEmulator emulator = ts != null ? ts.getEmulator() : null;
+        return emulator != null ? emulator.getSnapshotVersion() : 0L;
     }
 
     @Override
@@ -172,11 +187,11 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
             TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
             TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
             TerminalSession ts = mService.getTerminalSessionForHandle(handle);
-            if (activity == null || ts == null) return false;
+            if (activity == null || ts == null || !ts.isInputEnabled()) return false;
             int slot = activity.getSplitPaneSlotForHandle(handle);
             if (slot >= 0) {
                 activity.focusSplitPane(slot);
-            } else if (ts.isInputEnabled()) {
+            } else {
                 client.setCurrentSession(ts);
             }
             return true;
@@ -210,6 +225,11 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                 );
             } else if (request.getFocus() && created.isInputEnabled()) {
                 client.setCurrentSession(created);
+            } else {
+                if (created.getEmulator() == null && !created.isExited()) {
+                    created.initializeEmulator(80, 24, 0, 0);
+                }
+                created.setForeground(false);
             }
             return findSessionInfo(created.mHandle);
         }, null);
@@ -267,16 +287,17 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                                @Nullable String title,
                                @NonNull String scrollMode) {
         TerminalSession ts = mService.getTerminalSessionForHandle(handle);
-        if (ts == null || !ts.isRunning()) return false;
+        if (ts == null || ts.isExited()) return false;
         if (ts.getEmulator() == null) {
             boolean initialized = runOnMainSync(() -> {
-                if (ts.getEmulator() == null) {
+                if (ts.getEmulator() == null && !ts.isExited()) {
                     ts.initializeEmulator(80, 24, 0, 0);
                 }
                 return ts.getEmulator() != null;
             }, false);
             if (!initialized) return false;
         }
+        if (!ts.isRunning()) return false;
         boolean ok = ts.appendDirectOutput(data, clear, scrollMode);
         if (ok && title != null && !title.trim().isEmpty()) {
             ts.setExplicitTitle(title.trim());

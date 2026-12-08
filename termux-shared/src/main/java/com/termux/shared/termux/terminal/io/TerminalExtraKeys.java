@@ -13,11 +13,14 @@ import com.termux.shared.termux.extrakeys.SpecialButton;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
+import java.util.regex.Pattern;
+
 import static com.termux.shared.termux.extrakeys.ExtraKeysConstants.PRIMARY_KEY_CODES_FOR_STRINGS;
 
 
 public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
 
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private final TerminalView mTerminalView;
 
     public TerminalExtraKeys(@NonNull TerminalView terminalView) {
@@ -31,7 +34,7 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
     @Override
     public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
         if (buttonInfo.isMacro()) {
-            String[] keys = buttonInfo.getKey().trim().split("\\s+");
+            String[] keys = WHITESPACE_PATTERN.split(buttonInfo.getKey().trim());
             boolean ctrlDown = false;
             boolean altDown = false;
             boolean shiftDown = false;
@@ -60,9 +63,8 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
         TerminalView terminalView = getTerminalView();
         if (terminalView == null || !terminalView.isInputEnabled()) return;
 
-        if (PRIMARY_KEY_CODES_FOR_STRINGS.containsKey(key)) {
-            Integer keyCode = PRIMARY_KEY_CODES_FOR_STRINGS.get(key);
-            if (keyCode == null) return;
+        Integer keyCode = PRIMARY_KEY_CODES_FOR_STRINGS.get(key);
+        if (keyCode != null) {
             int metaState = 0;
             if (ctrlDown) metaState |= KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
             if (altDown) metaState |= KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
@@ -75,9 +77,11 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             // not a control char
             terminalView.flushComposingText(true);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                key.codePoints().forEach(codePoint -> {
+                for (int i = 0, len = key.length(); i < len; ) {
+                    int codePoint = key.codePointAt(i);
                     terminalView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, codePoint, ctrlDown, altDown);
-                });
+                    i += Character.charCount(codePoint);
+                }
             } else {
                 TerminalSession session = terminalView.getCurrentSession();
                 if (session != null && key.length() > 0)

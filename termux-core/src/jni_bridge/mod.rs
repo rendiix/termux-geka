@@ -3,7 +3,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use jni::objects::{JObjectArray, JString};
+use jni::objects::{GlobalRef, JClass, JObjectArray, JString};
 use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::RwLock;
@@ -13,6 +13,21 @@ use crate::session::NativeSession;
 
 pub mod styling;
 pub mod terminal;
+
+static JAVA_LANG_STRING_CLASS: OnceLock<GlobalRef> = OnceLock::new();
+
+pub(super) fn string_class<'a>(env: &mut JNIEnv<'a>) -> Option<&'a JClass<'a>> {
+    let global = if let Some(g) = JAVA_LANG_STRING_CLASS.get() {
+        g
+    } else {
+        let cls = env.find_class("java/lang/String").ok()?;
+        let global_ref = env.new_global_ref(&cls).ok()?;
+        let _ = env.delete_local_ref(cls);
+        let _ = JAVA_LANG_STRING_CLASS.set(global_ref);
+        JAVA_LANG_STRING_CLASS.get()?
+    };
+    Some(<&JClass>::from(global.as_obj()))
+}
 
 pub(super) const MAX_TERM_COLS: i32 = 2048;
 pub(super) const MAX_TERM_ROWS: i32 = 2048;

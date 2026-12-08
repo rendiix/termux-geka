@@ -16,15 +16,23 @@ import com.termux.app.styling.StylingTab
 import com.termux.app.styling.TermuxStylingRepository
 import com.termux.terminal.TerminalColorScheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+
+private val DEFAULT_PALETTE_PREVIEW: ColorPalettePreview by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    ColorPalettePreview.fromScheme(TerminalColorScheme())
+}
 
 @Immutable
 data class StylingUiState(
@@ -38,7 +46,7 @@ data class StylingUiState(
     val filteredFonts: List<FontItem> = emptyList(),
     val activeColorId: String = STYLING_DEFAULT_ID,
     val activeFontId: String = STYLING_DEFAULT_ID,
-    val previewPalette: ColorPalettePreview = ColorPalettePreview.fromScheme(TerminalColorScheme()),
+    val previewPalette: ColorPalettePreview = DEFAULT_PALETTE_PREVIEW,
     val previewFontFamily: FontFamily = FontFamily.Monospace,
     val previewColorLabel: String = TermuxStylingRepository.DEFAULT_COLOR_LABEL,
     val previewFontLabel: String = TermuxStylingRepository.DEFAULT_FONT_LABEL,
@@ -60,11 +68,24 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     val uiState: StateFlow<StylingUiState> = _uiState.asStateFlow()
 
     private var colorQueryJob: Job? = null
+    private var fontQueryJob: Job? = null
     private var licenseJob: Job? = null
     private var defaultColorTheme: ColorThemeItem? = null
 
-    private val colorApplyChannel = Channel<ColorThemeItem>(Channel.CONFLATED)
-    private val fontApplyChannel = Channel<FontItem>(Channel.CONFLATED)
+    private data class PendingColorApply(val seq: Long, val item: ColorThemeItem)
+    private data class PendingFontApply(val seq: Long, val item: FontItem)
+
+    private var persistedColorId: String = STYLING_DEFAULT_ID
+    private var persistedPalette: ColorPalettePreview = DEFAULT_PALETTE_PREVIEW
+    private var persistedColorLabel: String = TermuxStylingRepository.DEFAULT_COLOR_LABEL
+    private var persistedFontId: String = STYLING_DEFAULT_ID
+    private var persistedFontLabel: String = TermuxStylingRepository.DEFAULT_FONT_LABEL
+    private var persistedFontFamily: FontFamily = FontFamily.Monospace
+
+    private val colorReqSeq = AtomicLong(0L)
+    private val fontReqSeq = AtomicLong(0L)
+    private val colorApplyChannel = Channel<PendingColorApply>(Channel.CONFLATED)
+    private val fontApplyChannel = Channel<PendingFontApply>(Channel.CONFLATED)
 
     init {
         startColorApplyConsumer()
@@ -74,7 +95,8 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
 
     private fun startColorApplyConsumer() {
         viewModelScope.launch {
-            for (item in colorApplyChannel) {
+            for (req in colorApplyChannel) {
+                val item = req.item
                 val result = try {
                     repository.applyColorTheme(item)
                 } catch (e: CancellationException) {
@@ -82,9 +104,21 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
+                if (result.isSuccess) {
+                    persistedColorId = item.id
+                    persistedPalette = item.palette
+                    persistedColorLabel = item.displayName
+                }
+                val isStillLatest = colorReqSeq.get() == req.seq
+                val snapColorId = persistedColorId
+                val snapPalette = persistedPalette
+                val snapColorLabel = persistedColorLabel
                 _uiState.update { state ->
-                    val isStillLatest = state.activeColorId == item.id
+                    val rollback = result.isFailure && isStillLatest
                     state.copy(
+                        activeColorId = if (rollback) snapColorId else state.activeColorId,
+                        previewPalette = if (rollback) snapPalette else state.previewPalette,
+                        previewColorLabel = if (rollback) snapColorLabel else state.previewColorLabel,
                         isApplyingColor = if (isStillLatest) false else state.isApplyingColor,
                         statusMessage = result.exceptionOrNull()?.let { err ->
                             val app = getApplication<Application>()
@@ -101,7 +135,8 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
 
     private fun startFontApplyConsumer() {
         viewModelScope.launch {
-            for (item in fontApplyChannel) {
+            for (req in fontApplyChannel) {
+                val item = req.item
                 val (typeface, applyResult) = try {
                     coroutineScope {
                         val previewDeferred = async { repository.loadPreviewTypeface(item) }
@@ -113,10 +148,28 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 } catch (e: Exception) {
                     null to Result.failure<Unit>(e)
                 }
+                val fontFamily = typeface?.let { FontFamily(it) }
+                if (applyResult.isSuccess) {
+                    persistedFontId = item.id
+                    persistedFontLabel = item.displayName
+                    if (fontFamily != null) {
+                        persistedFontFamily = fontFamily
+                    }
+                }
+                val isStillLatest = fontReqSeq.get() == req.seq
+                val snapFontId = persistedFontId
+                val snapFontLabel = persistedFontLabel
+                val snapFontFamily = persistedFontFamily
                 _uiState.update { state ->
-                    val isStillLatest = state.activeFontId == item.id
+                    val rollback = applyResult.isFailure && isStillLatest
                     state.copy(
-                        previewFontFamily = if (isStillLatest && typeface != null) FontFamily(typeface) else state.previewFontFamily,
+                        activeFontId = if (rollback) snapFontId else state.activeFontId,
+                        previewFontLabel = if (rollback) snapFontLabel else state.previewFontLabel,
+                        previewFontFamily = when {
+                            rollback -> snapFontFamily
+                            isStillLatest && fontFamily != null -> fontFamily
+                            else -> state.previewFontFamily
+                        },
                         isApplyingFont = if (isStillLatest) false else state.isApplyingFont,
                         statusMessage = applyResult.exceptionOrNull()?.let { err ->
                             val app = getApplication<Application>()
@@ -185,6 +238,13 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                         repository.queryColorThemes(cur.searchQuery, cur.colorFilter)
                     }
 
+                    persistedColorId = activeColorId
+                    persistedPalette = initialPalette
+                    persistedColorLabel = initialColorLabel
+                    persistedFontId = resolvedActiveFontId
+                    persistedFontLabel = initialFontLabel
+                    persistedFontFamily = previewFamily
+
                     _uiState.update { state ->
                         val resolvedColors = if (state.searchQuery == cur.searchQuery && state.colorFilter == cur.colorFilter) {
                             initialFilteredColors
@@ -228,26 +288,53 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun updateSearch(query: String) {
-        val filter = _uiState.value.colorFilter
-        _uiState.update { state ->
-            state.copy(
-                searchQuery = query,
-                filteredFonts = filterFonts(state.allFonts, query)
-            )
+        val current = _uiState.value
+        val filter = current.colorFilter
+        if (query.isEmpty()) {
+            fontQueryJob?.cancel()
+            _uiState.update { state ->
+                state.copy(
+                    searchQuery = query,
+                    filteredFonts = state.allFonts
+                )
+            }
+            refreshColorQuery(query, filter, debounce = false)
+            return
         }
-        refreshColorQuery(query, filter)
+        _uiState.update { state ->
+            state.copy(searchQuery = query)
+        }
+        fontQueryJob?.cancel()
+        fontQueryJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            val snapshotFonts = _uiState.value.allFonts
+            val filtered = withContext(Dispatchers.Default) {
+                filterFonts(snapshotFonts, query)
+            }
+            _uiState.update { state ->
+                if (state.searchQuery == query) {
+                    state.copy(filteredFonts = filtered)
+                } else {
+                    state
+                }
+            }
+        }
+        refreshColorQuery(query, filter, debounce = true)
     }
 
     fun selectColorFilter(filter: ColorFilter) {
         val query = _uiState.value.searchQuery
         _uiState.update { it.copy(colorFilter = filter) }
-        refreshColorQuery(query, filter)
+        refreshColorQuery(query, filter, debounce = false)
     }
 
-    private fun refreshColorQuery(query: String, filter: ColorFilter) {
+    private fun refreshColorQuery(query: String, filter: ColorFilter, debounce: Boolean) {
         colorQueryJob?.cancel()
         colorQueryJob = viewModelScope.launch {
             try {
+                if (debounce && query.isNotBlank()) {
+                    delay(SEARCH_DEBOUNCE_MS)
+                }
                 val queried = repository.queryColorThemes(query, filter)
                 _uiState.update { state ->
                     if (state.searchQuery == query && state.colorFilter == filter) {
@@ -273,6 +360,7 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun selectColor(item: ColorThemeItem) {
+        val seq = colorReqSeq.incrementAndGet()
         _uiState.update {
             it.copy(
                 activeColorId = item.id,
@@ -281,10 +369,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 isApplyingColor = true
             )
         }
-        colorApplyChannel.trySend(item)
+        colorApplyChannel.trySend(PendingColorApply(seq, item))
     }
 
     fun selectFont(item: FontItem) {
+        val seq = fontReqSeq.incrementAndGet()
         _uiState.update {
             it.copy(
                 activeFontId = item.id,
@@ -292,10 +381,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 isApplyingFont = true
             )
         }
-        fontApplyChannel.trySend(item)
+        fontApplyChannel.trySend(PendingFontApply(seq, item))
     }
 
     fun resetColorsToDefault() {
+        if (_uiState.value.isLoading) return
         val cached = defaultColorTheme
             ?: _uiState.value.filteredColors.firstOrNull { it.isDefault }
         if (cached != null) {
@@ -326,11 +416,13 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun resetFontToDefault() {
+        if (_uiState.value.isLoading) return
         val defaultFont = _uiState.value.allFonts.firstOrNull { it.isDefault } ?: return
         selectFont(defaultFont)
     }
 
     fun resetAllToDefault() {
+        if (_uiState.value.isLoading) return
         resetColorsToDefault()
         resetFontToDefault()
     }
@@ -372,6 +464,8 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun dismissLicense() {
+        licenseJob?.cancel()
+        licenseJob = null
         _uiState.update {
             it.copy(licenseDialogTitle = null, licenseDialogContent = null)
         }
@@ -392,5 +486,9 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                 item.fileName.contains(trimmed, ignoreCase = true) ||
                 item.badge.contains(trimmed, ignoreCase = true)
         }
+    }
+
+    companion object {
+        private const val SEARCH_DEBOUNCE_MS = 90L
     }
 }

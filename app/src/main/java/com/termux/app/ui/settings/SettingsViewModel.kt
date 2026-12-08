@@ -3,6 +3,7 @@ package com.termux.app.ui.settings
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.termux.app.settings.TermuxPropertiesRepository
 import com.termux.app.settings.TermuxRuntimePropertiesState
 import com.termux.app.terminal.split.SplitLayoutPreset
@@ -11,10 +12,17 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.termux.theme.TermuxThemeUtils
+import com.termux.shared.ui.TermuxToastBus
+import com.termux.shared.ui.ToastTone
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Holds and mutates Termux Settings state cleanly outside [SettingsActivity].
@@ -26,15 +34,39 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val appContext: Context = appContext.applicationContext
+    private val propertiesWriteSeq = AtomicLong(0L)
 
-    private val _uiState = MutableStateFlow(loadSnapshot())
+    private val _uiState = MutableStateFlow(loadSnapshot(loadPropertiesFromDisk = false))
     val uiState: StateFlow<TermuxSettingsUiState> = _uiState.asStateFlow()
 
-    fun reload() {
-        _uiState.value = loadSnapshot()
+    init {
+        viewModelScope.launch {
+            val loadedProps = withContext(Dispatchers.IO) {
+                TermuxPropertiesRepository.flushPendingWrites()
+                propertiesRepo.load()
+            }
+            _uiState.update { state ->
+                if (state.corePrefs.properties == loadedProps) state
+                else state.copy(corePrefs = state.corePrefs.copy(properties = loadedProps))
+            }
+        }
     }
 
-    private fun loadSnapshot(): TermuxSettingsUiState {
+    fun reload() {
+        _uiState.value = loadSnapshot(loadPropertiesFromDisk = true)
+    }
+
+    fun reloadAsync() {
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                TermuxPropertiesRepository.flushPendingWrites()
+                loadSnapshot(loadPropertiesFromDisk = true)
+            }
+            _uiState.value = snapshot
+        }
+    }
+
+    private fun loadSnapshot(loadPropertiesFromDisk: Boolean = true): TermuxSettingsUiState {
         val prefs = sharedPrefs
         val corePrefs = TermuxCorePreferencesState(
             softKeyboardEnabled = prefs?.isSoftKeyboardEnabled ?: true,
@@ -45,7 +77,7 @@ class SettingsViewModel(
             terminalViewKeyLogging = prefs?.isTerminalViewKeyLoggingEnabled ?: false,
             pluginErrorNotifications = prefs?.arePluginErrorNotificationsEnabled(false) ?: true,
             crashReportNotifications = prefs?.areCrashReportNotificationsEnabled(false) ?: true,
-            properties = propertiesRepo.load()
+            properties = if (loadPropertiesFromDisk) propertiesRepo.load() else TermuxRuntimePropertiesState()
         )
         val gesturePrefs = TermuxGesturePreferencesState(
             singleTapAction = prefs?.gestureSingleTapAction ?: TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION,
@@ -82,13 +114,40 @@ class SettingsViewModel(
         _uiState.update { state -> state.copy(corePrefs = transform(state.corePrefs)) }
     }
 
+    private fun persistProperties(updates: Map<String, String?>) {
+        val seq = propertiesWriteSeq.incrementAndGet()
+        val future = propertiesRepo.updatePropertiesAsync(updates)
+        viewModelScope.launch {
+            val result = runCatching {
+                runInterruptible(Dispatchers.IO) { future.get() }
+            }.getOrElse { Result.failure(it) }
+            if (result.isFailure) {
+                val err = result.exceptionOrNull()
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                Logger.logStackTraceWithMessage("SettingsViewModel", "Failed to save termux.properties", err)
+                if (propertiesWriteSeq.get() == seq) {
+                    val reloaded = withContext(Dispatchers.IO) { propertiesRepo.load() }
+                    if (propertiesWriteSeq.get() == seq) {
+                        updateCore { it.copy(properties = reloaded) }
+                        TermuxThemeUtils.setAppNightMode(reloaded.nightMode)
+                    }
+                }
+                TermuxToastBus.show(
+                    err?.localizedMessage ?: "Failed to save properties",
+                    false,
+                    ToastTone.ERROR
+                )
+            }
+        }
+    }
+
     private fun updateRuntimeProp(
         key: String,
         value: String,
         transform: (TermuxRuntimePropertiesState) -> TermuxRuntimePropertiesState
     ) {
         updateCore { it.copy(properties = transform(it.properties)) }
-        propertiesRepo.updatePropertiesAsync(mapOf(key to value))
+        persistProperties(mapOf(key to value))
     }
 
     private fun updateGesture(transform: (TermuxGesturePreferencesState) -> TermuxGesturePreferencesState) {
@@ -152,7 +211,7 @@ class SettingsViewModel(
     fun selectNightMode(mode: String) {
         updateCore { it.copy(properties = it.properties.copy(nightMode = mode)) }
         TermuxThemeUtils.setAppNightMode(mode)
-        propertiesRepo.updatePropertiesAsync(mapOf(TermuxPropertyConstants.KEY_NIGHT_MODE to mode))
+        persistProperties(mapOf(TermuxPropertyConstants.KEY_NIGHT_MODE to mode))
     }
 
     fun toggleFullscreen(enabled: Boolean) =
@@ -235,7 +294,7 @@ class SettingsViewModel(
         sharedPrefs?.setTerminalMarginAdjustment(true)
         sharedPrefs?.setKeepScreenOn(false)
         TermuxThemeUtils.setAppNightMode(defaults.nightMode)
-        propertiesRepo.updatePropertiesAsync(
+        persistProperties(
             mapOf(
                 TermuxPropertyConstants.KEY_TERMINAL_CURSOR_STYLE to null,
                 TermuxPropertyConstants.KEY_TERMINAL_CURSOR_BLINK_RATE to null,
@@ -267,7 +326,7 @@ class SettingsViewModel(
         }
         sharedPrefs?.setSoftKeyboardEnabled(true)
         sharedPrefs?.setSoftKeyboardEnabledOnlyIfNoHardware(false)
-        propertiesRepo.updatePropertiesAsync(
+        persistProperties(
             mapOf(
                 TermuxPropertyConstants.KEY_HIDE_SOFT_KEYBOARD_ON_STARTUP to null,
                 TermuxPropertyConstants.KEY_ENFORCE_CHAR_BASED_INPUT to null,
@@ -295,7 +354,7 @@ class SettingsViewModel(
         sharedPrefs?.setTerminalViewKeyLoggingEnabled(false)
         sharedPrefs?.setPluginErrorNotificationsEnabled(true)
         sharedPrefs?.setCrashReportNotificationsEnabled(true)
-        propertiesRepo.updatePropertiesAsync(
+        persistProperties(
             mapOf(TermuxPropertyConstants.KEY_DISABLE_TERMINAL_SESSION_CHANGE_TOAST to null)
         )
     }

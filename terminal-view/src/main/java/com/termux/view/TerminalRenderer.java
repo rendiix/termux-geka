@@ -55,6 +55,8 @@ public final class TerminalRenderer {
 
     private final Paint mTextPaint = new Paint();
     private final Paint mLigaturePaint = new Paint();
+    private final TrackedPaint mTrackedTextPaint = new TrackedPaint(mTextPaint);
+    private final TrackedPaint mTrackedLigaturePaint = new TrackedPaint(mLigaturePaint);
     private final Paint mMeasurePaint = new Paint();
     private final Paint mUnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mUnderlinePath = new Path();
@@ -63,7 +65,7 @@ public final class TerminalRenderer {
     private PathEffect mDottedPathEffect;
     private PathEffect mDashedPathEffect;
 
-    private final TerminalGraphicsRenderer mGraphicsRenderer = new TerminalGraphicsRenderer();
+    private TerminalGraphicsRenderer mGraphicsRenderer = new TerminalGraphicsRenderer();
     private final TerminalGeometryRenderer mGeometryRenderer = new TerminalGeometryRenderer();
 
     private static final boolean[] LIGATURE_TRIGGER_ASCII = new boolean[128];
@@ -109,6 +111,7 @@ public final class TerminalRenderer {
     private int mCachedRowMetaCols = 0;
     private int mCachedRowMetaClearColor = 0;
     private boolean mCachedRowMetaValid = false;
+    private final int[] mRowInspectOut = new int[1];
     private char[] mRowChars = new char[512];
     private int[] mColCharOffset = new int[256];
     private int[] mColCharCount = new int[256];
@@ -166,9 +169,12 @@ public final class TerminalRenderer {
     private static final int RUN_META_IS_URL = 2;
 
     // Cached cursor cell snapshot from last render() to avoid redundant fillSnapshot() in renderCursor()
+    private boolean mCursorCacheValid = false;
+    private boolean mCachedCursorInViewport = false;
     private boolean mHasCachedCursor = false;
     private TerminalEmulator mCachedCursorEmulator;
     private int mCachedCursorTopRow;
+    private int mCachedCursorRequestedTopRow;
     private int mCachedCursorCol;
     private int mCachedCursorRow;
     private int mCachedCursorStyle;
@@ -196,8 +202,10 @@ public final class TerminalRenderer {
     final int mFontLineSpacingAndAscent;
 
     private final float[] asciiMeasures = new float[127];
-    private final int[] mMeasureCacheKeys = new int[1024];
-    private final float[] mMeasureCacheValues = new float[1024];
+    private static final int MEASURE_CACHE_SETS = 512;
+    private static final int MEASURE_CACHE_MASK = MEASURE_CACHE_SETS - 1;
+    private final int[] mMeasureCacheKeys = new int[MEASURE_CACHE_SETS * 2];
+    private final float[] mMeasureCacheValues = new float[MEASURE_CACHE_SETS * 2];
 
     private final TerminalFontMetrics.Profile mFontProfile;
     private final boolean mIsProportionalFont;
@@ -238,6 +246,62 @@ public final class TerminalRenderer {
 
     public boolean hasVisibleBlinkCells() {
         return mHasVisibleSlowBlinkCells || mHasVisibleRapidBlinkCells;
+    }
+
+    static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask,
+                                  int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
+                                  int combStart, int combEnd, int rowCellBase, int[] outInspect) {
+        int mask = 0;
+        long hash = 0xcbf29ce484222325L;
+        hash ^= 0; // blinkStateMask = 0
+        hash *= 0x100000001b3L;
+        hash ^= columns;
+        hash *= 0x100000001b3L;
+        hash ^= -1; // selx1 = -1
+        hash *= 0x100000001b3L;
+        hash ^= -1; // selx2 = -1
+        hash *= 0x100000001b3L;
+        int end = rowIntBase + columns * 4;
+        for (int off = rowIntBase; off < end; off += 4) {
+            int cp = ints[off];
+            int flags = ints[off + 1];
+            int fg = ints[off + 2];
+            int bg = ints[off + 3];
+            if ((flags & TextStyle.CHARACTER_ATTRIBUTE_BLINK) != 0) {
+                if ((flags & TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID) != 0) {
+                    mask |= ROW_BLINK_RAPID;
+                } else {
+                    mask |= ROW_BLINK_SLOW;
+                }
+            }
+            if ((cp != ' ' && cp != 0)
+                    || bg != canvasClearColor
+                    || (flags & (visualAttrMask | (1 << 16) | (1 << 17))) != 0) {
+                mask |= ROW_HAS_CONTENT;
+            }
+            hash ^= cp;
+            hash *= 0x100000001b3L;
+            hash ^= flags;
+            hash *= 0x100000001b3L;
+            hash ^= fg;
+            hash *= 0x100000001b3L;
+            hash ^= bg;
+            hash *= 0x100000001b3L;
+        }
+        for (int ci = combStart; ci < combEnd; ci++) {
+            hash ^= (combCellIdx[ci] - rowCellBase);
+            hash *= 0x100000001b3L;
+            int len = combLen[ci];
+            hash ^= len;
+            hash *= 0x100000001b3L;
+            int off = combOffset[ci];
+            for (int k = 0; k < len; k++) {
+                hash ^= combCps[off + k];
+                hash *= 0x100000001b3L;
+            }
+        }
+        outInspect[0] = mask;
+        return (hash == 0L) ? 1L : hash;
     }
 
     static int inspectRowFast(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask) {
@@ -381,6 +445,8 @@ public final class TerminalRenderer {
         mLigaturePaint.setSubpixelText(true);
         mLigaturePaint.setTextSize(textSize);
         mLigaturePaint.setFontFeatureSettings("'calt' 1, 'liga' 1");
+        mTrackedTextPaint.initFromPaint(mTypefaceRegular);
+        mTrackedLigaturePaint.initFromPaint(mTypefaceRegular);
 
         mMeasurePaint.setTypeface(mTypefaceRegular);
         mMeasurePaint.setAntiAlias(true);
@@ -454,13 +520,24 @@ public final class TerminalRenderer {
         if (!singleCodePoint) {
             return measureExactAdvance(mMeasurePaint, line, index, count);
         }
-        int hash = (codePoint ^ (codePoint >>> 10)) & (mMeasureCacheKeys.length - 1);
-        if (mMeasureCacheKeys[hash] == codePoint) {
-            return mMeasureCacheValues[hash];
+        int base = ((codePoint ^ (codePoint >>> 10)) & MEASURE_CACHE_MASK) << 1;
+        if (mMeasureCacheKeys[base] == codePoint) {
+            return mMeasureCacheValues[base];
+        }
+        int way1 = base + 1;
+        if (mMeasureCacheKeys[way1] == codePoint) {
+            float hitVal = mMeasureCacheValues[way1];
+            mMeasureCacheKeys[way1] = mMeasureCacheKeys[base];
+            mMeasureCacheValues[way1] = mMeasureCacheValues[base];
+            mMeasureCacheKeys[base] = codePoint;
+            mMeasureCacheValues[base] = hitVal;
+            return hitVal;
         }
         float w = measureExactAdvance(mMeasurePaint, line, index, count);
-        mMeasureCacheKeys[hash] = codePoint;
-        mMeasureCacheValues[hash] = w;
+        mMeasureCacheKeys[way1] = mMeasureCacheKeys[base];
+        mMeasureCacheValues[way1] = mMeasureCacheValues[base];
+        mMeasureCacheKeys[base] = codePoint;
+        mMeasureCacheValues[base] = w;
         return w;
     }
 
@@ -499,19 +576,20 @@ public final class TerminalRenderer {
         }
         if (mRowChars.length < minChars) {
             int newCap = Math.max(minChars, mRowChars.length * 2);
-            mRowChars = new char[newCap];
-            mCharToCol = new int[newCap];
+            mRowChars = Arrays.copyOf(mRowChars, newCap);
+            mCharToCol = Arrays.copyOf(mCharToCol, newCap);
         }
     }
 
     private void ensureCombiningCapacity(int entryCount, int totalCps) {
         if (mCombiningCellIdx.length < entryCount) {
-            mCombiningCellIdx = new int[entryCount];
-            mCombiningOffset = new int[entryCount];
-            mCombiningLen = new int[entryCount];
+            mCombiningCellIdx = Arrays.copyOf(mCombiningCellIdx, entryCount);
+            mCombiningOffset = Arrays.copyOf(mCombiningOffset, entryCount);
+            mCombiningLen = Arrays.copyOf(mCombiningLen, entryCount);
         }
         if (mCombiningCodePoints.length < totalCps) {
-            mCombiningCodePoints = new int[Math.max(totalCps, mCombiningCodePoints.length * 2)];
+            mCombiningCodePoints = Arrays.copyOf(
+                mCombiningCodePoints, Math.max(totalCps, mCombiningCodePoints.length * 2));
         }
     }
 
@@ -571,12 +649,14 @@ public final class TerminalRenderer {
         return parsed;
     }
 
-    private void cacheCursorCellFromInts(TerminalEmulator emulator, int topRow, int[] ints, int totalInts,
-                                         int columns, int rows, int snapTopRow,
+    private void cacheCursorCellFromInts(TerminalEmulator emulator, int[] ints, int totalInts,
+                                         int columns, int rows, int snapTopRow, int requestedTopRow,
                                          int cursorCol, int cursorRow, int cursorStyle, int modeFlags,
                                          int defaultFg, int defaultBg, int cursorColor, int parsedCombining) {
+        mCursorCacheValid = true;
         mCachedCursorEmulator = emulator;
-        mCachedCursorTopRow = topRow;
+        mCachedCursorTopRow = snapTopRow;
+        mCachedCursorRequestedTopRow = requestedTopRow;
         mCachedCursorCol = cursorCol;
         mCachedCursorRow = cursorRow;
         mCachedCursorStyle = cursorStyle;
@@ -585,9 +665,11 @@ public final class TerminalRenderer {
         mCachedCursorDefaultBg = defaultBg;
         mCachedCursorColor = cursorColor;
 
-        if ((modeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) == 0
-                || cursorRow < snapTopRow || cursorRow >= snapTopRow + rows
-                || cursorCol < 0 || cursorCol >= columns) {
+        boolean inViewport = cursorRow >= snapTopRow && cursorRow < snapTopRow + rows
+            && cursorCol >= 0 && cursorCol < columns;
+        mCachedCursorInViewport = inViewport;
+
+        if ((modeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) == 0 || !inViewport) {
             mHasCachedCursor = false;
             return;
         }
@@ -666,12 +748,22 @@ public final class TerminalRenderer {
         mGraphicsRenderer.setGraphicsInvalidator(invalidator);
     }
 
-    public void clearGraphicsDecoderState() {
-        mGraphicsRenderer.clearCache();
+    void transferGraphicsFrom(TerminalRenderer old) {
+        if (old == null || old == this) return;
+        this.mGraphicsRenderer = old.mGraphicsRenderer;
+        old.mGraphicsRenderer = new TerminalGraphicsRenderer();
+    }
+
+    void invalidateRowCache() {
         if (mApi29RowCache != null) {
             mApi29RowCache.invalidateAll();
         }
         mCachedRowMetaValid = false;
+    }
+
+    public void clearGraphicsDecoderState() {
+        mGraphicsRenderer.clearCache();
+        invalidateRowCache();
     }
 
     public void trimMemoryOnBackground() {
@@ -721,6 +813,7 @@ public final class TerminalRenderer {
         } else {
             ByteBuffer snap = (snapRc > 0) ? mEmulator.getSnapshotBuffer() : null;
             if (snap == null) {
+                mCursorCacheValid = false;
                 mHasCachedCursor = false;
                 mCachedCursorEmulator = null;
                 mLastSnapshotEmulator = null;
@@ -731,6 +824,7 @@ public final class TerminalRenderer {
             totalInts = snap.remaining() >>> 2;
             ints = ensureSnapshotInts(snap);
             if (ints == null) {
+                mCursorCacheValid = false;
                 mHasCachedCursor = false;
                 mCachedCursorEmulator = null;
                 mLastSnapshotEmulator = null;
@@ -792,8 +886,11 @@ public final class TerminalRenderer {
             placementInts = mGraphicsRenderer.fetchVisiblePlacements(mEmulator);
             if (placementInts > 0) {
                 mGraphicsRenderer.prepareGraphicsFrame(mEmulator, placementInts);
+                canvas.save();
+                canvas.clipRect(0f, 0f, columns * mFontWidth, rows * mFontLineSpacing);
                 mGraphicsRenderer.drawGraphicsPlacements(
                     mEmulator, canvas, placementInts, rows, true, mFontWidth, mFontLineSpacing);
+                canvas.restore();
             }
         }
         if (placementInts == 0) {
@@ -893,9 +990,19 @@ public final class TerminalRenderer {
             }
 
             int rowInspect = mCachedRowInspect[r];
+            long precomputedBaseHash = 0L;
             if (rowInspect < 0) {
-                rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, visualAttrMask);
-                mCachedRowInspect[r] = rowInspect;
+                if (rowCache != null) {
+                    precomputedBaseHash = inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, visualAttrMask,
+                        mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
+                        combStart, combEnd, rowCellBase, mRowInspectOut);
+                    rowInspect = mRowInspectOut[0];
+                    mCachedRowInspect[r] = rowInspect;
+                    mCachedRowBaseHash[r] = precomputedBaseHash;
+                } else {
+                    rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, visualAttrMask);
+                    mCachedRowInspect[r] = rowInspect;
+                }
             }
             if ((rowInspect & ROW_BLINK_SLOW) != 0) mHasVisibleSlowBlinkCells = true;
             if ((rowInspect & ROW_BLINK_RAPID) != 0) mHasVisibleRapidBlinkCells = true;
@@ -915,7 +1022,9 @@ public final class TerminalRenderer {
                     (((rowInspect & ROW_BLINK_SLOW) != 0 && !mSlowTextBlinkVisible) ? ROW_BLINK_SLOW : 0)
                     | (((rowInspect & ROW_BLINK_RAPID) != 0 && !mRapidTextBlinkVisible) ? ROW_BLINK_RAPID : 0);
                 final boolean canReuseBaseHash = (selx1 < 0 && selx2 < 0 && activeBlinkMask == 0);
-                long rowHash = canReuseBaseHash ? mCachedRowBaseHash[r] : 0L;
+                long rowHash = canReuseBaseHash
+                    ? (precomputedBaseHash != 0L ? precomputedBaseHash : mCachedRowBaseHash[r])
+                    : 0L;
                 if (rowHash == 0L) {
                     rowHash = computeRowHash(ints, rowIntBase, columns, selx1, selx2,
                         mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
@@ -930,7 +1039,7 @@ public final class TerminalRenderer {
                     if (rc != null) {
                         boolean recorded = false;
                         try {
-                            renderRowFromSnapshot(rc, ints, r, columns, cellsStartInt, parsedCombining,
+                            renderRowFromSnapshot(rc, ints, r, columns, cellsStartInt, combStart, combEnd,
                                 defaultFg, defaultBg, canvasClearColor, reverseVideo,
                                 cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, rowHeightPx, visualAttrMask);
                             recorded = true;
@@ -938,25 +1047,29 @@ public final class TerminalRenderer {
                             rowCache.endRecord(recorded ? canvas : null, cellTop);
                         }
                     } else {
-                        renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, parsedCombining,
+                        renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd,
                             defaultFg, defaultBg, canvasClearColor, reverseVideo,
                             cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, cellBottom, visualAttrMask);
                     }
                 }
             } else {
-                renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, parsedCombining,
+                renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd,
                     defaultFg, defaultBg, canvasClearColor, reverseVideo,
                     cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, cellBottom, visualAttrMask);
             }
         }
 
         if (placementInts > 0) {
+            canvas.save();
+            canvas.clipRect(0f, 0f, columns * mFontWidth, rows * mFontLineSpacing);
             mGraphicsRenderer.drawGraphicsPlacements(
                 mEmulator, canvas, placementInts, rows, false, mFontWidth, mFontLineSpacing);
+            canvas.restore();
         }
 
-        if (snapshotUpdated || !mHasCachedCursor || mCachedCursorEmulator != mEmulator || mCachedCursorTopRow != topRow) {
-            cacheCursorCellFromInts(mEmulator, topRow, ints, totalInts, columns, rows, snapTopRow,
+        if (snapshotUpdated || !mCursorCacheValid || mCachedCursorEmulator != mEmulator
+                || (mCachedCursorTopRow != snapTopRow && mCachedCursorRequestedTopRow != topRow)) {
+            cacheCursorCellFromInts(mEmulator, ints, totalInts, columns, rows, snapTopRow, topRow,
                 cursorCol, cursorRow, cursorShape, modeFlags, defaultFg, defaultBg, cursorColor, parsedCombining);
         }
     }
@@ -1182,13 +1295,14 @@ public final class TerminalRenderer {
     }
 
     private boolean renderRowFromSnapshot(Canvas canvas, int[] ints, int r, int columns, int cellsStartInt,
-                                          int parsedCombining, int defaultFg, int defaultBg, int canvasClearColor,
+                                          int combStart, int combEnd, int defaultFg, int defaultBg, int canvasClearColor,
                                           boolean reverseVideo, int cursorX, int cursorCol, int cursorColor,
                                           int cursorShape, int selx1, int selx2, float cellBottom, int visualAttrMask) {
         ensureRowScratchCapacity(columns, columns * 4);
         ensureRunScratchCapacity(columns);
         int charCursor = 0;
         int lastNonBlankCol = -1;
+        int rowCombCursor = combStart;
         final int rowCellBase = r * columns;
         final int rowIntBase = cellsStartInt + rowCellBase * 4;
 
@@ -1234,11 +1348,14 @@ public final class TerminalRenderer {
             }
             charCursor += baseCount;
 
-            if (parsedCombining > 0 && (flags & (1 << 18)) != 0) {
-                int entryIdx = findCombiningEntryIndex(parsedCombining, rowCellBase + c);
-                if (entryIdx >= 0) {
-                    int cpOff = mCombiningOffset[entryIdx];
-                    int cpLen = mCombiningLen[entryIdx];
+            if (rowCombCursor < combEnd && (flags & (1 << 18)) != 0) {
+                int targetCellIdx = rowCellBase + c;
+                while (rowCombCursor < combEnd && mCombiningCellIdx[rowCombCursor] < targetCellIdx) {
+                    rowCombCursor++;
+                }
+                if (rowCombCursor < combEnd && mCombiningCellIdx[rowCombCursor] == targetCellIdx) {
+                    int cpOff = mCombiningOffset[rowCombCursor];
+                    int cpLen = mCombiningLen[rowCombCursor];
                     if (mRowChars.length < charCursor + cpLen * 2) {
                         ensureRowScratchCapacity(columns, charCursor + cpLen * 2 + 16);
                     }
@@ -1250,6 +1367,7 @@ public final class TerminalRenderer {
                         }
                         charCursor += added;
                     }
+                    rowCombCursor++;
                 }
             }
             mColCharCount[c] = charCursor - mColCharOffset[c];
@@ -1516,13 +1634,14 @@ public final class TerminalRenderer {
     public final void renderCursor(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                                    int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
         if (!mEmulator.shouldCursorBeVisible()) return;
-        boolean cacheHit = (mHasCachedCursor
-            && (mCachedCursorModeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) != 0
+        boolean cacheHit = (mCursorCacheValid
             && mCachedCursorEmulator == mEmulator
-            && mCachedCursorTopRow == topRow
+            && (mCachedCursorTopRow == topRow || mCachedCursorRequestedTopRow == topRow)
             && mCachedCursorCol == mEmulator.getCursorCol()
             && mCachedCursorRow == mEmulator.getCursorRow()
-            && mCachedCursorStyle == mEmulator.getCursorStyle());
+            && mCachedCursorStyle == mEmulator.getCursorStyle()
+            && (mHasCachedCursor || !mCachedCursorInViewport
+                || (mCachedCursorModeFlags & TerminalEmulator.MODE_FLAG_CURSOR_VISIBLE) != 0));
 
         if (!cacheHit) {
             if (mEmulator.getCachedTopRow() != topRow) {
@@ -1557,7 +1676,7 @@ public final class TerminalRenderer {
             int parsedCombining = (combiningCount > 0)
                 ? parseCombiningTable(ints, 16 + columns * rows * 4, combiningCount, totalInts)
                 : 0;
-            cacheCursorCellFromInts(mEmulator, topRow, ints, totalInts, columns, rows, snapTopRow,
+            cacheCursorCellFromInts(mEmulator, ints, totalInts, columns, rows, snapTopRow, topRow,
                 cursorCol, cursorRow, cursorStyle, modeFlags, defaultFg, defaultBg, cursorColor, parsedCombining);
         }
 
@@ -1565,7 +1684,7 @@ public final class TerminalRenderer {
             return;
         }
 
-        final float cellTop = (mCachedCursorRow - topRow) * mFontLineSpacing;
+        final float cellTop = (mCachedCursorRow - mCachedCursorTopRow) * mFontLineSpacing;
         final float cellBottom = cellTop + mFontLineSpacing;
         final float textBaseline = cellTop + mFontVerticalPadding - mFontAscent;
         final float cursorLeft = mCachedCursorDrawCol * mFontWidth;
@@ -1872,23 +1991,11 @@ public final class TerminalRenderer {
             targetTypeface = mTypefaceRegular;
         }
 
-        Paint paint = hasLigatureCandidate(text, startCharIndex, runWidthChars) ? mLigaturePaint : mTextPaint;
-        if (paint.getTypeface() != targetTypeface) {
-            paint.setTypeface(targetTypeface);
-        }
-        if (paint.isFakeBoldText() != fakeBold) {
-            paint.setFakeBoldText(fakeBold);
-        }
-        float targetSkew = fakeItalic ? -0.25f : 0.f;
-        if (paint.getTextSkewX() != targetSkew) {
-            paint.setTextSkewX(targetSkew);
-        }
-        if (paint.isStrikeThruText() != strikeThrough) {
-            paint.setStrikeThruText(strikeThrough);
-        }
-        if (paint.getColor() != foreColor) {
-            paint.setColor(foreColor);
-        }
+        TrackedPaint trackedPaint = hasLigatureCandidate(text, startCharIndex, runWidthChars)
+            ? mTrackedLigaturePaint
+            : mTrackedTextPaint;
+        trackedPaint.sync(targetTypeface, fakeBold, fakeItalic ? -0.25f : 0.f, strikeThrough, foreColor);
+        Paint paint = trackedPaint.paint;
 
         int firstCp = (runWidthChars > 0)
             ? Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars)
@@ -1899,7 +2006,7 @@ public final class TerminalRenderer {
                 canvas, text, startCharIndex, runWidthChars, runWidthColumns,
                 left, cellTop, right, cellBottom, foreColor, mBoxFillPaint, mFontLineSpacing);
         if (!drewGeometric && runWidthChars > 0) {
-            int codePoint = Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars);
+            int codePoint = firstCp;
             boolean singleCodePointRun = (Character.charCount(codePoint) == runWidthChars);
             boolean isSingleCharFastAscii = (runWidthColumns == 1 && runWidthChars == 1
                 && text[startCharIndex] >= 32 && text[startCharIndex] <= 126);
@@ -1988,7 +2095,7 @@ public final class TerminalRenderer {
         }
 
         int colsClamped = (wCols <= 1) ? 1 : 2;
-        float exactAdvPx = (advancePx > 0f && paint == mTextPaint && !paint.isFakeBoldText())
+        float exactAdvPx = (advancePx > 0f && paint == mTextPaint && !mTrackedTextPaint.fakeBold)
             ? advancePx
             : measureExactAdvance(paint, text, startCharIndex, runWidthChars);
         computeFallbackGlyphConstraint(codePoint, colsClamped, mFontWidth, mFontAscent, mTextSize, exactAdvPx, out8);
@@ -2052,6 +2159,50 @@ public final class TerminalRenderer {
             mUnderlinePath.quadTo(mid + (xNext - mid) * 0.5f, y + waveHeight, xNext, y);
         }
         canvas.drawPath(mUnderlinePath, mUnderlinePaint);
+    }
+
+    private static final class TrackedPaint {
+        final Paint paint;
+        Typeface typeface;
+        boolean fakeBold;
+        float skewX;
+        boolean strikeThru;
+        int color;
+
+        TrackedPaint(Paint paint) {
+            this.paint = paint;
+        }
+
+        void initFromPaint(Typeface initialTf) {
+            this.typeface = initialTf;
+            this.fakeBold = false;
+            this.skewX = 0f;
+            this.strikeThru = false;
+            this.color = paint.getColor();
+        }
+
+        void sync(Typeface targetTf, boolean targetFakeBold, float targetSkew, boolean targetStrike, int targetColor) {
+            if (typeface != targetTf) {
+                typeface = targetTf;
+                paint.setTypeface(targetTf);
+            }
+            if (fakeBold != targetFakeBold) {
+                fakeBold = targetFakeBold;
+                paint.setFakeBoldText(targetFakeBold);
+            }
+            if (skewX != targetSkew) {
+                skewX = targetSkew;
+                paint.setTextSkewX(targetSkew);
+            }
+            if (strikeThru != targetStrike) {
+                strikeThru = targetStrike;
+                paint.setStrikeThruText(targetStrike);
+            }
+            if (color != targetColor) {
+                color = targetColor;
+                paint.setColor(targetColor);
+            }
+        }
     }
 
     static boolean hasLigatureCandidate(char[] text, int start, int count) {

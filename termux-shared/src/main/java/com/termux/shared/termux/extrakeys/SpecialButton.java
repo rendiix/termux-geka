@@ -18,6 +18,7 @@ public class SpecialButton {
 
     /** The special button key. */
     private final String key;
+    private final int mHash;
 
     /**
      * Initialize a {@link SpecialButton}.
@@ -28,6 +29,7 @@ public class SpecialButton {
      */
     public SpecialButton(@NonNull final String key) {
         this.key = key;
+        this.mHash = key.hashCode();
         map.put(key, this);
     }
 
@@ -60,7 +62,7 @@ public class SpecialButton {
 
     @Override
     public int hashCode() {
-        return Objects.hash(key);
+        return mHash;
     }
 
     @NonNull

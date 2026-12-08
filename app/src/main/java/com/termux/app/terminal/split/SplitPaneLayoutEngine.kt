@@ -246,7 +246,13 @@ object SplitPaneLayoutEngine {
         } else {
             val slot = requestedSlotIndex.coerceIn(0, 3)
             if (slot < handles.size) {
-                handles[slot] = targetHandle
+                if (!focusTarget && handles[slot] == previousActiveHandle
+                    && handles.size < (requestedPreset?.slotCount ?: 4)
+                ) {
+                    handles.add(slot, targetHandle)
+                } else {
+                    handles[slot] = targetHandle
+                }
             } else {
                 handles.add(targetHandle)
             }
@@ -347,6 +353,79 @@ object SplitPaneLayoutEngine {
         val temp = swapped[fromSlot]
         swapped[fromSlot] = swapped[toSlot]
         swapped[toSlot] = temp
-        return state.copy(paneSessionHandles = swapped, activeSlotIndex = toSlot)
+        val nextActive = when (state.activeSlotIndex) {
+            fromSlot -> toSlot
+            toSlot -> fromSlot
+            else -> state.activeSlotIndex
+        }
+        return state.copy(paneSessionHandles = swapped, activeSlotIndex = nextActive)
+    }
+
+    @JvmStatic
+    fun restoreValidState(
+        candidate: SplitPaneState?,
+        availableHandles: Set<String>
+    ): SplitPaneState? {
+        if (candidate == null || candidate.paneSessionHandles.isEmpty()) {
+            return null
+        }
+        val validHandles = candidate.paneSessionHandles
+            .asSequence()
+            .filter { it.isNotEmpty() && it in availableHandles }
+            .distinct()
+            .toList()
+        if (validHandles.isEmpty()) {
+            return null
+        }
+        val effectivePreset = when {
+            validHandles.size <= 1 -> SplitLayoutPreset.SINGLE
+            validHandles.size == candidate.preset.slotCount -> candidate.preset
+            else -> SplitLayoutPreset.downgradeForPaneCount(validHandles.size, candidate.preset)
+        }
+        val activeIndex = candidate.activeSessionHandle
+            ?.let { validHandles.indexOf(it) }
+            ?.takeIf { it >= 0 }
+            ?: candidate.activeSlotIndex.coerceIn(0, validHandles.lastIndex)
+        return SplitPaneState(
+            preset = effectivePreset,
+            paneSessionHandles = validHandles,
+            activeSlotIndex = activeIndex
+        )
+    }
+
+    @JvmStatic
+    fun serializeState(state: SplitPaneState?): String? {
+        if (state == null) return null
+        val handles = state.paneSessionHandles
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.contains('|') && !it.contains(',') }
+            .distinct()
+            .toList()
+        if (handles.isEmpty()) return null
+        val activeSlot = state.activeSlotIndex.coerceIn(0, handles.lastIndex)
+        return "v1|${state.preset.id}|$activeSlot|${handles.joinToString(",")}"
+    }
+
+    @JvmStatic
+    fun deserializeState(raw: String?): SplitPaneState? {
+        if (raw.isNullOrBlank()) return null
+        val parts = raw.trim().split('|', limit = 4)
+        if (parts.size != 4 || parts[0] != "v1") return null
+        val preset = SplitLayoutPreset.entries.firstOrNull { it.id == parts[1] } ?: return null
+        val activeSlot = parts[2].toIntOrNull() ?: return null
+        val handles = parts[3]
+            .split(',')
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (handles.isEmpty()) return null
+        return SplitPaneState(
+            preset = preset,
+            paneSessionHandles = handles,
+            activeSlotIndex = activeSlot.coerceIn(0, handles.lastIndex)
+        )
     }
 }

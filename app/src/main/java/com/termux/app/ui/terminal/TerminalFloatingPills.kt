@@ -65,6 +65,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 @Immutable
+data class AnchorRect(
+    val leftPx: Int = 0,
+    val topPx: Int = 0,
+    val rightPx: Int = 0,
+    val bottomPx: Int = 0
+)
+
+@Immutable
 data class SelectionPillUiState(
     val visible: Boolean = false,
     val hiddenForDrag: Boolean = false,
@@ -94,14 +102,15 @@ fun TextSelectionFloatingPill(
     onSelectLine: () -> Unit,
     onToggleBlock: () -> Unit,
     onMore: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    anchorProvider: (() -> AnchorRect)? = null
 ) {
     val shown = state.visible && !state.hiddenForDrag
     AnchoredOverlayBox(
-        anchorLeftPx = state.leftPx,
-        anchorTopPx = state.topPx,
-        anchorRightPx = state.rightPx,
-        anchorBottomPx = state.bottomPx,
+        anchorLeftProvider = { anchorProvider?.invoke()?.leftPx ?: state.leftPx },
+        anchorTopProvider = { anchorProvider?.invoke()?.topPx ?: state.topPx },
+        anchorRightProvider = { anchorProvider?.invoke()?.rightPx ?: state.rightPx },
+        anchorBottomProvider = { anchorProvider?.invoke()?.bottomPx ?: state.bottomPx },
         modifier = modifier.fillMaxSize()
     ) {
         AnimatedVisibility(
@@ -187,10 +196,10 @@ fun LinkTargetFloatingPill(
     val anchorX = active?.anchorX ?: 0
     val anchorY = active?.anchorY ?: 0
     AnchoredOverlayBox(
-        anchorLeftPx = anchorX - 36,
-        anchorTopPx = anchorY - 24,
-        anchorRightPx = anchorX + 36,
-        anchorBottomPx = anchorY + 24,
+        anchorLeftProvider = { anchorX - 36 },
+        anchorTopProvider = { anchorY - 24 },
+        anchorRightProvider = { anchorX + 36 },
+        anchorBottomProvider = { anchorY + 24 },
         modifier = modifier.fillMaxSize()
     ) {
         AnimatedVisibility(
@@ -393,10 +402,10 @@ private fun FloatingPillIconButton(
  */
 @Composable
 private fun AnchoredOverlayBox(
-    anchorLeftPx: Int,
-    anchorTopPx: Int,
-    anchorRightPx: Int,
-    anchorBottomPx: Int,
+    anchorLeftProvider: () -> Int,
+    anchorTopProvider: () -> Int,
+    anchorRightProvider: () -> Int,
+    anchorBottomProvider: () -> Int,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -420,6 +429,10 @@ private fun AnchoredOverlayBox(
         val placeables = measurables.map { it.measure(childConstraints) }
 
         layout(maxW, maxH) {
+            val anchorLeftPx = anchorLeftProvider()
+            val anchorTopPx = anchorTopProvider()
+            val anchorRightPx = anchorRightProvider()
+            val anchorBottomPx = anchorBottomProvider()
             placeables.forEach { placeable ->
                 val centerX = (anchorLeftPx + anchorRightPx) / 2
                 val maxX = max(edgeMarginPx, maxW - placeable.width - edgeMarginPx)

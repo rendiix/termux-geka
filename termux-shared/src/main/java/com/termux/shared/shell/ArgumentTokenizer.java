@@ -36,8 +36,8 @@
 
 package com.termux.shared.shell;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedList;
 
 /**
  * Utility class which can tokenize a String into a list of String arguments,
@@ -69,7 +69,7 @@ public abstract class ArgumentTokenizer {
      */
     public static List<String> tokenize(String arguments, boolean stringify) {
 
-        LinkedList<String> argList = new LinkedList<String>();
+        ArrayList<String> argList = new ArrayList<>();
         StringBuilder currArg = new StringBuilder();
         boolean escaped = false;
         int state = NO_TOKEN_STATE;  // start in the NO_TOKEN_STATE
@@ -157,7 +157,7 @@ public abstract class ArgumentTokenizer {
                                 else if (state == NORMAL_TOKEN_STATE) {
                                     // Whitespace ends the token; start a new one
                                     argList.add(currArg.toString());
-                                    currArg = new StringBuilder();
+                                    currArg.setLength(0);
                                     state = NO_TOKEN_STATE;
                                 }
                         }
@@ -191,37 +191,35 @@ public abstract class ArgumentTokenizer {
      * appropriately.
      */
     protected static String _escapeQuotesAndBackslashes(String s) {
-        final StringBuilder buf = new StringBuilder(s);
-
-        // Walk backwards, looking for quotes or backslashes.
-        //  If we see any, insert an extra backslash into the buffer at
-        //  the same index.  (By walking backwards, the index into the buffer
-        //  will remain correct as we change the buffer.)
-        for (int i = s.length()-1; i >= 0; i--) {
+        int len = s.length();
+        final StringBuilder buf = new StringBuilder(len + 8);
+        for (int i = 0; i < len; i++) {
             char c = s.charAt(i);
-            if ((c == '\\') || (c == '"')) {
-                buf.insert(i, '\\');
-            }
-            // Replace any special characters with escaped versions
-            else if (c == '\n') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\n");
-            }
-            else if (c == '\t') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\t");
-            }
-            else if (c == '\r') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\r");
-            }
-            else if (c == '\b') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\b");
-            }
-            else if (c == '\f') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\f");
+            switch (c) {
+                case '\\':
+                    buf.append("\\\\");
+                    break;
+                case '"':
+                    buf.append("\\\"");
+                    break;
+                case '\n':
+                    buf.append("\\n");
+                    break;
+                case '\t':
+                    buf.append("\\t");
+                    break;
+                case '\r':
+                    buf.append("\\r");
+                    break;
+                case '\b':
+                    buf.append("\\b");
+                    break;
+                case '\f':
+                    buf.append("\\f");
+                    break;
+                default:
+                    buf.append(c);
+                    break;
             }
         }
         return buf.toString();

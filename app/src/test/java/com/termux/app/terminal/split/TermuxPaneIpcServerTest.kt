@@ -436,6 +436,12 @@ class TermuxPaneIpcServerTest {
 
         val posixEscaped = TermuxPaneIpcServer.buildRunWrapper("find . -exec echo {} \\;", "abc123", ShellFlavor.POSIX)
         assertTrue(posixEscaped.contains("{ find . -exec echo {} \\; ; };"))
+
+        val fishComment = TermuxPaneIpcServer.buildRunWrapper("echo hi # cmt", "abc123", ShellFlavor.FISH)
+        assertTrue(fishComment.contains("begin; echo hi # cmt\nend;"))
+
+        val posixComment = TermuxPaneIpcServer.buildRunWrapper("echo hi # cmt", "abc123", ShellFlavor.POSIX)
+        assertTrue(posixComment.contains("{ echo hi # cmt\n};"))
     }
 
     @Test
@@ -585,5 +591,95 @@ class TermuxPaneIpcServerTest {
         assertEquals("b\nc", PaneIpcShellInspector.tailLines("a\r\nb\r\nc\r\n", 2))
         assertEquals("c", PaneIpcShellInspector.tailLines("a\nb\nc\n", 1))
         assertEquals("line1\nline2", PaneIpcShellInspector.tailLines("line1\nline2", 2))
+    }
+
+    @Test
+    fun httpCodecAndSplitRunEdgeCases_areHandledSafely() {
+        // 1. Pre-auth oversized Content-Length must still return 401 (auth before body/size)
+        java.net.Socket("127.0.0.1", server.port).use { sock ->
+            sock.soTimeout = 2000
+            val out = sock.getOutputStream()
+            out.write(
+                ("POST /v1/send?target=P1 HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Content-Length: 4194304\r\n\r\n").toByteArray(StandardCharsets.ISO_8859_1)
+            )
+            out.flush()
+            val resp = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+            assertTrue(resp.startsWith("HTTP/1.1 401"))
+        }
+
+        // 2. Truncated body must be rejected with 400 and never executed
+        val payloadsBefore = fakeBridge.sentPayloads.size
+        java.net.Socket("127.0.0.1", server.port).use { sock ->
+            sock.soTimeout = 2000
+            val out = sock.getOutputStream()
+            out.write(
+                ("POST /v1/send?target=P1 HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "X-Termux-Pane-Token: ${server.getToken()}\r\n" +
+                    "Content-Length: 20\r\n\r\npartial").toByteArray(StandardCharsets.ISO_8859_1)
+            )
+            out.flush()
+            sock.shutdownOutput()
+            val resp = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+            assertTrue(resp.startsWith("HTTP/1.1 400"))
+        }
+        assertEquals(payloadsBefore, fakeBridge.sentPayloads.size)
+
+        // 3. Chunked Transfer-Encoding is decoded cleanly
+        java.net.Socket("127.0.0.1", server.port).use { sock ->
+            sock.soTimeout = 2000
+            val out = sock.getOutputStream()
+            out.write(
+                ("POST /v1/send?target=P2 HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "X-Termux-Pane-Token: ${server.getToken()}\r\n" +
+                    "Transfer-Encoding: chunked\r\n\r\n" +
+                    "5\r\nhello\r\n0\r\n\r\n").toByteArray(StandardCharsets.ISO_8859_1)
+            )
+            out.flush()
+            val resp = sock.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+            assertTrue(resp.startsWith("HTTP/1.1 200"))
+        }
+        assertEquals("h2" to "hello\r", fakeBridge.sentPayloads.last())
+
+        // 4. Nonexistent target on /v1/split returns 404; --no-focus omits slot 0 overwrite
+        assertEquals(404, http("POST", "/v1/split?preset=2v&target=nonexistent").first)
+        assertEquals(200, http("POST", "/v1/split?preset=2v&target=P2&focus=0").first)
+        assertEquals(null, fakeBridge.lastSplitOptions?.get(3))
+
+        // 5. CLI uses --data-binary @- instead of "$payload" for send and run
+        val cliText = File(prefixDir, "bin/termux-pane").readText(StandardCharsets.UTF_8)
+        assertFalse(cliText.contains("--data-binary \"\$payload\""))
+        assertTrue(cliText.contains("--data-binary @-"))
+    }
+
+    @Test
+    fun httpCodec_rejectsExcessiveTrailersAndEnforcesSlowlorisDeadline() {
+        // Excessive chunked trailers (> 64 lines) must return 400
+        val trailers = (1..70).joinToString("") { "X-T$it: v\r\n" }
+        val req = ("POST /v1/send?target=P1 HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            "Transfer-Encoding: chunked\r\n\r\n" +
+            "0\r\n$trailers\r\n").toByteArray(StandardCharsets.ISO_8859_1)
+        val res = PaneIpcHttpCodec.readHttpRequestResult(java.io.ByteArrayInputStream(req))
+        assertTrue(res is PaneIpcReadResult.Error && res.status == 400)
+
+        // Slow drip below totalDeadlineMs must time out with 408 without looping past deadline
+        val slowStream = object : java.io.InputStream() {
+            override fun read(): Int {
+                Thread.sleep(60)
+                return 'A'.code
+            }
+        }
+        val t0 = System.nanoTime()
+        val slowRes = PaneIpcHttpCodec.readHttpRequestResult(
+            input = slowStream,
+            totalDeadlineMs = 150L
+        )
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+        assertTrue(slowRes is PaneIpcReadResult.Error && slowRes.status == 408)
+        assertTrue("Expected timeout near 150ms, took ${elapsedMs}ms", elapsedMs < 1_000L)
     }
 }

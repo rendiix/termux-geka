@@ -1,7 +1,10 @@
 package com.termux.app.terminal.split
 
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import java.io.File
+import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
@@ -23,16 +26,53 @@ internal object PaneIpcShellInspector {
         // Split marker prefix and id in printf arguments so interactive shell prompt/echo
         // never contains the literal __TP_S_<id>__ or __TP_E_<id>: strings.
         // Leading space also avoids polluting interactive shell history.
+        val normalizedCmd = trimmedCmd.replace("\r\n", "\n").replace('\r', '\n')
+        val trailingBackslash = endsWithOddBackslashes(normalizedCmd)
+        val needsNewlineSeparator = normalizedCmd.contains('#')
+            || normalizedCmd.contains('\n')
+            || trailingBackslash
+            || endsWithUnescapedAmpersand(normalizedCmd)
+        val newlineBreak = if (trailingBackslash) "\n\n" else "\n"
         return when (shellFlavor) {
             TermuxPaneIpcServer.ShellFlavor.FISH -> {
-                val body = if (endsWithUnescapedSemicolon(trimmedCmd)) trimmedCmd else "$trimmedCmd;"
-                " printf '%s%s__\\n' '__TP_S_' '$markerId'; begin; $body end; set -l __tp_rc \$status; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \$__tp_rc"
+                if (needsNewlineSeparator) {
+                    " printf '%s%s__\\n' '__TP_S_' '$markerId'; begin; $normalizedCmd${newlineBreak}end; set -l __tp_rc \$status; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \$__tp_rc"
+                } else {
+                    val body = if (endsWithUnescapedSemicolon(normalizedCmd)) normalizedCmd else "$normalizedCmd;"
+                    " printf '%s%s__\\n' '__TP_S_' '$markerId'; begin; $body end; set -l __tp_rc \$status; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \$__tp_rc"
+                }
             }
             TermuxPaneIpcServer.ShellFlavor.POSIX -> {
-                val body = if (endsWithUnescapedSemicolon(trimmedCmd)) trimmedCmd else "$trimmedCmd ;"
-                " printf '%s%s__\\n' '__TP_S_' '$markerId'; { $body }; __tp_rc=\$?; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \"\$__tp_rc\""
+                if (needsNewlineSeparator) {
+                    " printf '%s%s__\\n' '__TP_S_' '$markerId'; { $normalizedCmd${newlineBreak}}; __tp_rc=\$?; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \"\$__tp_rc\""
+                } else {
+                    val body = if (endsWithUnescapedSemicolon(normalizedCmd)) normalizedCmd else "$normalizedCmd ;"
+                    " printf '%s%s__\\n' '__TP_S_' '$markerId'; { $body }; __tp_rc=\$?; printf '\\n%s%s:%d__\\n' '__TP_E_' '$markerId' \"\$__tp_rc\""
+                }
             }
         }
+    }
+
+    private fun endsWithOddBackslashes(cmd: String): Boolean {
+        var backslashes = 0
+        var idx = cmd.length - 1
+        while (idx >= 0 && cmd[idx] == '\\') {
+            backslashes++
+            idx--
+        }
+        return (backslashes and 1) == 1
+    }
+
+    private fun endsWithUnescapedAmpersand(cmd: String): Boolean {
+        val trimmed = cmd.trimEnd(' ', '\t')
+        if (!trimmed.endsWith('&')) return false
+        var backslashes = 0
+        var idx = trimmed.length - 2
+        while (idx >= 0 && trimmed[idx] == '\\') {
+            backslashes++
+            idx--
+        }
+        return backslashes % 2 == 0
     }
 
     private fun endsWithUnescapedSemicolon(cmd: String): Boolean {
@@ -73,10 +113,15 @@ internal object PaneIpcShellInspector {
             val argv0 = try {
                 val f = File(procEntry, "cmdline")
                 if (f.isFile) {
-                    val bytes = f.readBytes()
-                    val nul = bytes.indexOf(0)
-                    val len = if (nul >= 0) nul else bytes.size
-                    String(bytes, 0, len, StandardCharsets.UTF_8)
+                    val buf = ByteArray(256)
+                    val readLen = FileInputStream(f).use { it.read(buf) }
+                    if (readLen > 0) {
+                        var len = 0
+                        while (len < readLen && buf[len] != 0.toByte()) {
+                            len++
+                        }
+                        if (len > 0) String(buf, 0, len, StandardCharsets.UTF_8) else null
+                    } else null
                 } else null
             } catch (_: Throwable) {
                 null
@@ -86,20 +131,57 @@ internal object PaneIpcShellInspector {
         return TermuxPaneIpcServer.ShellFlavor.POSIX
     }
 
-    private val WHITESPACE_REGEX = Regex("\\s+")
-
     private fun readTpgid(statFile: File): Int {
-        val line = try {
+        val buf = ByteArray(512)
+        val n = try {
             if (!statFile.isFile) return -1
-            statFile.readText(StandardCharsets.UTF_8)
+            FileInputStream(statFile).use { it.read(buf) }
         } catch (_: Throwable) {
             return -1
         }
-        val rparen = line.lastIndexOf(')')
-        if (rparen < 0 || rparen + 1 >= line.length) return -1
-        val fields = line.substring(rparen + 1).trim().split(WHITESPACE_REGEX)
-        if (fields.size <= 5) return -1
-        return fields[5].toIntOrNull() ?: -1
+        if (n <= 0) return -1
+
+        var rparen = -1
+        for (i in n - 1 downTo 0) {
+            if (buf[i] == ')'.code.toByte()) {
+                rparen = i
+                break
+            }
+        }
+        if (rparen < 0) return -1
+
+        // /proc/<pid>/stat fields after ')': state(0) ppid(1) pgrp(2) session(3) tty_nr(4) tpgid(5)
+        var i = rparen + 1
+        var fieldIdx = 0
+        while (i < n) {
+            while (i < n && (buf[i] == ' '.code.toByte() || buf[i] == '\t'.code.toByte() || buf[i] == '\n'.code.toByte())) {
+                i++
+            }
+            if (i >= n) break
+            val tokenStart = i
+            while (i < n && buf[i] != ' '.code.toByte() && buf[i] != '\t'.code.toByte() && buf[i] != '\n'.code.toByte()) {
+                i++
+            }
+            if (fieldIdx == 5) {
+                var neg = false
+                var p = tokenStart
+                if (p < i && buf[p] == '-'.code.toByte()) {
+                    neg = true
+                    p++
+                }
+                if (p >= i) return -1
+                var value = 0
+                while (p < i) {
+                    val d = buf[p].toInt() - '0'.code
+                    if (d !in 0..9) return -1
+                    value = value * 10 + d
+                    p++
+                }
+                return if (neg) -value else value
+            }
+            fieldIdx++
+        }
+        return -1
     }
 
     private fun classifyShellBinary(rawName: String?): TermuxPaneIpcServer.ShellFlavor? {
@@ -116,6 +198,10 @@ internal object PaneIpcShellInspector {
     private fun readLinkSafe(file: File): String? {
         try {
             return Os.readlink(file.absolutePath)
+        } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.EACCES || e.errno == OsConstants.ENOTDIR) {
+                return null
+            }
         } catch (_: Throwable) {
         }
         try {

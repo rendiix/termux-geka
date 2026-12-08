@@ -28,13 +28,24 @@ class TermuxStylingRepository(
     private val colorApplyMutex = Mutex()
     private val fontApplyMutex = Mutex()
 
+    @Volatile
+    private var cachedColorThemeCount: Int = 0
+
+    private fun resolveColorThemeCount(): Int {
+        val cached = cachedColorThemeCount
+        if (cached > 0) return cached
+        val count = NativeStyling.getColorThemeCount().coerceAtLeast(1)
+        cachedColorThemeCount = count
+        return count
+    }
+
     suspend fun getColorThemeCount(): Int = withContext(Dispatchers.IO) {
-        NativeStyling.getColorThemeCount()
+        resolveColorThemeCount()
     }
 
     suspend fun queryColorThemes(query: String, filter: ColorFilter): List<ColorThemeItem> =
         withContext(Dispatchers.IO) {
-            val maxCount = NativeStyling.getColorThemeCount().coerceAtLeast(1)
+            val maxCount = resolveColorThemeCount()
             val flatInts = IntArray(maxCount * QUERY_INT_STRIDE)
             val strings = NativeStyling.queryColorThemes(query, filter.nativeMode, flatInts)
                 ?: return@withContext emptyList()

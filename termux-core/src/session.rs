@@ -13,7 +13,7 @@ use parking_lot::{Condvar, Mutex};
 use crate::engine::{default_xterm_palette, TerminalEngine, SYNC_UPDATE_TIMEOUT_MS};
 use crate::events::{AtomicEventFlags, PendingEvents, TermuxEventProxy};
 use crate::pty::{
-    kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable_with_wake,
+    kill_child, set_pty_window_size, spawn_pty, wait_child, wait_child_cancellable_with_guard,
 };
 
 const DEFAULT_FG_FRAME_INTERVAL_MS: u64 = 16;
@@ -74,10 +74,16 @@ fn compute_idle_shrink_timeout_ms(timeout_ms: i32, parse_batch_cap: usize, elaps
     }
 }
 
-fn monotonic_approx_ms() -> u64 {
+#[inline]
+fn monotonic_approx_ms_at(now: Instant) -> u64 {
     static MONOTONIC_START: OnceLock<Instant> = OnceLock::new();
+    let start = *MONOTONIC_START.get_or_init(Instant::now);
     // Add 1ms so initial last_user_write_ms differs from 0 sentinel.
-    MONOTONIC_START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+    now.saturating_duration_since(start).as_millis() as u64 + 1
+}
+
+fn monotonic_approx_ms() -> u64 {
+    monotonic_approx_ms_at(Instant::now())
 }
 
 #[derive(Default)]
@@ -111,6 +117,7 @@ pub struct NativeSession {
     destroyed: Arc<AtomicBool>,
     eof_reached: Arc<AtomicBool>,
     child_reaped: Arc<AtomicBool>,
+    child_reap_lock: Arc<Mutex<bool>>,
     pub ui_waiting: Arc<AtomicUsize>,
     last_user_write_ms: Arc<AtomicU64>,
     write_queue: Option<SharedWriteQueue>,
@@ -224,6 +231,7 @@ impl NativeSession {
             destroyed: Arc::new(AtomicBool::new(false)),
             eof_reached: Arc::new(AtomicBool::new(false)),
             child_reaped: Arc::new(AtomicBool::new(true)),
+            child_reap_lock: Arc::new(Mutex::new(true)),
             ui_waiting: Arc::new(AtomicUsize::new(0)),
             last_user_write_ms: Arc::new(AtomicU64::new(0)),
             write_queue: None,
@@ -331,6 +339,7 @@ impl NativeSession {
         let destroyed = Arc::new(AtomicBool::new(false));
         let eof_reached = Arc::new(AtomicBool::new(false));
         let child_reaped = Arc::new(AtomicBool::new(false));
+        let child_reap_lock = Arc::new(Mutex::new(false));
         let ui_waiting = Arc::new(AtomicUsize::new(0));
         let last_user_write_ms = Arc::new(AtomicU64::new(monotonic_approx_ms()));
         let write_queue: SharedWriteQueue = Arc::new((
@@ -388,6 +397,7 @@ impl NativeSession {
         let destroyed_r = destroyed.clone();
         let eof_r = eof_reached.clone();
         let child_reaped_r = child_reaped.clone();
+        let child_reap_lock_r = child_reap_lock.clone();
         let ui_waiting_r = ui_waiting.clone();
         let last_write_r = last_user_write_ms.clone();
         let master_r = Arc::clone(&master_fd_owner);
@@ -406,6 +416,7 @@ impl NativeSession {
                     destroyed_r,
                     eof_r,
                     child_reaped_r,
+                    child_reap_lock_r,
                     ui_waiting_r,
                     last_write_r,
                     wq_r,
@@ -459,6 +470,7 @@ impl NativeSession {
             destroyed,
             eof_reached,
             child_reaped,
+            child_reap_lock,
             ui_waiting,
             last_user_write_ms,
             write_queue: Some(Arc::clone(&write_queue)),
@@ -473,8 +485,8 @@ impl NativeSession {
         })
     }
 
-    fn enqueue_write_slices(wq: &SharedWriteQueue, slices: &[Vec<u8>]) {
-        if slices.is_empty() {
+    fn enqueue_write_bytes(wq: &SharedWriteQueue, bytes: &[u8]) {
+        if bytes.is_empty() {
             return;
         }
         let (lock, cvar) = &**wq;
@@ -482,19 +494,14 @@ impl NativeSession {
         if q.closed {
             return;
         }
-        for s in slices {
-            let remaining = WRITE_QUEUE_MAX_BYTES.saturating_sub(q.buf.len());
-            if remaining == 0 {
-                break;
-            }
-            let take = s.len().min(remaining);
-            q.buf.extend_from_slice(&s[..take]);
+        if q.buf.len().saturating_add(bytes.len()) <= WRITE_QUEUE_MAX_BYTES {
+            q.buf.extend_from_slice(bytes);
+            cvar.notify_one();
         }
-        cvar.notify_one();
     }
 
     fn flush_pending_pty_writes(events: &Arc<Mutex<PendingEvents>>, wq: &SharedWriteQueue) {
-        let replies: Vec<Vec<u8>> = {
+        let replies = {
             let mut ev = events.lock();
             if ev.pty_writes.is_empty() {
                 Vec::new()
@@ -503,7 +510,7 @@ impl NativeSession {
             }
         };
         if !replies.is_empty() {
-            Self::enqueue_write_slices(wq, &replies);
+            Self::enqueue_write_bytes(wq, &replies);
         }
     }
 
@@ -611,6 +618,7 @@ impl NativeSession {
         destroyed: Arc<AtomicBool>,
         eof_reached: Arc<AtomicBool>,
         child_reaped: Arc<AtomicBool>,
+        child_reap_lock: Arc<Mutex<bool>>,
         ui_waiting: Arc<AtomicUsize>,
         last_user_write_ms: Arc<AtomicU64>,
         write_queue: SharedWriteQueue,
@@ -619,7 +627,9 @@ impl NativeSession {
         let fd = master_fd.as_raw_fd();
         let mut parse_batch = vec![0u8; PARSE_BATCH_INITIAL_BYTES];
         let mut last_read_at = Instant::now();
-        let mut last_notify = Instant::now() - std::time::Duration::from_secs(1);
+        let mut last_notify = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
         let mut attached_wakeup = wakeup_target.as_ref().and_then(|t| t.attach(child_pid));
         let mut sync_remaining_ms: Option<u32> = None;
 
@@ -628,6 +638,7 @@ impl NativeSession {
                 break;
             }
 
+            let pre_now = Instant::now();
             let has_pending_wakeup = !flags.wakeup_in_flight.load(Ordering::Acquire);
             let is_foreground = foreground.load(Ordering::Relaxed);
             let fg_interval_ms = fg_frame_interval_ms();
@@ -638,13 +649,13 @@ impl NativeSession {
                 sync_remaining_ms,
                 flags.screen_dirty.load(Ordering::Acquire),
                 is_foreground,
-                last_notify.elapsed().as_millis(),
+                pre_now.saturating_duration_since(last_notify).as_millis(),
                 fg_interval_ms,
             );
             let (timeout_ms, shrink_now) = compute_idle_shrink_timeout_ms(
                 base_timeout_ms,
                 parse_batch.capacity(),
-                last_read_at.elapsed().as_millis(),
+                pre_now.saturating_duration_since(last_read_at).as_millis(),
             );
             if shrink_now {
                 maybe_shrink_parse_batch(&mut parse_batch);
@@ -709,8 +720,9 @@ impl NativeSession {
                 }
             }
 
+            let mut post_now = Instant::now();
             if batch_len > 0 {
-                last_read_at = Instant::now();
+                last_read_at = post_now;
                 let mut visible_change = false;
                 let mut offset = 0usize;
                 while offset < batch_len {
@@ -733,7 +745,7 @@ impl NativeSession {
                     }
                     offset = chunk_end;
                     if !is_last_chunk && ui_waiting.load(Ordering::Acquire) > 0 {
-                        thread::sleep(Duration::from_millis(1));
+                        std::thread::yield_now();
                     }
                 }
                 if visible_change || hit_eof {
@@ -750,6 +762,7 @@ impl NativeSession {
                 if batch_len == parse_batch.len() {
                     maybe_grow_parse_batch(&mut parse_batch, batch_len);
                 }
+                post_now = Instant::now();
             } else {
                 if sync_remaining_ms.is_some() {
                     let expired = {
@@ -770,7 +783,7 @@ impl NativeSession {
                     }
                 }
                 if parse_batch.capacity() > PARSE_BATCH_INITIAL_BYTES
-                    && last_read_at.elapsed().as_millis() >= PARSE_BATCH_IDLE_SHRINK_MS
+                    && post_now.saturating_duration_since(last_read_at).as_millis() >= PARSE_BATCH_IDLE_SHRINK_MS
                 {
                     maybe_shrink_parse_batch(&mut parse_batch);
                 }
@@ -786,15 +799,15 @@ impl NativeSession {
                 batch_len,
                 foreground.load(Ordering::Relaxed),
                 last_user_write_ms.load(Ordering::Relaxed),
-                monotonic_approx_ms(),
-                last_notify.elapsed().as_millis(),
+                monotonic_approx_ms_at(post_now),
+                post_now.saturating_duration_since(last_notify).as_millis(),
                 fg_interval_ms,
             );
 
             if should_notify {
                 if let Some(ref mut target) = attached_wakeup {
                     if !flags.wakeup_in_flight.swap(true, Ordering::SeqCst) {
-                        last_notify = Instant::now();
+                        last_notify = post_now;
                         target.notify();
                     }
                 }
@@ -816,7 +829,12 @@ impl NativeSession {
         }
 
         if !destroyed.load(Ordering::Acquire) {
-            if let Some(exit_code) = wait_child_cancellable_with_wake(child_pid, &destroyed, Some(wake_read_fd)) {
+            if let Some(exit_code) = wait_child_cancellable_with_guard(
+                child_pid,
+                &destroyed,
+                Some(wake_read_fd),
+                Some(&child_reap_lock),
+            ) {
                 child_reaped.store(true, Ordering::Release);
                 {
                     let mut ev = events.lock();
@@ -854,7 +872,7 @@ impl NativeSession {
                 }
             }
         } else {
-            self.events.lock().pty_writes.push(data.to_vec());
+            self.events.lock().push_pty_write(data);
         }
     }
 
@@ -868,31 +886,14 @@ impl NativeSession {
         self.flags.screen_dirty.store(true, Ordering::SeqCst);
         if let Some(ref wq) = self.write_queue {
             if !self.eof_reached.load(Ordering::Acquire) {
-                let replies: Vec<Vec<u8>> = {
-                    let mut ev = self.events.lock();
-                    if ev.pty_writes.is_empty() {
-                        Vec::new()
-                    } else {
-                        std::mem::take(&mut ev.pty_writes)
-                    }
-                };
-                if !replies.is_empty() {
-                    Self::enqueue_write_slices(wq, &replies);
-                }
+                Self::flush_pending_pty_writes(&self.events, wq);
             }
         }
     }
 
     pub fn drain_pty_writes(&self) -> Vec<u8> {
         let mut ev = self.events.lock();
-        let writes = std::mem::take(&mut ev.pty_writes);
-        drop(ev);
-        let total: usize = writes.iter().map(|v| v.len()).sum();
-        let mut out = Vec::with_capacity(total);
-        for w in writes {
-            out.extend_from_slice(&w);
-        }
-        out
+        std::mem::take(&mut ev.pty_writes)
     }
 
     pub fn resize(&self, cols: usize, rows: usize, cell_w: u16, cell_h: u16) {
@@ -953,11 +954,11 @@ impl NativeSession {
     }
 
     pub fn kill_running_child(&self) {
-        if self.child_pid > 0
-            && !self.eof_reached.load(Ordering::Acquire)
-            && !self.child_reaped.load(Ordering::Acquire)
-        {
-            kill_child(self.child_pid, libc::SIGKILL);
+        if self.child_pid > 0 {
+            let reaped = self.child_reap_lock.lock();
+            if !*reaped {
+                kill_child(self.child_pid, libc::SIGKILL);
+            }
         }
     }
 
@@ -1000,14 +1001,24 @@ impl NativeSession {
             cvar.notify_all();
         }
         let child_pid = self.child_pid;
-        if child_pid > 0 && !self.child_reaped.load(Ordering::Acquire) {
-            kill_child(child_pid, libc::SIGHUP);
-        }
-        if reader_h.is_none() && writer_h.is_none() && (child_pid <= 0 || self.child_reaped.load(Ordering::Acquire)) {
+        let already_reaped = if child_pid > 0 {
+            let reaped = self.child_reap_lock.lock();
+            if !*reaped {
+                kill_child(child_pid, libc::SIGHUP);
+                false
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+        if reader_h.is_none() && writer_h.is_none() && already_reaped {
             drop(master_fd);
             return;
         }
         let child_reaped = self.child_reaped.clone();
+        let child_reap_lock = self.child_reap_lock.clone();
+        let child_reap_lock_fallback = self.child_reap_lock.clone();
         let child_reaped_fallback = self.child_reaped.clone();
         let reap_fn = move || {
             if let Some(h) = reader_h {
@@ -1017,21 +1028,36 @@ impl NativeSession {
                 let _ = h.join();
             }
             drop(master_fd);
-            // Reader thread has exited, so only this reaper can observe/reap child_pid now.
-            if child_pid > 0 && !child_reaped.swap(true, Ordering::AcqRel) {
-                let mut status: libc::c_int = 0;
-                let mut exited = false;
-                for _ in 0..5 {
-                    let rc = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
-                    if rc == child_pid || rc < 0 {
-                        exited = true;
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
+            if child_pid > 0 {
+                let mut exited = *child_reap_lock.lock();
                 if !exited {
-                    kill_child(child_pid, libc::SIGKILL);
-                    let _ = wait_child(child_pid);
+                    let mut status: libc::c_int = 0;
+                    for _ in 0..5 {
+                        {
+                            let mut reaped = child_reap_lock.lock();
+                            if *reaped {
+                                exited = true;
+                                break;
+                            }
+                            let rc = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
+                            if rc == child_pid || rc < 0 {
+                                *reaped = true;
+                                child_reaped.store(true, Ordering::Release);
+                                exited = true;
+                                break;
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    if !exited {
+                        let mut reaped = child_reap_lock.lock();
+                        if !*reaped {
+                            kill_child(child_pid, libc::SIGKILL);
+                            let _ = wait_child(child_pid);
+                            *reaped = true;
+                            child_reaped.store(true, Ordering::Release);
+                        }
+                    }
                 }
             }
         };
@@ -1040,10 +1066,14 @@ impl NativeSession {
             .spawn(reap_fn)
             .is_err()
             && child_pid > 0
-            && !child_reaped_fallback.swap(true, Ordering::AcqRel)
         {
-            kill_child(child_pid, libc::SIGKILL);
-            let _ = wait_child(child_pid);
+            let mut reaped = child_reap_lock_fallback.lock();
+            if !*reaped {
+                kill_child(child_pid, libc::SIGKILL);
+                let _ = wait_child(child_pid);
+                *reaped = true;
+                child_reaped_fallback.store(true, Ordering::Release);
+            }
         }
     }
 }

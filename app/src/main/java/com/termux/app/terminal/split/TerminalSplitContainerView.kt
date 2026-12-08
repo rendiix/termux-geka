@@ -27,6 +27,8 @@ import com.termux.R
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.math.abs
 
 /**
@@ -55,7 +57,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private var primaryTerminalView: TerminalView? = null
     private val viewPool = ArrayList<TerminalView>(MAX_PANES)
     private val activeSlotViews = ArrayList<TerminalView>(MAX_PANES)
+    private var cachedVisibleViews: List<TerminalView> = emptyList()
     private val paneHosts = ArrayList<PaneHostView>(MAX_PANES)
+    private val hostPool = IdentityHashMap<TerminalView, PaneHostView>(MAX_PANES)
+    private var splitGridLayout: SplitPaneGridLayout? = null
 
     private var currentPreset: SplitLayoutPreset = SplitLayoutPreset.SINGLE
     private var activeSlotIndex: Int = 0
@@ -96,6 +101,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
             if (activeSlotViews.isEmpty()) {
                 activeSlotViews.add(found)
+                cachedVisibleViews = Collections.unmodifiableList(ArrayList(activeSlotViews))
             }
         }
     }
@@ -118,21 +124,27 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     }
 
     fun getVisibleTerminalViews(): List<TerminalView> {
-        return if (activeSlotViews.isNotEmpty()) {
-            activeSlotViews.toList()
-        } else {
-            listOfNotNull(primaryTerminalView)
+        if (cachedVisibleViews.isNotEmpty()) {
+            return cachedVisibleViews
         }
+        return primaryTerminalView?.let { listOf(it) } ?: emptyList()
     }
+
+    fun getAllPooledTerminalViews(): List<TerminalView> = viewPool.toList()
 
     fun findTerminalViewForSession(session: TerminalSession?): TerminalView? {
         if (session == null) return null
-        for (view in getVisibleTerminalViews()) {
-            if (view.currentSession === session) {
-                return view
+        if (activeSlotViews.isNotEmpty()) {
+            for (i in activeSlotViews.indices) {
+                val view = activeSlotViews[i]
+                if (view.currentSession === session) {
+                    return view
+                }
             }
+            return null
         }
-        return null
+        val primary = primaryTerminalView
+        return if (primary != null && primary.currentSession === session) primary else null
     }
 
     fun isSessionVisible(session: TerminalSession?): Boolean = findTerminalViewForSession(session) != null
@@ -206,9 +218,17 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         val assignedViews = allocateViewsForSessions(targetCount, sessions)
         val clampedActive = activeSlot.coerceIn(0, assignedViews.lastIndex)
 
+        var slotViewsChanged = activeSlotViews.size != assignedViews.size
+        if (!slotViewsChanged) {
+            for (i in activeSlotViews.indices) {
+                if (activeSlotViews[i] !== assignedViews[i]) {
+                    slotViewsChanged = true
+                    break
+                }
+            }
+        }
         val needsRebuild = currentPreset != effectivePreset ||
-            activeSlotViews.size != assignedViews.size ||
-            activeSlotViews.zip(assignedViews).any { (a, b) -> a !== b } ||
+            slotViewsChanged ||
             (effectivePreset == SplitLayoutPreset.SINGLE && childCount != 1) ||
             (effectivePreset != SplitLayoutPreset.SINGLE && paneHosts.size != assignedViews.size)
 
@@ -219,6 +239,20 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
         activeSlotViews.clear()
         activeSlotViews.addAll(assignedViews)
+        cachedVisibleViews = Collections.unmodifiableList(ArrayList(assignedViews))
+
+        for (view in viewPool) {
+            if (view !in assignedViews && view.currentSession != null) {
+                view.attachSession(null)
+            }
+        }
+        for (i in assignedViews.indices) {
+            val view = assignedViews[i]
+            val targetSession = sessions.getOrNull(i)
+            if (view.currentSession != null && view.currentSession !== targetSession) {
+                view.attachSession(null)
+            }
+        }
 
         if (needsRebuild) {
             rebuildViewTree(effectivePreset, assignedViews, clampedActive, titles)
@@ -313,6 +347,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             val created = createTerminalView()
             primaryTerminalView = created
             viewPool.add(created)
+            listener?.onConfigureNewTerminalView(created)
         }
         while (viewPool.size < capped) {
             val extra = createTerminalView()
@@ -333,11 +368,25 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
     private fun detachAllPooledViews() {
         cancelAllPaneAutoHides()
+        splitGridLayout?.removeAllViews()
         for (view in viewPool) {
-            (view.parent as? ViewGroup)?.removeView(view)
+            if (view.parent === this || view.parent is SplitPaneGridLayout) {
+                (view.parent as? ViewGroup)?.removeView(view)
+            }
         }
         removeAllViews()
         paneHosts.clear()
+    }
+
+    private fun obtainPaneHost(slotIndex: Int, terminalView: TerminalView): PaneHostView {
+        val existing = hostPool[terminalView]
+        if (existing != null) {
+            existing.reattachTerminalViewIfNeeded()
+            return existing
+        }
+        val created = PaneHostView(context, slotIndex, terminalView)
+        hostPool[terminalView] = created
+        return created
     }
 
     private fun rebuildViewTree(
@@ -350,6 +399,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
         if (preset == SplitLayoutPreset.SINGLE || views.size <= 1) {
             val singleView = views.firstOrNull() ?: primaryTerminalView ?: return
+            (singleView.parent as? ViewGroup)?.removeView(singleView)
             addView(
                 singleView,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -357,8 +407,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             return
         }
 
-        val hosts = views.mapIndexed { idx, terminalView ->
-            val host = PaneHostView(context, idx, terminalView)
+        val hosts = ArrayList<PaneHostView>(views.size)
+        for (idx in views.indices) {
+            val host = obtainPaneHost(idx, views[idx])
+            (host.parent as? ViewGroup)?.removeView(host)
             host.applyToolbarConfiguration(toolbarVisibilityMode, toolbarStyleMode, dragSwapEnabled)
             host.bindState(
                 slotIndex = idx,
@@ -366,161 +418,231 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 isActive = (idx == activeSlot)
             )
             paneHosts.add(host)
-            host
+            hosts.add(host)
         }
 
-        val rootTree: View = when (preset) {
-            SplitLayoutPreset.SPLIT_2_VERTICAL -> {
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[1], 1f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_2_HORIZONTAL -> {
-                makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[1], 1f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_2_TOP_BIG -> {
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[0], 65f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[1], 35f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_2_LEFT_BIG -> {
-                makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 65f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[1], 35f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_TOP_WIDE -> {
-                val bottomRow = makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[1], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[2], 1f)
-                }
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[0], 55f)
-                    addDivider(horizontal = true)
-                    addWeighted(bottomRow, 45f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE -> {
-                val topRow = makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[1], 1f)
-                }
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(topRow, 45f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[2], 55f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_LEFT_WIDE -> {
-                val rightCol = makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[1], 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[2], 1f)
-                }
-                makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 55f)
-                    addDivider(horizontal = false)
-                    addWeighted(rightCol, 45f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_RIGHT_WIDE -> {
-                val leftCol = makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[1], 1f)
-                }
-                makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(leftCol, 45f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[2], 55f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_ROWS -> {
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[1], 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(hosts[2], 1f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_3_COLS -> {
-                makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[1], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[2], 1f)
-                }
-            }
-            SplitLayoutPreset.SPLIT_4_GRID -> {
-                val topRow = makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[0], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[1], 1f)
-                }
-                val bottomRow = makeLinear(LinearLayout.HORIZONTAL).apply {
-                    addWeighted(hosts[2], 1f)
-                    addDivider(horizontal = false)
-                    addWeighted(hosts[3], 1f)
-                }
-                makeLinear(LinearLayout.VERTICAL).apply {
-                    addWeighted(topRow, 1f)
-                    addDivider(horizontal = true)
-                    addWeighted(bottomRow, 1f)
-                }
-            }
-            SplitLayoutPreset.SINGLE -> hosts[0]
+        val grid = splitGridLayout ?: SplitPaneGridLayout(context, dividerSizePx).also {
+            splitGridLayout = it
         }
-
-        addView(rootTree, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        grid.configure(preset, hosts)
+        addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         applyPaletteToPanes()
-    }
-
-    private fun makeLinear(orientation: Int): LinearLayout =
-        LinearLayout(context).apply {
-            this.orientation = orientation
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-        }
-
-    private fun LinearLayout.addWeighted(child: View, weight: Float) {
-        val lp = if (orientation == LinearLayout.VERTICAL) {
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, weight)
-        } else {
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight)
-        }
-        addView(child, lp)
-    }
-
-    private fun LinearLayout.addDivider(horizontal: Boolean) {
-        val divider = View(context).apply {
-            tag = TAG_DIVIDER
-            setBackgroundColor(ColorUtils.setAlphaComponent(paletteFgColor, 36))
-        }
-        val lp = if (horizontal) {
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dividerSizePx)
-        } else {
-            LinearLayout.LayoutParams(dividerSizePx, LinearLayout.LayoutParams.MATCH_PARENT)
-        }
-        addView(divider, lp)
     }
 
     private fun applyPaletteToPanes() {
         val dividerColor = ColorUtils.setAlphaComponent(paletteFgColor, 42)
-        updateDividersRecursive(this, dividerColor)
+        splitGridLayout?.setDividerColor(dividerColor) ?: updateDividersRecursive(this, dividerColor)
         for (host in paneHosts) {
             host.applyPalette(paletteBgColor, paletteFgColor, paletteAccentColor)
+        }
+    }
+
+    private inner class SplitPaneGridLayout(
+        context: Context,
+        private val dividerSize: Int
+    ) : ViewGroup(context) {
+
+        private var gridPreset: SplitLayoutPreset = SplitLayoutPreset.SINGLE
+        private var paneCount: Int = 0
+        private val dividers = Array(3) {
+            View(context).apply {
+                tag = TAG_DIVIDER
+                setBackgroundColor(ColorUtils.setAlphaComponent(paletteFgColor, 36))
+            }
+        }
+        private val paneRects = Array(MAX_PANES) { Rect() }
+        private val divRects = Array(3) { Rect() }
+        private var dividerCount: Int = 0
+
+        fun configure(preset: SplitLayoutPreset, hosts: List<PaneHostView>) {
+            removeAllViews()
+            gridPreset = preset
+            paneCount = hosts.size
+            for (i in 0 until paneCount) {
+                addView(hosts[i])
+            }
+            dividerCount = when (preset) {
+                SplitLayoutPreset.SINGLE -> 0
+                SplitLayoutPreset.SPLIT_2_VERTICAL,
+                SplitLayoutPreset.SPLIT_2_HORIZONTAL,
+                SplitLayoutPreset.SPLIT_2_TOP_BIG,
+                SplitLayoutPreset.SPLIT_2_LEFT_BIG -> 1
+                SplitLayoutPreset.SPLIT_3_TOP_WIDE,
+                SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE,
+                SplitLayoutPreset.SPLIT_3_LEFT_WIDE,
+                SplitLayoutPreset.SPLIT_3_RIGHT_WIDE,
+                SplitLayoutPreset.SPLIT_3_ROWS,
+                SplitLayoutPreset.SPLIT_3_COLS -> 2
+                SplitLayoutPreset.SPLIT_4_GRID -> 3
+            }
+            for (i in 0 until dividerCount) {
+                addView(dividers[i])
+            }
+        }
+
+        fun setDividerColor(color: Int) {
+            for (d in dividers) {
+                d.setBackgroundColor(color)
+            }
+        }
+
+        private fun computeGeometry(w: Int, h: Int) {
+            val d = dividerSize
+            when (gridPreset) {
+                SplitLayoutPreset.SPLIT_2_VERTICAL -> {
+                    val availH = maxOf(0, h - d)
+                    val topH = availH / 2
+                    paneRects[0].set(0, 0, w, topH)
+                    divRects[0].set(0, topH, w, topH + d)
+                    paneRects[1].set(0, topH + d, w, h)
+                }
+                SplitLayoutPreset.SPLIT_2_HORIZONTAL -> {
+                    val availW = maxOf(0, w - d)
+                    val leftW = availW / 2
+                    paneRects[0].set(0, 0, leftW, h)
+                    divRects[0].set(leftW, 0, leftW + d, h)
+                    paneRects[1].set(leftW + d, 0, w, h)
+                }
+                SplitLayoutPreset.SPLIT_2_TOP_BIG -> {
+                    val availH = maxOf(0, h - d)
+                    val topH = (availH * 65f / 100f).toInt()
+                    paneRects[0].set(0, 0, w, topH)
+                    divRects[0].set(0, topH, w, topH + d)
+                    paneRects[1].set(0, topH + d, w, h)
+                }
+                SplitLayoutPreset.SPLIT_2_LEFT_BIG -> {
+                    val availW = maxOf(0, w - d)
+                    val leftW = (availW * 65f / 100f).toInt()
+                    paneRects[0].set(0, 0, leftW, h)
+                    divRects[0].set(leftW, 0, leftW + d, h)
+                    paneRects[1].set(leftW + d, 0, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_TOP_WIDE -> {
+                    val availH = maxOf(0, h - d)
+                    val topH = (availH * 55f / 100f).toInt()
+                    val botTop = topH + d
+                    val availW = maxOf(0, w - d)
+                    val leftW = availW / 2
+                    paneRects[0].set(0, 0, w, topH)
+                    divRects[0].set(0, topH, w, botTop)
+                    paneRects[1].set(0, botTop, leftW, h)
+                    divRects[1].set(leftW, botTop, leftW + d, h)
+                    paneRects[2].set(leftW + d, botTop, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE -> {
+                    val availH = maxOf(0, h - d)
+                    val topH = (availH * 45f / 100f).toInt()
+                    val botTop = topH + d
+                    val availW = maxOf(0, w - d)
+                    val leftW = availW / 2
+                    paneRects[0].set(0, 0, leftW, topH)
+                    divRects[0].set(leftW, 0, leftW + d, topH)
+                    paneRects[1].set(leftW + d, 0, w, topH)
+                    divRects[1].set(0, topH, w, botTop)
+                    paneRects[2].set(0, botTop, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_LEFT_WIDE -> {
+                    val availW = maxOf(0, w - d)
+                    val leftW = (availW * 55f / 100f).toInt()
+                    val rightLeft = leftW + d
+                    val availH = maxOf(0, h - d)
+                    val topH = availH / 2
+                    paneRects[0].set(0, 0, leftW, h)
+                    divRects[0].set(leftW, 0, rightLeft, h)
+                    paneRects[1].set(rightLeft, 0, w, topH)
+                    divRects[1].set(rightLeft, topH, w, topH + d)
+                    paneRects[2].set(rightLeft, topH + d, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_RIGHT_WIDE -> {
+                    val availW = maxOf(0, w - d)
+                    val leftW = (availW * 45f / 100f).toInt()
+                    val rightLeft = leftW + d
+                    val availH = maxOf(0, h - d)
+                    val topH = availH / 2
+                    paneRects[0].set(0, 0, leftW, topH)
+                    divRects[0].set(0, topH, leftW, topH + d)
+                    paneRects[1].set(0, topH + d, leftW, h)
+                    divRects[1].set(leftW, 0, rightLeft, h)
+                    paneRects[2].set(rightLeft, 0, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_ROWS -> {
+                    val availH = maxOf(0, h - 2 * d)
+                    val r0H = availH / 3
+                    val r1H = (availH - r0H) / 2
+                    val y1 = r0H + d
+                    val y2 = y1 + r1H
+                    val y3 = y2 + d
+                    paneRects[0].set(0, 0, w, r0H)
+                    divRects[0].set(0, r0H, w, y1)
+                    paneRects[1].set(0, y1, w, y2)
+                    divRects[1].set(0, y2, w, y3)
+                    paneRects[2].set(0, y3, w, h)
+                }
+                SplitLayoutPreset.SPLIT_3_COLS -> {
+                    val availW = maxOf(0, w - 2 * d)
+                    val c0W = availW / 3
+                    val c1W = (availW - c0W) / 2
+                    val x1 = c0W + d
+                    val x2 = x1 + c1W
+                    val x3 = x2 + d
+                    paneRects[0].set(0, 0, c0W, h)
+                    divRects[0].set(c0W, 0, x1, h)
+                    paneRects[1].set(x1, 0, x2, h)
+                    divRects[1].set(x2, 0, x3, h)
+                    paneRects[2].set(x3, 0, w, h)
+                }
+                SplitLayoutPreset.SPLIT_4_GRID -> {
+                    val availH = maxOf(0, h - d)
+                    val topH = availH / 2
+                    val botTop = topH + d
+                    val availW = maxOf(0, w - d)
+                    val leftW = availW / 2
+                    val rightLeft = leftW + d
+                    paneRects[0].set(0, 0, leftW, topH)
+                    paneRects[1].set(rightLeft, 0, w, topH)
+                    paneRects[2].set(0, botTop, leftW, h)
+                    paneRects[3].set(rightLeft, botTop, w, h)
+                    divRects[0].set(leftW, 0, rightLeft, topH)
+                    divRects[1].set(0, topH, w, botTop)
+                    divRects[2].set(leftW, botTop, rightLeft, h)
+                }
+                SplitLayoutPreset.SINGLE -> {
+                    paneRects[0].set(0, 0, w, h)
+                }
+            }
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = MeasureSpec.getSize(heightMeasureSpec)
+            setMeasuredDimension(w, h)
+            computeGeometry(w, h)
+            for (i in 0 until paneCount) {
+                val r = paneRects[i]
+                getChildAt(i).measure(
+                    MeasureSpec.makeMeasureSpec(r.width(), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(r.height(), MeasureSpec.EXACTLY)
+                )
+            }
+            for (i in 0 until dividerCount) {
+                val r = divRects[i]
+                getChildAt(paneCount + i).measure(
+                    MeasureSpec.makeMeasureSpec(r.width(), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(r.height(), MeasureSpec.EXACTLY)
+                )
+            }
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            computeGeometry(r - l, b - t)
+            for (i in 0 until paneCount) {
+                val rect = paneRects[i]
+                getChildAt(i).layout(rect.left, rect.top, rect.right, rect.bottom)
+            }
+            for (i in 0 until dividerCount) {
+                val rect = divRects[i]
+                getChildAt(paneCount + i).layout(rect.left, rect.top, rect.right, rect.bottom)
+            }
         }
     }
 
@@ -826,6 +948,17 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             return headerHitRect.contains(x.toInt(), y.toInt())
         }
 
+        fun reattachTerminalViewIfNeeded() {
+            if (terminalView.parent === contentColumn) {
+                return
+            }
+            (terminalView.parent as? ViewGroup)?.removeView(terminalView)
+            contentColumn.addView(
+                terminalView,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            )
+        }
+
         fun applyToolbarConfiguration(visibilityMode: String, styleMode: String, dragEnabled: Boolean) {
             this.currentVisibility = visibilityMode
             this.currentStyle = styleMode
@@ -833,13 +966,14 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
             dragGrip.visibility = if (dragEnabled) View.VISIBLE else View.GONE
 
-            // Reparent headerBar between contentColumn (docked solid/compact) and FrameLayout overlay
-            // (transparent floating pill or auto-hide overlay so TerminalView never reflows).
-            (headerBar.parent as? ViewGroup)?.removeView(headerBar)
-
             val isFloating = styleMode == TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_TRANSPARENT
             val isCompact = styleMode == TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_COMPACT
             val useOverlay = isFloating || visibilityMode == TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE
+            val targetParent: ViewGroup = if (useOverlay) this else contentColumn
+            val alreadyInTargetParent = (headerBar.parent === targetParent)
+            if (!alreadyInTargetParent) {
+                (headerBar.parent as? ViewGroup)?.removeView(headerBar)
+            }
 
             if (isFloating) {
                 titleText.layoutParams = LinearLayout.LayoutParams(
@@ -894,9 +1028,13 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                     val h = if (isCompact) compactHeaderHeightPx else solidHeaderHeightPx
                     LayoutParams(LayoutParams.MATCH_PARENT, h, Gravity.TOP)
                 }
-                // Insert overlay header just before dropOverlay
-                val dropIdx = indexOfChild(dropOverlay).coerceAtLeast(1)
-                addView(headerBar, dropIdx, overlayLp)
+                if (alreadyInTargetParent) {
+                    headerBar.layoutParams = overlayLp
+                } else {
+                    // Insert overlay header just before dropOverlay
+                    val dropIdx = indexOfChild(dropOverlay).coerceAtLeast(1)
+                    addView(headerBar, dropIdx, overlayLp)
+                }
                 (terminalView.layoutParams as? LinearLayout.LayoutParams)?.let {
                     it.height = 0
                     it.weight = 1f
@@ -904,11 +1042,12 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             } else {
                 headerBar.elevation = 0f
                 val h = if (isCompact) compactHeaderHeightPx else solidHeaderHeightPx
-                contentColumn.addView(
-                    headerBar,
-                    0,
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h)
-                )
+                val dockedLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h)
+                if (alreadyInTargetParent) {
+                    headerBar.layoutParams = dockedLp
+                } else {
+                    contentColumn.addView(headerBar, 0, dockedLp)
+                }
             }
 
             cancelPendingAutoHide()

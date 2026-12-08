@@ -145,12 +145,21 @@ final class TerminalGeometryRenderer {
                     float w = spanW * (0x2590 - cp) / 8f;
                     canvas.drawRect(cLeft, top, cLeft + w, bottom, boxFillPaint);
                 } else if (cp >= 0x2591 && cp <= 0x2593) {
+                    int nextIdx = idx + charStep;
+                    int nextCol = i + 1;
+                    while (nextIdx < endCharIndex && text[nextIdx] == cp) {
+                        nextIdx++;
+                        nextCol++;
+                    }
                     int baseAlpha = (color >>> 24) & 0xFF;
                     int shadeAlpha = (cp == 0x2591) ? (baseAlpha / 4)
                         : ((cp == 0x2592) ? (baseAlpha / 2) : ((baseAlpha * 3) / 4));
                     boxFillPaint.setColor((color & 0x00FFFFFF) | (shadeAlpha << 24));
-                    canvas.drawRect(cLeft, top, cRight, bottom, boxFillPaint);
+                    canvas.drawRect(cLeft, top, Math.round(left + nextCol * cellW), bottom, boxFillPaint);
                     boxFillPaint.setColor(color);
+                    i = nextCol - 1;
+                    idx = nextIdx;
+                    continue;
                 } else if (cp == 0x2594) { // Upper one eighth block ▔
                     canvas.drawRect(cLeft, top, cRight, top + cellH / 8f, boxFillPaint);
                 } else if (cp == 0x2595) { // Right one eighth block ▕
@@ -484,12 +493,18 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0x2577 || cp == 0x257B) { // ╷ ╻
                 float hs = (cp == 0x257B) ? heavyHalfStroke : halfStroke;
                 canvas.drawRect(midX - hs, midY, midX + hs, bottom, boxFillPaint);
-            } else if (cp == 0x257C || cp == 0x257E) { // ╼ ╾
+            } else if (cp == 0x257C) { // ╼ light left, heavy right
                 canvas.drawRect(cLeft, midY - halfStroke, midX, midY + halfStroke, boxFillPaint);
                 canvas.drawRect(midX, midY - heavyHalfStroke, cRight, midY + heavyHalfStroke, boxFillPaint);
-            } else if (cp == 0x257D || cp == 0x257F) { // ╽ ╿
+            } else if (cp == 0x257E) { // ╾ heavy left, light right
+                canvas.drawRect(cLeft, midY - heavyHalfStroke, midX, midY + heavyHalfStroke, boxFillPaint);
+                canvas.drawRect(midX, midY - halfStroke, cRight, midY + halfStroke, boxFillPaint);
+            } else if (cp == 0x257D) { // ╽ light up, heavy down
                 canvas.drawRect(midX - halfStroke, top, midX + halfStroke, midY, boxFillPaint);
                 canvas.drawRect(midX - heavyHalfStroke, midY, midX + heavyHalfStroke, bottom, boxFillPaint);
+            } else if (cp == 0x257F) { // ╿ heavy up, light down
+                canvas.drawRect(midX - heavyHalfStroke, top, midX + heavyHalfStroke, midY, boxFillPaint);
+                canvas.drawRect(midX - halfStroke, midY, midX + halfStroke, bottom, boxFillPaint);
             } else {
                 return false;
             }

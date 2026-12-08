@@ -60,11 +60,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,7 +77,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -95,7 +94,8 @@ import com.termux.app.extrakeys.ExtraKeysLayoutPreset
 import com.termux.app.extrakeys.ExtraKeysStyleOption
 import com.termux.app.extrakeys.PaletteKeyTemplate
 import com.termux.app.extrakeys.resolveKeyDisplay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,11 +106,26 @@ fun ExtraKeysEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
     val savedMessage = stringResource(R.string.extra_keys_editor_saved_message)
+    val latestOnNavigateBack by rememberUpdatedState(onNavigateBack)
+
+    LaunchedEffect(viewModel) {
+        withContext(Dispatchers.Main.immediate) {
+            viewModel.events.collect { event ->
+                when (event) {
+                    is ExtraKeysEditorEvent.SaveSucceeded -> {
+                        TermuxToastBus.show(savedMessage, false, ToastTone.SUCCESS)
+                        latestOnNavigateBack()
+                    }
+                    is ExtraKeysEditorEvent.SaveFailed -> {
+                        snackbarHostState.showSnackbar(event.message)
+                    }
+                }
+            }
+        }
+    }
 
     var showPresetMenu by remember { mutableStateOf(false) }
     var showStyleMenu by remember { mutableStateOf(false) }
@@ -120,6 +135,7 @@ fun ExtraKeysEditorScreen(
     // Stored in non-Snapshot holders so onGloballyPositioned never triggers recomposition loops.
     val layoutBounds = remember { EditorLayoutBounds() }
     var dragState by remember { mutableStateOf<ActiveDragState?>(null) }
+    val dragPointerState = remember { mutableStateOf(Offset.Zero) }
 
     val latestRows by rememberUpdatedState(state.rows)
     val latestStyleId by rememberUpdatedState(state.styleId)
@@ -194,19 +210,7 @@ fun ExtraKeysEditorScreen(
                 isSaving = state.isSaving,
                 onNavigateBack = onNavigateBack,
                 onReset = { viewModel.resetToDefault() },
-                onSave = {
-                    viewModel.save(
-                        onSuccess = {
-                            TermuxToastBus.show(savedMessage, false, ToastTone.SUCCESS)
-                            onNavigateBack()
-                        },
-                        onFailure = { err ->
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.common_error))
-                            }
-                        }
-                    )
-                }
+                onSave = { viewModel.save() }
             )
         }
     ) { innerPadding ->
@@ -261,21 +265,22 @@ fun ExtraKeysEditorScreen(
                     onStartGridDrag = { key, rowIdx, colIdx, pointer ->
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         val payload = DragPayload.GridKey(key = key, fromRow = rowIdx, fromCol = colIdx)
+                        dragPointerState.value = pointer
                         dragState = ActiveDragState(
                             payload = payload,
                             label = resolveKeyDisplay(key.tap, latestStyleId),
                             popupHint = key.popup?.let { resolveKeyDisplay(it, latestStyleId) },
-                            pointerInRoot = pointer,
                             hoverTarget = computeDropTarget(pointer, payload)
                         )
                     },
                     onDragDelta = { delta ->
                         val current = dragState ?: return@ExtraKeysGridPreviewCard
-                        val nextPointer = current.pointerInRoot + delta
-                        dragState = current.copy(
-                            pointerInRoot = nextPointer,
-                            hoverTarget = computeDropTarget(nextPointer, current.payload)
-                        )
+                        val nextPointer = dragPointerState.value + delta
+                        dragPointerState.value = nextPointer
+                        val nextTarget = computeDropTarget(nextPointer, current.payload)
+                        if (nextTarget != current.hoverTarget) {
+                            dragState = current.copy(hoverTarget = nextTarget)
+                        }
                     },
                     onDragEnd = { finishDrag() },
                     onDragCancel = { dragState = null }
@@ -326,21 +331,22 @@ fun ExtraKeysEditorScreen(
                             ),
                             latestStyleId
                         )
+                        dragPointerState.value = pointer
                         dragState = ActiveDragState(
                             payload = payload,
                             label = label,
                             popupHint = null,
-                            pointerInRoot = pointer,
                             hoverTarget = computeDropTarget(pointer, payload)
                         )
                     },
                     onDragDelta = { delta ->
                         val current = dragState ?: return@ExtraKeysCatalogSection
-                        val nextPointer = current.pointerInRoot + delta
-                        dragState = current.copy(
-                            pointerInRoot = nextPointer,
-                            hoverTarget = computeDropTarget(nextPointer, current.payload)
-                        )
+                        val nextPointer = dragPointerState.value + delta
+                        dragPointerState.value = nextPointer
+                        val nextTarget = computeDropTarget(nextPointer, current.payload)
+                        if (nextTarget != current.hoverTarget) {
+                            dragState = current.copy(hoverTarget = nextTarget)
+                        }
                     },
                     onDragEnd = { finishDrag() },
                     onDragCancel = { dragState = null }
@@ -350,6 +356,7 @@ fun ExtraKeysEditorScreen(
             dragState?.let { activeDrag ->
                 DragGhostBadge(
                     activeDrag = activeDrag,
+                    pointerProvider = { dragPointerState.value },
                     rootOffsetInWindow = layoutBounds.rootOffsetInWindow
                 )
             }
@@ -959,6 +966,10 @@ private fun ExtraKeysCatalogSection(
 
     Spacer(modifier = Modifier.height(6.dp))
 
+    val filteredTemplates = remember(state.searchQuery, state.selectedCategory) {
+        state.filteredCatalog
+    }
+
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -967,7 +978,7 @@ private fun ExtraKeysCatalogSection(
             .fillMaxWidth()
             .padding(bottom = 20.dp)
     ) {
-        state.filteredCatalog.forEach { template ->
+        filteredTemplates.forEach { template ->
             val previewSpec = EditableExtraKeySpec(
                 value = template.key,
                 isMacro = template.isMacro,
@@ -1008,6 +1019,7 @@ private fun ExtraKeysCatalogSection(
 @Composable
 private fun DragGhostBadge(
     activeDrag: ActiveDragState,
+    pointerProvider: () -> Offset,
     rootOffsetInWindow: Offset
 ) {
     val density = LocalDensity.current
@@ -1030,9 +1042,10 @@ private fun DragGhostBadge(
             }
         ),
         modifier = Modifier.offset {
+            val pointer = pointerProvider()
             IntOffset(
-                x = (activeDrag.pointerInRoot.x - rootOffsetInWindow.x - halfWidthPx).roundToInt(),
-                y = (activeDrag.pointerInRoot.y - rootOffsetInWindow.y - heightOffsetPx).roundToInt()
+                x = (pointer.x - rootOffsetInWindow.x - halfWidthPx).roundToInt(),
+                y = (pointer.y - rootOffsetInWindow.y - heightOffsetPx).roundToInt()
             )
         }
     ) {

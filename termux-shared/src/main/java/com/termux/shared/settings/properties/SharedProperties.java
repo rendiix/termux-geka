@@ -177,8 +177,12 @@ public class SharedProperties {
      * @return Returns the {@link String} object. This will be {@code null} if key is not found.
      */
     public String getProperty(String key, boolean cached) {
+        if (key == null) return null;
         synchronized (mLock) {
-            return (String) getProperties(cached).get(key);
+            if (cached) {
+                return mProperties != null ? mProperties.getProperty(key) : null;
+            }
+            return getPropertiesFromFile(mContext, mPropertiesFile, mSharedPropertiesParser).getProperty(key);
         }
     }
 
@@ -206,12 +210,16 @@ public class SharedProperties {
      * situation.
      */
     public Object getInternalProperty(String key) {
+        if (key == null) return null;
         synchronized (mLock) {
-            // null keys are not allowed to be stored in mMap
-            if (key != null)
-                return getInternalProperties().get(key);
-            else
-                return null;
+            return mMap != null ? mMap.get(key) : null;
+        }
+    }
+
+    public boolean containsInternalProperty(String key) {
+        if (key == null) return false;
+        synchronized (mLock) {
+            return mMap != null && mMap.containsKey(key);
         }
     }
 

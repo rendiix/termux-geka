@@ -12,18 +12,24 @@ internal object PaneIpcCliInstaller {
             if (!runDir.exists()) runDir.mkdirs()
             val envFile = File(runDir, "termux-pane.env")
             val tmpFile = File(runDir, "termux-pane.env.tmp")
-            tmpFile.writeText(
-                "TERMUX_PANE_PORT=$port\nTERMUX_PANE_TOKEN=$token\n",
-                StandardCharsets.UTF_8
-            )
-            chmodSafe(tmpFile, 0b110_000_000) // 0600
+            val content = "TERMUX_PANE_PORT=$port\nTERMUX_PANE_TOKEN=$token\n"
+            writeRestrictedFile(tmpFile, content.toByteArray(StandardCharsets.UTF_8), 0b110_000_000)
             if (!tmpFile.renameTo(envFile)) {
-                envFile.writeText(tmpFile.readText(StandardCharsets.UTF_8), StandardCharsets.UTF_8)
+                writeRestrictedFile(envFile, content.toByteArray(StandardCharsets.UTF_8), 0b110_000_000)
                 tmpFile.delete()
-                chmodSafe(envFile, 0b110_000_000)
             }
         } catch (_: Throwable) {
         }
+    }
+
+    private fun writeRestrictedFile(target: File, bytes: ByteArray, mode: Int) {
+        if (target.exists()) {
+            target.delete()
+        }
+        target.createNewFile()
+        chmodSafe(target, mode)
+        target.writeBytes(bytes)
+        chmodSafe(target, mode)
     }
 
     fun writeCliScriptIfReady(prefixDir: File) {
@@ -43,8 +49,12 @@ internal object PaneIpcCliInstaller {
                     return
                 }
             }
-            scriptFile.writeText(expected, StandardCharsets.UTF_8)
-            chmodSafe(scriptFile, 0b111_101_101) // 0755
+            val tmpScript = File(binDir, "termux-pane.tmp")
+            writeRestrictedFile(tmpScript, expected.toByteArray(StandardCharsets.UTF_8), 0b111_101_101)
+            if (!tmpScript.renameTo(scriptFile)) {
+                writeRestrictedFile(scriptFile, expected.toByteArray(StandardCharsets.UTF_8), 0b111_101_101)
+                tmpScript.delete()
+            }
         } catch (_: Throwable) {
         }
     }
@@ -159,14 +169,18 @@ case "${'$'}cmd" in
             shift
         fi
         if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
-            payload="${'$'}(cat)"
+            exec curl -sS --fail-with-body -X POST \
+                -H "Expect:" \
+                -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
+                --data-binary @- \
+                "${'$'}BASE_URL/v1/send?target=${'$'}(urlencode "${'$'}target")&enter=${'$'}enter" >/dev/null
         else
-            payload="${'$'}*"
+            printf '%s' "${'$'}*" | exec curl -sS --fail-with-body -X POST \
+                -H "Expect:" \
+                -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
+                --data-binary @- \
+                "${'$'}BASE_URL/v1/send?target=${'$'}(urlencode "${'$'}target")&enter=${'$'}enter" >/dev/null
         fi
-        exec curl -sS --fail-with-body -X POST \
-            -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
-            --data-binary "${'$'}payload" \
-            "${'$'}BASE_URL/v1/send?target=${'$'}(urlencode "${'$'}target")&enter=${'$'}enter" >/dev/null
         ;;
     ctrl)
         if [ "${'$'}#" -lt 2 ]; then
@@ -220,11 +234,6 @@ case "${'$'}cmd" in
                     ;;
             esac
         done
-        if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
-            payload="${'$'}(cat)"
-        else
-            payload="${'$'}*"
-        fi
         hdr_file="${'$'}(mktemp)"
         body_file="${'$'}(mktemp)"
         trap 'rm -f "${'$'}hdr_file" "${'$'}body_file"' EXIT
@@ -232,10 +241,19 @@ case "${'$'}cmd" in
         if [ -n "${'$'}shell_mode" ]; then
             run_query="${'$'}run_query&shell=${'$'}(urlencode "${'$'}shell_mode")"
         fi
-        http_code="${'$'}(curl -sS -D "${'$'}hdr_file" -o "${'$'}body_file" -w '%{http_code}' -X POST \
-            -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
-            --data-binary "${'$'}payload" \
-            "${'$'}BASE_URL/v1/run?${'$'}run_query")"
+        if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
+            http_code="${'$'}(curl -sS -D "${'$'}hdr_file" -o "${'$'}body_file" -w '%{http_code}' -X POST \
+                -H "Expect:" \
+                -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
+                --data-binary @- \
+                "${'$'}BASE_URL/v1/run?${'$'}run_query")"
+        else
+            http_code="${'$'}(printf '%s' "${'$'}*" | curl -sS -D "${'$'}hdr_file" -o "${'$'}body_file" -w '%{http_code}' -X POST \
+                -H "Expect:" \
+                -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
+                --data-binary @- \
+                "${'$'}BASE_URL/v1/run?${'$'}run_query")"
+        fi
         cat "${'$'}body_file"
         rc="${'$'}(awk -F': ' 'tolower(${'$'}1)=="x-termux-exit-code"{gsub(/\r/,"",${'$'}2); print ${'$'}2}' "${'$'}hdr_file" | tail -n1)"
         if [ "${'$'}http_code" -ge 400 ]; then
@@ -253,8 +271,8 @@ case "${'$'}cmd" in
             case "${'$'}1" in
                 --no-focus) focus_flag="0"; shift ;;
                 --focus) focus_flag="1"; shift ;;
-                --slot) slot="${'$'}{2:-}"; shift 2 ;;
-                --target) target="${'$'}{2:-active}"; shift 2 ;;
+                --slot) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; slot="${'$'}2"; shift 2 ;;
+                --target) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; target="${'$'}2"; shift 2 ;;
                 *) positional+=("${'$'}1"); shift ;;
             esac
         done
@@ -302,12 +320,12 @@ case "${'$'}cmd" in
         exec_cmd=""
         while [ "${'$'}#" -gt 0 ]; do
             case "${'$'}1" in
-                --name) name="${'$'}{2:-}"; shift 2 ;;
-                --split) split="${'$'}{2:-}"; shift 2 ;;
-                --slot) slot="${'$'}{2:-}"; shift 2 ;;
-                --mode) mode="${'$'}{2:-}"; shift 2 ;;
-                --title) title="${'$'}{2:-}"; shift 2 ;;
-                --cmd) exec_cmd="${'$'}{2:-}"; shift 2 ;;
+                --name) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; name="${'$'}2"; shift 2 ;;
+                --split) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; split="${'$'}2"; shift 2 ;;
+                --slot) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; slot="${'$'}2"; shift 2 ;;
+                --mode) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; mode="${'$'}2"; shift 2 ;;
+                --title) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; title="${'$'}2"; shift 2 ;;
+                --cmd) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; exec_cmd="${'$'}2"; shift 2 ;;
                 --no-focus) focus_flag="0"; shift ;;
                 --focus) focus_flag="1"; shift ;;
                 --no-input) input_flag="0"; shift ;;
@@ -359,8 +377,8 @@ case "${'$'}cmd" in
             case "${'$'}1" in
                 --clear) clear_flag=1; shift ;;
                 --stream) endpoint="/v1/stream"; shift ;;
-                --title) title="${'$'}{2:-}"; shift 2 ;;
-                --scroll) scroll_mode="${'$'}{2:-}"; shift 2 ;;
+                --title) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; title="${'$'}2"; shift 2 ;;
+                --scroll) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; scroll_mode="${'$'}2"; shift 2 ;;
                 --) shift; break ;;
                 -*)
                     if [ "${'$'}1" = "-" ]; then
@@ -396,7 +414,7 @@ case "${'$'}cmd" in
         target=""
         while [ "${'$'}#" -gt 0 ]; do
             case "${'$'}1" in
-                --prefix) prefix="${'$'}{2:-}"; shift 2 ;;
+                --prefix) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; prefix="${'$'}2"; shift 2 ;;
                 --*) echo "Unknown flag: ${'$'}1" >&2; exit 2 ;;
                 *) target="${'$'}1"; shift ;;
             esac

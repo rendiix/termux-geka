@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.Collections;
+import java.util.regex.Pattern;
 
 public class DataUtils {
 
@@ -19,6 +20,7 @@ public class DataUtils {
     public static final int TRANSACTION_SIZE_LIMIT_IN_BYTES = 100 * 1024; // 100KB
 
     private static final char[] HEX_ARRAY = "0123456789ABCDEF".toCharArray();
+    private static final Pattern LINE_START_PATTERN = Pattern.compile("^", Pattern.MULTILINE);
 
     public static String getTruncatedCommandOutput(String text, int maxLength, boolean fromEnd, boolean onNewline, boolean addPrefix) {
         if (text == null) return null;
@@ -206,7 +208,7 @@ public class DataUtils {
         if (string == null || string.isEmpty())
             return string;
         else
-            return string.replaceAll("(?m)^", Strings.repeat(indent, Math.max(count, 1)));
+            return LINE_START_PATTERN.matcher(string).replaceAll(Strings.repeat(indent, Math.max(count, 1)));
     }
 
 

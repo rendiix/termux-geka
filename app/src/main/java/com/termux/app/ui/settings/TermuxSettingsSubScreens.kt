@@ -678,7 +678,8 @@ internal fun TermuxSplitPaneSettingsContent(
                     .fillMaxWidth()
                     .padding(12.dp)
             ) {
-                SplitLayoutPreset.entries.chunked(2).forEach { rowPresets ->
+                val presetRows = remember { SplitLayoutPreset.entries.chunked(2) }
+                presetRows.forEach { rowPresets ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()

@@ -8,13 +8,14 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.LongSparseArray;
 import android.util.SparseArray;
+import android.util.SparseLongArray;
 
 import com.termux.terminal.TerminalEmulator;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -30,6 +31,8 @@ final class TerminalGraphicsRenderer {
     private static final int BITMAP_POOL_MAX_ENTRIES = 6;
     private static final int BITMAP_POOL_MAX_BYTES = 24 * 1024 * 1024;
     private static final int INLINE_ENCODED_SYNC_THRESHOLD_BYTES = 16 * 1024;
+    private static final int MAX_PENDING_DECODES = 16;
+    private static final int MAX_FAILED_TOMBSTONES = 64;
 
     private final Paint mBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Rect mImgSrcRect = new Rect();
@@ -37,24 +40,37 @@ final class TerminalGraphicsRenderer {
 
     private int[] mPlacementBuf = new int[64 * TerminalEmulator.PLACEMENT_STRIDE_INTS];
     private int[] mVisibleImageIds = new int[64];
+    private long[] mCurrentRectKeys = new long[64];
     private int mVisibleImageIdCount = 0;
     private ByteBuffer mImagePixelBuf;
     private byte[] mEncodedImageTmp = new byte[0];
     private final int[] mImageMeta4 = new int[4];
     private final Object mGraphicsLock = new Object();
     private final BitmapCache mBitmapCache = new BitmapCache();
+    private final SparseLongArray mFailedDecodeGen = new SparseLongArray(16);
     private final ArrayList<PooledBitmap> mBitmapPool = new ArrayList<>(BITMAP_POOL_MAX_ENTRIES);
     private int mBitmapPoolBytes = 0;
     private final AtomicLong mRenderFrameCounter = new AtomicLong(0L);
     private long mGraphicsSessionEpoch = 0L;
     private TerminalEmulator mLastGraphicsEmulator;
     private final LongSparseArray<Bitmap> mLastDrawnByRect = new LongSparseArray<>();
-    private final LinkedHashMap<Long, EncodedDecodeTask> mPendingDecodes = new LinkedHashMap<>();
+    private final LongSparseArray<EncodedDecodeTask> mPendingDecodes = new LongSparseArray<>(MAX_PENDING_DECODES);
+    private final long[] mPendingKeys = new long[MAX_PENDING_DECODES];
+    private int mPendingHead = 0;
+    private int mPendingCount = 0;
     private EncodedDecodeTask mInFlightDecodeTask = null;
     private boolean mDecodeWorkerScheduled = false;
     private static final Object sDecodeExecutorLock = new Object();
     private static volatile ExecutorService sSharedDecodeExecutor;
     private volatile Runnable mGraphicsInvalidator;
+    private volatile boolean mHasGraphicsState = false;
+    private TerminalEmulator mLastPlacementEmulator;
+    private long mLastPlacementSnapVersion = -1L;
+    private int mLastPlacementTopRow = Integer.MIN_VALUE;
+    private int mLastPlacementInts = 0;
+    private long mLastPreparedSnapVersion = -1L;
+    private int mLastPreparedTopRow = Integer.MIN_VALUE;
+    private int mInlineSyncDecodesThisFrame = 0;
 
     void setGraphicsInvalidator(Runnable invalidator) {
         mGraphicsInvalidator = invalidator;
@@ -63,11 +79,19 @@ final class TerminalGraphicsRenderer {
     void clearCache() {
         synchronized (mGraphicsLock) {
             mGraphicsSessionEpoch++;
-            mPendingDecodes.clear();
+            clearPendingLocked();
             mLastDrawnByRect.clear();
             mBitmapCache.clear();
+            mFailedDecodeGen.clear();
             mVisibleImageIdCount = 0;
             mLastGraphicsEmulator = null;
+            mLastPlacementEmulator = null;
+            mLastPlacementSnapVersion = -1L;
+            mLastPlacementTopRow = Integer.MIN_VALUE;
+            mLastPlacementInts = 0;
+            mLastPreparedSnapVersion = -1L;
+            mLastPreparedTopRow = Integer.MIN_VALUE;
+            mHasGraphicsState = false;
             mBitmapPool.clear();
             mBitmapPoolBytes = 0;
         }
@@ -82,9 +106,19 @@ final class TerminalGraphicsRenderer {
             mBitmapPool.clear();
             mBitmapPoolBytes = 0;
             if (aggressive) {
+                mGraphicsSessionEpoch++;
+                clearPendingLocked();
                 mBitmapCache.clear();
+                mFailedDecodeGen.clear();
                 mLastDrawnByRect.clear();
                 mVisibleImageIdCount = 0;
+                mLastPlacementEmulator = null;
+                mLastPlacementSnapVersion = -1L;
+                mLastPlacementTopRow = Integer.MIN_VALUE;
+                mLastPlacementInts = 0;
+                mLastPreparedSnapVersion = -1L;
+                mLastPreparedTopRow = Integer.MIN_VALUE;
+                mHasGraphicsState = false;
             }
         }
         if (aggressive) {
@@ -99,16 +133,28 @@ final class TerminalGraphicsRenderer {
 
     void incrementRenderFrame() {
         mRenderFrameCounter.incrementAndGet();
+        mInlineSyncDecodesThisFrame = 0;
     }
 
     int fetchVisiblePlacements(TerminalEmulator emulator) {
+        long ver = emulator.getSnapshotVersion();
+        int topRow = emulator.getCachedTopRow();
+        if (ver != 0L && emulator == mLastPlacementEmulator
+                && ver == mLastPlacementSnapVersion && topRow == mLastPlacementTopRow) {
+            return mLastPlacementInts;
+        }
         int rc = emulator.getVisiblePlacements(mPlacementBuf);
         if (rc < 0) {
             int needed = -rc;
             mPlacementBuf = new int[Math.max(needed, mPlacementBuf.length * 2)];
             rc = emulator.getVisiblePlacements(mPlacementBuf);
         }
-        return Math.max(0, rc);
+        int count = Math.max(0, rc);
+        mLastPlacementEmulator = emulator;
+        mLastPlacementSnapVersion = ver;
+        mLastPlacementTopRow = topRow;
+        mLastPlacementInts = count;
+        return count;
     }
 
     private static long computePlacementRectKey(int relRow, int col, int cols, int rows, int zIndex) {
@@ -123,55 +169,72 @@ final class TerminalGraphicsRenderer {
     void prepareGraphicsFrame(TerminalEmulator emulator, int placementInts) {
         final int stride = TerminalEmulator.PLACEMENT_STRIDE_INTS;
         final int count = placementInts / stride;
+        final long ver = emulator.getSnapshotVersion();
+        final int topRow = emulator.getCachedTopRow();
+        mHasGraphicsState = true;
         synchronized (mGraphicsLock) {
+            if (ver != 0L && mLastGraphicsEmulator == emulator
+                    && ver == mLastPreparedSnapVersion && topRow == mLastPreparedTopRow
+                    && mVisibleImageIdCount == count) {
+                return;
+            }
             if (mVisibleImageIds.length < count) {
                 mVisibleImageIds = new int[Math.max(count, mVisibleImageIds.length * 2)];
+            }
+            if (mCurrentRectKeys.length < count) {
+                mCurrentRectKeys = new long[Math.max(count, mCurrentRectKeys.length * 2)];
             }
             if (mLastGraphicsEmulator != emulator) {
                 mLastGraphicsEmulator = emulator;
                 mLastDrawnByRect.clear();
-                mPendingDecodes.clear();
+                clearPendingLocked();
                 mBitmapCache.clear();
+                mFailedDecodeGen.clear();
                 mBitmapPool.clear();
                 mBitmapPoolBytes = 0;
                 mGraphicsSessionEpoch++;
             }
             int idx = 0;
             for (int off = 0; off + stride <= placementInts; off += stride) {
-                mVisibleImageIds[idx++] = mPlacementBuf[off];
+                mVisibleImageIds[idx] = mPlacementBuf[off];
+                mCurrentRectKeys[idx] = computePlacementRectKey(
+                    mPlacementBuf[off + 3], mPlacementBuf[off + 4],
+                    mPlacementBuf[off + 5], mPlacementBuf[off + 6],
+                    mPlacementBuf[off + 13]);
+                idx++;
             }
             mVisibleImageIdCount = idx;
+            if (idx > 1) {
+                Arrays.sort(mCurrentRectKeys, 0, idx);
+            }
             for (int i = mLastDrawnByRect.size() - 1; i >= 0; i--) {
                 long key = mLastDrawnByRect.keyAt(i);
-                boolean keep = false;
-                for (int off = 0; off + stride <= placementInts; off += stride) {
-                    long rk = computePlacementRectKey(
-                        mPlacementBuf[off + 3], mPlacementBuf[off + 4],
-                        mPlacementBuf[off + 5], mPlacementBuf[off + 6],
-                        mPlacementBuf[off + 13]);
-                    if (rk == key) {
-                        keep = true;
-                        break;
-                    }
-                }
-                if (!keep) {
+                if (idx == 0 || Arrays.binarySearch(mCurrentRectKeys, 0, idx, key) < 0) {
                     mLastDrawnByRect.removeAt(i);
                 }
             }
+            mLastPreparedSnapVersion = ver;
+            mLastPreparedTopRow = topRow;
         }
     }
 
     void clearVisibleGraphicsStateIfNeeded(TerminalEmulator emulator) {
+        if (!mHasGraphicsState) {
+            return;
+        }
         synchronized (mGraphicsLock) {
+            mLastPreparedSnapVersion = -1L;
+            mLastPreparedTopRow = Integer.MIN_VALUE;
             if (mVisibleImageIdCount == 0 && mLastGraphicsEmulator == null) {
+                mHasGraphicsState = false;
                 return;
             }
             mVisibleImageIdCount = 0;
             if (mLastDrawnByRect.size() > 0) {
                 mLastDrawnByRect.clear();
             }
-            if (!mPendingDecodes.isEmpty()) {
-                mPendingDecodes.clear();
+            if (mPendingDecodes.size() > 0) {
+                clearPendingLocked();
             }
             if (mLastGraphicsEmulator != null && mLastGraphicsEmulator != emulator) {
                 mBitmapCache.clear();
@@ -180,6 +243,7 @@ final class TerminalGraphicsRenderer {
                 mGraphicsSessionEpoch++;
             }
             mLastGraphicsEmulator = (mBitmapCache.size() > 0) ? emulator : null;
+            mHasGraphicsState = (mLastGraphicsEmulator != null);
         }
     }
 
@@ -226,10 +290,16 @@ final class TerminalGraphicsRenderer {
             }
 
             if (srcW > 0 && srcH > 0) {
-                int sx1 = Math.max(0, Math.min(bw, srcX));
-                int sy1 = Math.max(0, Math.min(bh, srcY));
-                int sx2 = Math.max(sx1 + 1, Math.min(bw, srcX + srcW));
-                int sy2 = Math.max(sy1 + 1, Math.min(bh, srcY + srcH));
+                if (srcX >= bw || srcY >= bh || srcX + srcW <= 0 || srcY + srcH <= 0) {
+                    continue;
+                }
+                int sx1 = Math.max(0, srcX);
+                int sy1 = Math.max(0, srcY);
+                int sx2 = Math.min(bw, srcX + srcW);
+                int sy2 = Math.min(bh, srcY + srcH);
+                if (sx2 <= sx1 || sy2 <= sy1) {
+                    continue;
+                }
                 mImgSrcRect.set(sx1, sy1, sx2, sy2);
             } else {
                 mImgSrcRect.set(0, 0, bw, bh);
@@ -274,6 +344,9 @@ final class TerminalGraphicsRenderer {
                 return cached.bitmap;
             }
             fallback = mLastDrawnByRect.get(rectKey);
+            if (mFailedDecodeGen.indexOfKey(imageId) >= 0 && mFailedDecodeGen.get(imageId) == generation) {
+                return fallback;
+            }
             if ((flags & TerminalEmulator.PLACEMENT_FLAG_ENCODED) != 0
                     && mGraphicsInvalidator != null
                     && isDecodePendingOrInFlightLocked(rectKey, imageId, generation)) {
@@ -288,7 +361,8 @@ final class TerminalGraphicsRenderer {
         int rc = emulator.copyImagePixels(imageId, mImagePixelBuf, mImageMeta4);
         if (rc < 0) {
             int needed = -rc;
-            mImagePixelBuf = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder());
+            int cap = Math.max(needed, mImagePixelBuf.capacity() * 2);
+            mImagePixelBuf = ByteBuffer.allocateDirect(cap).order(ByteOrder.nativeOrder());
             rc = emulator.copyImagePixels(imageId, mImagePixelBuf, mImageMeta4);
         }
         if (rc <= 0) {
@@ -308,7 +382,7 @@ final class TerminalGraphicsRenderer {
 
         if (fmt == TerminalEmulator.IMAGE_FORMAT_ENCODED
                 && mGraphicsInvalidator != null
-                && (byteLen > INLINE_ENCODED_SYNC_THRESHOLD_BYTES || fallback != null)) {
+                && (byteLen > INLINE_ENCODED_SYNC_THRESHOLD_BYTES || fallback != null || mInlineSyncDecodesThisFrame >= 1)) {
             byte[] copy = new byte[byteLen];
             mImagePixelBuf.get(copy, 0, byteLen);
             int targetW = w > 0 ? w : hintW;
@@ -320,11 +394,18 @@ final class TerminalGraphicsRenderer {
 
         Bitmap bmp = null;
         if (fmt == TerminalEmulator.IMAGE_FORMAT_RGBA8888) {
-            if (w <= 0 || h <= 0 || byteLen < w * h * 4) {
+            if (w <= 0 || h <= 0 || (long) byteLen < (long) w * (long) h * 4L) {
                 return fallback;
             }
             synchronized (mGraphicsLock) {
                 bmp = acquireReusableBitmapLocked(w, h, false, curFrame);
+            }
+            if (bmp != null && (bmp.getWidth() != w || bmp.getHeight() != h)) {
+                try {
+                    bmp.reconfigure(w, h, Bitmap.Config.ARGB_8888);
+                } catch (Throwable ignored) {
+                    bmp = null;
+                }
             }
             if (bmp == null) {
                 bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -333,6 +414,7 @@ final class TerminalGraphicsRenderer {
                 bmp.copyPixelsFromBuffer(mImagePixelBuf);
             }
         } else if (fmt == TerminalEmulator.IMAGE_FORMAT_ENCODED) {
+            mInlineSyncDecodesThisFrame++;
             if (mEncodedImageTmp.length < byteLen) {
                 mEncodedImageTmp = new byte[Math.max(byteLen, mEncodedImageTmp.length * 2)];
             }
@@ -341,13 +423,24 @@ final class TerminalGraphicsRenderer {
         }
 
         if (bmp == null) {
+            synchronized (mGraphicsLock) {
+                recordFailedDecodeLocked(imageId, generation);
+            }
             return fallback;
         }
         synchronized (mGraphicsLock) {
+            mHasGraphicsState = true;
             mBitmapCache.put(imageId, generation, bmp, curFrame, this);
             mLastDrawnByRect.put(rectKey, bmp);
         }
         return bmp;
+    }
+
+    private void recordFailedDecodeLocked(int imageId, long generation) {
+        if (mFailedDecodeGen.size() >= MAX_FAILED_TOMBSTONES) {
+            mFailedDecodeGen.clear();
+        }
+        mFailedDecodeGen.put(imageId, generation);
     }
 
     private boolean isDecodePendingOrInFlightLocked(long rectKey, int imageId, long generation) {
@@ -360,9 +453,50 @@ final class TerminalGraphicsRenderer {
             && active.imageId == imageId && active.generation == generation;
     }
 
+    private void clearPendingLocked() {
+        mPendingDecodes.clear();
+        mPendingHead = 0;
+        mPendingCount = 0;
+    }
+
+    private void enqueuePendingLocked(EncodedDecodeTask task) {
+        int existingIdx = mPendingDecodes.indexOfKey(task.rectKey);
+        if (existingIdx >= 0) {
+            mPendingDecodes.setValueAt(existingIdx, task);
+            return;
+        }
+        while (mPendingDecodes.size() >= MAX_PENDING_DECODES && mPendingCount > 0) {
+            long oldest = mPendingKeys[mPendingHead];
+            mPendingHead = (mPendingHead + 1) % MAX_PENDING_DECODES;
+            mPendingCount--;
+            mPendingDecodes.remove(oldest);
+        }
+        if (mPendingCount >= MAX_PENDING_DECODES) {
+            clearPendingLocked();
+        }
+        int tail = (mPendingHead + mPendingCount) % MAX_PENDING_DECODES;
+        mPendingKeys[tail] = task.rectKey;
+        mPendingCount++;
+        mPendingDecodes.put(task.rectKey, task);
+    }
+
+    private EncodedDecodeTask pollPendingLocked() {
+        while (mPendingCount > 0) {
+            long key = mPendingKeys[mPendingHead];
+            mPendingHead = (mPendingHead + 1) % MAX_PENDING_DECODES;
+            mPendingCount--;
+            EncodedDecodeTask task = mPendingDecodes.get(key);
+            if (task != null) {
+                mPendingDecodes.remove(key);
+                return task;
+            }
+        }
+        return null;
+    }
+
     private void submitEncodedDecode(EncodedDecodeTask task) {
         synchronized (mGraphicsLock) {
-            mPendingDecodes.put(task.rectKey, task);
+            enqueuePendingLocked(task);
             if (!mDecodeWorkerScheduled) {
                 mDecodeWorkerScheduled = true;
                 ensureDecodeExecutorLocked().execute(this::drainEncodedDecodeQueue);
@@ -399,53 +533,93 @@ final class TerminalGraphicsRenderer {
     }
 
     private void drainEncodedDecodeQueue() {
-        while (true) {
-            final EncodedDecodeTask task;
-            final long curEpoch;
-            synchronized (mGraphicsLock) {
-                if (mPendingDecodes.isEmpty()) {
-                    mInFlightDecodeTask = null;
-                    mDecodeWorkerScheduled = false;
-                    return;
+        try {
+            while (true) {
+                final EncodedDecodeTask task;
+                final long curEpoch;
+                synchronized (mGraphicsLock) {
+                    task = pollPendingLocked();
+                    if (task == null) {
+                        mInFlightDecodeTask = null;
+                        mDecodeWorkerScheduled = false;
+                        return;
+                    }
+                    mInFlightDecodeTask = task;
+                    curEpoch = mGraphicsSessionEpoch;
                 }
-                Long firstKey = mPendingDecodes.keySet().iterator().next();
-                task = mPendingDecodes.remove(firstKey);
-                mInFlightDecodeTask = task;
-                curEpoch = mGraphicsSessionEpoch;
-            }
-            if (task == null || task.sessionEpoch != curEpoch) {
-                continue;
-            }
+                if (task.sessionEpoch != curEpoch) {
+                    continue;
+                }
 
-            Bitmap decoded = decodeEncodedBytesWithPool(task.data, task.len, task.w, task.h);
-            boolean shouldInvalidate = false;
-            synchronized (mGraphicsLock) {
-                mInFlightDecodeTask = null;
-                if (decoded != null) {
-                    if (task.sessionEpoch == mGraphicsSessionEpoch && !mPendingDecodes.containsKey(task.rectKey)) {
-                        mBitmapCache.put(task.imageId, task.generation, decoded, mRenderFrameCounter.get(), this);
-                        shouldInvalidate = true;
-                    } else {
-                        offerToPoolLocked(decoded, 0L);
+                Bitmap decoded = null;
+                try {
+                    decoded = decodeEncodedBytesWithPool(task.data, task.len, task.w, task.h);
+                } catch (Throwable ignored) {
+                    decoded = null;
+                }
+                boolean shouldInvalidate = false;
+                synchronized (mGraphicsLock) {
+                    mInFlightDecodeTask = null;
+                    if (decoded != null) {
+                        if (task.sessionEpoch == mGraphicsSessionEpoch && mPendingDecodes.indexOfKey(task.rectKey) < 0) {
+                            mBitmapCache.put(task.imageId, task.generation, decoded, mRenderFrameCounter.get(), this);
+                            shouldInvalidate = true;
+                        } else {
+                            offerToPoolLocked(decoded, 0L);
+                        }
+                    } else if (task.sessionEpoch == mGraphicsSessionEpoch) {
+                        recordFailedDecodeLocked(task.imageId, task.generation);
+                    }
+                }
+                if (shouldInvalidate) {
+                    Runnable inv = mGraphicsInvalidator;
+                    if (inv != null) {
+                        try {
+                            inv.run();
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
             }
-            if (shouldInvalidate) {
-                Runnable inv = mGraphicsInvalidator;
-                if (inv != null) {
-                    inv.run();
+        } finally {
+            synchronized (mGraphicsLock) {
+                mInFlightDecodeTask = null;
+                mDecodeWorkerScheduled = false;
+                if (mPendingDecodes.size() > 0) {
+                    mDecodeWorkerScheduled = true;
+                    try {
+                        ensureDecodeExecutorLocked().execute(this::drainEncodedDecodeQueue);
+                    } catch (Throwable ignored) {
+                        mDecodeWorkerScheduled = false;
+                    }
                 }
             }
         }
     }
 
     private Bitmap decodeEncodedBytesWithPool(byte[] data, int len, int w, int h) {
+        BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+        boundsOpts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, len, boundsOpts);
+        int srcW = boundsOpts.outWidth > 0 ? boundsOpts.outWidth : w;
+        int srcH = boundsOpts.outHeight > 0 ? boundsOpts.outHeight : h;
+
+        int sampleSize = 1;
+        if (srcW > 0 && srcH > 0) {
+            final long maxSingleBitmapBytes = BitmapCache.MAX_BYTES / 2L;
+            while (((long) Math.max(1, srcW / sampleSize) * (long) Math.max(1, srcH / sampleSize) * 4L) > maxSingleBitmapBytes) {
+                sampleSize <<= 1;
+            }
+        }
+        int targetW = srcW > 0 ? Math.max(1, srcW / sampleSize) : 0;
+        int targetH = srcH > 0 ? Math.max(1, srcH / sampleSize) : 0;
+
         Bitmap reusable = null;
         long reusableFrame = 0L;
-        if (w > 0 && h > 0) {
+        if (sampleSize == 1 && targetW > 0 && targetH > 0) {
             final long curFrame = mRenderFrameCounter.get();
             synchronized (mGraphicsLock) {
-                PooledBitmap pb = acquireReusablePooledBitmapLocked(w, h, true, curFrame);
+                PooledBitmap pb = acquireReusablePooledBitmapLocked(targetW, targetH, true, curFrame);
                 if (pb != null) {
                     reusable = pb.bitmap;
                     reusableFrame = pb.lastDrawnFrame;
@@ -455,6 +629,7 @@ final class TerminalGraphicsRenderer {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inMutable = true;
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        opts.inSampleSize = sampleSize;
         if (reusable != null) {
             opts.inBitmap = reusable;
             try {
@@ -554,13 +729,6 @@ final class TerminalGraphicsRenderer {
         if (pickIdx >= 0) {
             PooledBitmap picked = mBitmapPool.remove(pickIdx);
             mBitmapPoolBytes = Math.max(0, mBitmapPoolBytes - picked.bytes);
-            if (!forBitmapFactory && (picked.bitmap.getWidth() != w || picked.bitmap.getHeight() != h)) {
-                try {
-                    picked.bitmap.reconfigure(w, h, Bitmap.Config.ARGB_8888);
-                } catch (Throwable ignored) {
-                    return null;
-                }
-            }
             return picked;
         }
 
@@ -600,16 +768,9 @@ final class TerminalGraphicsRenderer {
                 if (removed != null) {
                     mBitmapCache.totalBytes = Math.max(0, mBitmapCache.totalBytes - removed.bytes);
                     Bitmap bmp = removed.bitmap;
-                    if (!forBitmapFactory && (bmp.getWidth() != w || bmp.getHeight() != h)) {
-                        try {
-                            bmp.reconfigure(w, h, Bitmap.Config.ARGB_8888);
-                        } catch (Throwable ignored) {
-                            return null;
-                        }
-                    }
                     PooledBitmap pb = new PooledBitmap();
                     pb.bitmap = bmp;
-                    pb.bytes = Math.max(0, bmp.getAllocationByteCount());
+                    pb.bytes = Math.max(0, removed.bytes);
                     pb.lastDrawnFrame = removed.lastDrawnFrame;
                     return pb;
                 }
@@ -695,16 +856,22 @@ final class TerminalGraphicsRenderer {
                 totalBytes += newBytes;
                 map.put(imageId, entry);
             }
-            while ((map.size() > MAX_ENTRIES || totalBytes > MAX_BYTES) && map.size() > 0) {
-                int oldestIdx = 0;
+            while ((map.size() > MAX_ENTRIES || totalBytes > MAX_BYTES) && map.size() > 1) {
+                int oldestIdx = -1;
                 long oldestFrame = Long.MAX_VALUE;
                 for (int i = 0; i < map.size(); i++) {
+                    if (map.keyAt(i) == imageId) {
+                        continue;
+                    }
                     BitmapEntry e = map.valueAt(i);
                     long f = (e != null) ? e.lastDrawnFrame : 0L;
                     if (f < oldestFrame) {
                         oldestFrame = f;
                         oldestIdx = i;
                     }
+                }
+                if (oldestIdx < 0) {
+                    break;
                 }
                 BitmapEntry removed = map.valueAt(oldestIdx);
                 map.removeAt(oldestIdx);

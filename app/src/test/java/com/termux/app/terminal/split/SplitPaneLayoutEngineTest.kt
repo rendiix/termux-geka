@@ -235,5 +235,149 @@ class SplitPaneLayoutEngineTest {
         assertEquals(SplitLayoutPreset.SINGLE, afterClosePrefix.preset)
         assertEquals(listOf("h1"), afterClosePrefix.paneSessionHandles)
         assertEquals(0, afterClosePrefix.activeSlotIndex)
+
+        // Explicit preset + slot=0 + focus=false from SINGLE does not evict active h1
+        val noFocusExplicitSlot = SplitPaneLayoutEngine.placeSessionInLayout(
+            currentState = initial,
+            targetHandle = "h2",
+            requestedPreset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+            autoPreset = false,
+            requestedSlotIndex = 0,
+            focusTarget = false
+        )
+        assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, noFocusExplicitSlot.preset)
+        assertEquals(listOf("h2", "h1"), noFocusExplicitSlot.paneSessionHandles)
+        assertEquals(1, noFocusExplicitSlot.activeSlotIndex)
+        assertEquals("h1", noFocusExplicitSlot.activeSessionHandle)
+
+        // Swapping non-active slots keeps activeSlotIndex on active session
+        val threePanes = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_3_ROWS,
+            paneSessionHandles = listOf("h1", "h2", "h3"),
+            activeSlotIndex = 0
+        )
+        val swappedNonActive = SplitPaneLayoutEngine.swapPanes(threePanes, 1, 2)
+        assertEquals(listOf("h1", "h3", "h2"), swappedNonActive.paneSessionHandles)
+        assertEquals(0, swappedNonActive.activeSlotIndex)
+    }
+
+    @Test
+    fun restoreValidState_preservesMultiPaneDowngradesCleanlyAndHandlesInvalidCandidates() {
+        assertEquals(null, SplitPaneLayoutEngine.restoreValidState(null, setOf("h1")))
+        assertEquals(
+            null,
+            SplitPaneLayoutEngine.restoreValidState(
+                SplitPaneState(SplitLayoutPreset.SINGLE, emptyList(), 0),
+                setOf("h1")
+            )
+        )
+        assertEquals(
+            null,
+            SplitPaneLayoutEngine.restoreValidState(
+                SplitPaneState(SplitLayoutPreset.SPLIT_2_HORIZONTAL, listOf("h1", "h2"), 1),
+                setOf("h3")
+            )
+        )
+
+        // Full restore when all handles remain alive
+        val threePane = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_3_TOP_WIDE,
+            paneSessionHandles = listOf("h1", "h2", "h3"),
+            activeSlotIndex = 2
+        )
+        val restoredFull = SplitPaneLayoutEngine.restoreValidState(threePane, setOf("h1", "h2", "h3"))
+        assertEquals(threePane, restoredFull)
+
+        // Non-active slot h1 exits -> downgrades 3 -> 2 panes and preserves focus on h3 (now slot 1)
+        val restoredDowngraded = SplitPaneLayoutEngine.restoreValidState(threePane, setOf("h2", "h3"))
+        assertEquals(
+            SplitPaneState(
+                preset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+                paneSessionHandles = listOf("h2", "h3"),
+                activeSlotIndex = 1
+            ),
+            restoredDowngraded
+        )
+
+        // Only 1 handle remains -> collapses to SINGLE
+        val restoredSingle = SplitPaneLayoutEngine.restoreValidState(threePane, setOf("h2"))
+        assertEquals(
+            SplitPaneState(
+                preset = SplitLayoutPreset.SINGLE,
+                paneSessionHandles = listOf("h2"),
+                activeSlotIndex = 0
+            ),
+            restoredSingle
+        )
+
+        // Duplicate handles are deduplicated and active handle lookup remains accurate
+        val withDuplicates = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_3_LEFT_WIDE,
+            paneSessionHandles = listOf("h1", "h1", "h2"),
+            activeSlotIndex = 2
+        )
+        val restoredDedup = SplitPaneLayoutEngine.restoreValidState(withDuplicates, setOf("h1", "h2"))
+        assertEquals(
+            SplitPaneState(
+                preset = SplitLayoutPreset.SPLIT_2_HORIZONTAL,
+                paneSessionHandles = listOf("h1", "h2"),
+                activeSlotIndex = 1
+            ),
+            restoredDedup
+        )
+    }
+
+    @Test
+    fun serializeAndDeserializeState_roundTripsPresetsAndRejectsInvalidPayloads() {
+        val states = listOf(
+            SplitPaneState(SplitLayoutPreset.SINGLE, listOf("h1"), 0),
+            SplitPaneState(SplitLayoutPreset.SPLIT_2_HORIZONTAL, listOf("h1", "h2"), 1),
+            SplitPaneState(SplitLayoutPreset.SPLIT_3_TOP_WIDE, listOf("h1", "h2", "h3"), 2),
+            SplitPaneState(SplitLayoutPreset.SPLIT_4_GRID, listOf("h1", "h2", "h3", "h4"), 3)
+        )
+        for (state in states) {
+            val encoded = SplitPaneLayoutEngine.serializeState(state)
+            assertEquals(state, SplitPaneLayoutEngine.deserializeState(encoded))
+        }
+
+        // Invalid / empty inputs
+        assertEquals(null, SplitPaneLayoutEngine.serializeState(null))
+        assertEquals(null, SplitPaneLayoutEngine.serializeState(SplitPaneState(SplitLayoutPreset.SINGLE, emptyList(), 0)))
+        assertEquals(null, SplitPaneLayoutEngine.serializeState(SplitPaneState(SplitLayoutPreset.SINGLE, listOf("bad|handle"), 0)))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState(null))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState("   "))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState("v2|split_2_h|0|h1,h2"))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState("v1|unknown_preset|0|h1,h2"))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState("v1|split_2_h|notanint|h1,h2"))
+        assertEquals(null, SplitPaneLayoutEngine.deserializeState("v1|split_2_h|0| , "))
+
+        // Deduplicates handles and clamps out-of-bounds activeSlotIndex
+        val deserialized = SplitPaneLayoutEngine.deserializeState("v1|split_2_v|99|h1,h1,h2")
+        assertEquals(
+            SplitPaneState(
+                preset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+                paneSessionHandles = listOf("h1", "h2"),
+                activeSlotIndex = 1
+            ),
+            deserialized
+        )
+
+        // Combined deserialize + restoreValidState lifecycle cases
+        val encodedThree = SplitPaneLayoutEngine.serializeState(
+            SplitPaneState(SplitLayoutPreset.SPLIT_3_LEFT_WIDE, listOf("h1", "h2", "h3"), 2)
+        )
+        val parsedThree = SplitPaneLayoutEngine.deserializeState(encodedThree)
+        assertEquals(
+            SplitPaneState(SplitLayoutPreset.SPLIT_3_LEFT_WIDE, listOf("h1", "h2", "h3"), 2),
+            SplitPaneLayoutEngine.restoreValidState(parsedThree, setOf("h1", "h2", "h3"))
+        )
+        assertEquals(
+            SplitPaneState(SplitLayoutPreset.SPLIT_2_HORIZONTAL, listOf("h1", "h3"), 1),
+            SplitPaneLayoutEngine.restoreValidState(parsedThree, setOf("h1", "h3"))
+        )
+        assertEquals(
+            null,
+            SplitPaneLayoutEngine.restoreValidState(parsedThree, setOf("new_uuid_1", "new_uuid_2"))
+        )
     }
 }

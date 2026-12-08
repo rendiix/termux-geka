@@ -398,7 +398,7 @@ final class TerminalViewGestureListener implements GestureAndScaleRecognizer.Lis
     public void onLongPress(MotionEvent event) {
         if (mView.mGestureRecognizer.isScalingOrJustScaled()) return;
         if (mView.mClient != null) mView.mClient.dismissLinkActionMode();
-        if (mView.mClient != null && mView.mClient.onLongPress(event)) return;
+        if (mView.mClient != null && mView.mClient.onLongPress(mView, event)) return;
         if (!mView.isSelectingText()) {
             if (mView.mGestureHapticEnabled) {
                 mView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

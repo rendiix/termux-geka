@@ -326,21 +326,23 @@ fn is_tui_soft_wrapped_prose(ctx: &ProseWrapCheck<'_>) -> bool {
     first_word_len > 0 && (first_word_len + 1) > ctx.prev_remaining_cols
 }
 
-pub(super) fn extract_row_slice_meta(
+pub(super) fn extract_row_slice_into(
     engine: &TerminalEngine,
     row: i32,
     c_start: i32,
     c_end: i32,
-) -> (String, Option<i32>) {
+    row_buf: &mut String,
+) -> Option<i32> {
+    row_buf.clear();
     let grid = engine.term.grid();
-    let mut row_buf = String::with_capacity((c_end - c_start + 1).max(0) as usize);
+    let row_cells = &grid[Line(row)];
     let mut prev_wide = false;
     let mut last_non_space_col = None;
 
     for c in c_start..=c_end {
-        let mut cell = &grid[Line(row)][Column(c as usize)];
+        let mut cell = &row_cells[Column(c as usize)];
         if c == c_start && cell.flags.contains(Flags::WIDE_CHAR_SPACER) && c > 0 {
-            let prev = &grid[Line(row)][Column((c - 1) as usize)];
+            let prev = &row_cells[Column((c - 1) as usize)];
             if prev.flags.contains(Flags::WIDE_CHAR) {
                 cell = prev;
             }
@@ -357,9 +359,20 @@ pub(super) fn extract_row_slice_meta(
             };
             last_non_space_col = Some(right_col);
         }
-        push_cell_text_with_prev(&mut row_buf, cell, &mut prev_wide);
+        push_cell_text_with_prev(row_buf, cell, &mut prev_wide);
     }
 
+    last_non_space_col
+}
+
+pub(super) fn extract_row_slice_meta(
+    engine: &TerminalEngine,
+    row: i32,
+    c_start: i32,
+    c_end: i32,
+) -> (String, Option<i32>) {
+    let mut row_buf = String::with_capacity((c_end - c_start + 1).max(0) as usize);
+    let last_non_space_col = extract_row_slice_into(engine, row, c_start, c_end, &mut row_buf);
     (row_buf, last_non_space_col)
 }
 
@@ -371,10 +384,11 @@ pub fn get_screen_line_text(engine: &TerminalEngine, row: i32) -> String {
         return String::new();
     }
     let cols = grid.columns();
+    let row_cells = &grid[Line(row)];
     let mut line = String::with_capacity(cols);
     let mut prev_wide = false;
     for c in 0..cols {
-        push_cell_text_with_prev(&mut line, &grid[Line(row)][Column(c)], &mut prev_wide);
+        push_cell_text_with_prev(&mut line, &row_cells[Column(c)], &mut prev_wide);
     }
     while line.ends_with(' ') {
         line.pop();
@@ -390,10 +404,11 @@ pub fn get_screen_line_raw(engine: &TerminalEngine, row: i32) -> String {
         return String::new();
     }
     let cols = grid.columns();
+    let row_cells = &grid[Line(row)];
     let mut line = String::with_capacity(cols);
     let mut prev_wide = false;
     for c in 0..cols {
-        let cell = &grid[Line(row)][Column(c)];
+        let cell = &row_cells[Column(c)];
         if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
             line.push(' ');
             prev_wide = false;
@@ -468,9 +483,10 @@ fn collect_selection_segments(
             continue;
         }
 
+        let row_cells = &grid[Line(r)];
         if r == sy && c_start > screen_content_left {
             let all_spaces = (screen_content_left..c_start).all(|c| {
-                let cell = &grid[Line(r)][Column(c as usize)];
+                let cell = &row_cells[Column(c as usize)];
                 cell.c == ' ' && cell.zerowidth().is_none_or(|z| z.is_empty())
             });
             if all_spaces {
@@ -481,7 +497,7 @@ fn collect_selection_segments(
         let (raw, last_non_space_col) = extract_row_slice_meta(engine, r, c_start, c_end);
         let leading_spaces = raw.bytes().take_while(|&b| b == b' ').count();
         let screen_indent = (screen_content_left..=pane_right)
-            .take_while(|&c| grid[Line(r)][Column(c as usize)].c == ' ')
+            .take_while(|&c| row_cells[Column(c as usize)].c == ' ')
             .count();
         let fill_cols = last_non_space_col.map(|c| c - c_start + 1).unwrap_or(0);
         let hw_wrapped = r < ey && c_end == cols - 1 && row_is_wrapped(engine, r);
@@ -558,7 +574,8 @@ fn join_selection_segments(
     };
 
     let _ = cols;
-    let mut out = String::new();
+    let est_cap = segments.iter().map(|s| s.raw.len() + 1).sum::<usize>();
+    let mut out = String::with_capacity(est_cap);
 
     for (i, seg) in segments.iter().enumerate() {
         if i == 0 {
@@ -696,12 +713,15 @@ pub fn get_selected_text(
         let r_hi = y1.max(y2).clamp(min_row, max_row);
         let c_lo = x1.min(x2).clamp(0, cols - 1);
         let c_hi = x1.max(x2).clamp(0, cols - 1);
-        let mut out = String::new();
+        let row_count = (r_hi - r_lo + 1).max(0) as usize;
+        let col_span = (c_hi - c_lo + 1).max(0) as usize;
+        let mut out = String::with_capacity(row_count * (col_span + 1));
+        let mut row_buf = String::with_capacity(col_span);
         for r in r_lo..=r_hi {
             if r > r_lo {
                 out.push('\n');
             }
-            let (mut row_buf, _) = extract_row_slice_meta(engine, r, c_lo, c_hi);
+            extract_row_slice_into(engine, r, c_lo, c_hi, &mut row_buf);
             while row_buf.ends_with(' ') {
                 row_buf.pop();
             }
@@ -718,10 +738,15 @@ pub fn get_selected_text(
     let sy = sy.clamp(min_row, max_row);
     let ey = ey.clamp(min_row, max_row);
 
-    let (pane_left, pane_right) = detect_selection_pane_bounds(engine, sx, sy, ex, ey);
-    let gutter = detect_editor_gutter(engine, pane_left, pane_right, sy, ey).filter(|g| {
-        sy < ey || ex.clamp(0, cols - 1) >= g.content_start_col
-    });
+    let (pane_left, pane_right, gutter) = if !engine.is_alt_screen() && ey - sy > 512 {
+        (0, cols - 1, None)
+    } else {
+        let (pl, pr) = detect_selection_pane_bounds(engine, sx, sy, ex, ey);
+        let g = detect_editor_gutter(engine, pl, pr, sy, ey).filter(|g| {
+            sy < ey || ex.clamp(0, cols - 1) >= g.content_start_col
+        });
+        (pl, pr, g)
+    };
 
     let (segments, row0_prefix_spaces) =
         collect_selection_segments(engine, (sx, sy), (ex, ey), pane_left, pane_right, gutter);
@@ -742,6 +767,22 @@ pub fn get_selected_text(
 }
 
 pub fn get_transcript_text(engine: &TerminalEngine, lines_joined: bool) -> String {
+    get_transcript_range(engine, None, lines_joined)
+}
+
+pub fn get_transcript_tail_text(
+    engine: &TerminalEngine,
+    max_lines: usize,
+    lines_joined: bool,
+) -> String {
+    get_transcript_range(engine, Some(max_lines.max(1)), lines_joined)
+}
+
+fn get_transcript_range(
+    engine: &TerminalEngine,
+    max_lines: Option<usize>,
+    lines_joined: bool,
+) -> String {
     let grid = engine.term.grid();
     let cols = grid.columns();
     let min_row = -(grid.history_size() as i32);
@@ -766,13 +807,37 @@ pub fn get_transcript_text(engine: &TerminalEngine, lines_joined: bool) -> Strin
         return String::new();
     }
 
-    let mut out = String::new();
+    let start_row = if let Some(limit) = max_lines {
+        if !lines_joined {
+            let span = (limit.saturating_sub(1)).min(i32::MAX as usize) as i32;
+            last_non_empty.saturating_sub(span).max(min_row)
+        } else {
+            let mut r = last_non_empty;
+            let mut logical_lines = 1usize;
+            while r > min_row {
+                if !row_is_wrapped(engine, r - 1) {
+                    if logical_lines >= limit {
+                        break;
+                    }
+                    logical_lines += 1;
+                }
+                r -= 1;
+            }
+            r
+        }
+    } else {
+        min_row
+    };
+
+    let row_count = (last_non_empty - start_row + 1).max(0) as usize;
+    let mut out = String::with_capacity(row_count.saturating_mul(cols.min(128) + 1));
     let mut row_buf = String::with_capacity(cols);
-    for r in min_row..=last_non_empty {
+    for r in start_row..=last_non_empty {
         row_buf.clear();
+        let row_cells = &grid[Line(r)];
         let mut prev_wide = false;
         for c in 0..cols {
-            push_cell_text_with_prev(&mut row_buf, &grid[Line(r)][Column(c)], &mut prev_wide);
+            push_cell_text_with_prev(&mut row_buf, &row_cells[Column(c)], &mut prev_wide);
         }
         let join = lines_joined && r < last_non_empty && row_is_wrapped(engine, r);
         if !join {

@@ -95,7 +95,10 @@ fun TermuxExpressiveStylingScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showResetDialog = true }) {
+                    IconButton(
+                        onClick = { showResetDialog = true },
+                        enabled = !state.isLoading
+                    ) {
                         Icon(
                             imageVector = Icons.Default.RestartAlt,
                             contentDescription = stringResource(R.string.styling_reset_cd)
@@ -278,8 +281,8 @@ private fun StylingItemsList(
                         ColorThemeRow(
                             item = item,
                             isSelected = item.id == state.activeColorId,
-                            onClick = { onSelectColor(item) },
-                            onLicenseClick = { onOpenColorLicense(item) }
+                            onSelect = onSelectColor,
+                            onLicenseClick = onOpenColorLicense
                         )
                     }
                 }
@@ -305,8 +308,8 @@ private fun StylingItemsList(
                         FontItemRow(
                             item = item,
                             isSelected = item.id == state.activeFontId,
-                            onClick = { onSelectFont(item) },
-                            onLicenseClick = { onOpenFontLicense(item) }
+                            onSelect = onSelectFont,
+                            onLicenseClick = onOpenFontLicense
                         )
                     }
                 }

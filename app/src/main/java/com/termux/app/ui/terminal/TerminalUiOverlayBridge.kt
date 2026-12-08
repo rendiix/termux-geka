@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -69,6 +70,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
     }
 
     private var selectionPillState by mutableStateOf(SelectionPillUiState())
+    private var selectionAnchor by mutableStateOf(AnchorRect())
     private var linkPillState by mutableStateOf<LinkPillUiState?>(null)
     private var onLinkSelectTextAction: Runnable? = null
 
@@ -172,14 +174,22 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
 
     @Composable
     private fun SelectionPillHost() {
+        val anchorProvider = remember { { selectionAnchor } }
+        val onCopy = remember(activity) { { activity.selectingTerminalView?.selectionCopy(); Unit } }
+        val onCopyJoined = remember(activity) { { activity.selectingTerminalView?.selectionCopyJoined(); Unit } }
+        val onPaste = remember(activity) { { activity.selectingTerminalView?.takeIf { it.isInputEnabled }?.selectionPaste(); Unit } }
+        val onSelectLine = remember(activity) { { activity.selectingTerminalView?.selectionSelectLine(); Unit } }
+        val onToggleBlock = remember(activity) { { activity.selectingTerminalView?.selectionToggleBlock(); Unit } }
+        val onMore = remember(activity) { { activity.selectingTerminalView?.selectionMore(); Unit } }
         TextSelectionFloatingPill(
             state = selectionPillState,
-            onCopy = { activity.selectingTerminalView?.selectionCopy() },
-            onCopyJoined = { activity.selectingTerminalView?.selectionCopyJoined() },
-            onPaste = { activity.selectingTerminalView?.takeIf { it.isInputEnabled }?.selectionPaste() },
-            onSelectLine = { activity.selectingTerminalView?.selectionSelectLine() },
-            onToggleBlock = { activity.selectingTerminalView?.selectionToggleBlock() },
-            onMore = { activity.selectingTerminalView?.selectionMore() }
+            onCopy = onCopy,
+            onCopyJoined = onCopyJoined,
+            onPaste = onPaste,
+            onSelectLine = onSelectLine,
+            onToggleBlock = onToggleBlock,
+            onMore = onMore,
+            anchorProvider = anchorProvider
         )
     }
 
@@ -409,16 +419,19 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
     ) {
         runOnMain {
             dismissLinkTargetPillInternal()
-            selectionPillState = SelectionPillUiState(
-                visible = true,
-                hiddenForDrag = false,
-                leftPx = leftPx,
-                topPx = topPx,
-                rightPx = rightPx,
-                bottomPx = bottomPx,
-                isMultiLine = isMultiLine,
-                isBlockMode = isBlockMode
-            )
+            val nextAnchor = AnchorRect(leftPx, topPx, rightPx, bottomPx)
+            if (selectionAnchor != nextAnchor) {
+                selectionAnchor = nextAnchor
+            }
+            val cur = selectionPillState
+            if (!cur.visible || cur.hiddenForDrag || cur.isMultiLine != isMultiLine || cur.isBlockMode != isBlockMode) {
+                selectionPillState = SelectionPillUiState(
+                    visible = true,
+                    hiddenForDrag = false,
+                    isMultiLine = isMultiLine,
+                    isBlockMode = isBlockMode
+                )
+            }
             syncOverlayVisibility()
         }
     }
@@ -435,16 +448,18 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         runOnMain {
             if (!selectionPillState.visible) return@runOnMain
             if (hidden && selectionPillState.hiddenForDrag) return@runOnMain
-            selectionPillState = SelectionPillUiState(
-                visible = true,
-                hiddenForDrag = hidden,
-                leftPx = leftPx,
-                topPx = topPx,
-                rightPx = rightPx,
-                bottomPx = bottomPx,
-                isMultiLine = isMultiLine,
-                isBlockMode = isBlockMode
-            )
+            val nextAnchor = AnchorRect(leftPx, topPx, rightPx, bottomPx)
+            if (selectionAnchor != nextAnchor) {
+                selectionAnchor = nextAnchor
+            }
+            val cur = selectionPillState
+            if (cur.hiddenForDrag != hidden || cur.isMultiLine != isMultiLine || cur.isBlockMode != isBlockMode) {
+                selectionPillState = cur.copy(
+                    hiddenForDrag = hidden,
+                    isMultiLine = isMultiLine,
+                    isBlockMode = isBlockMode
+                )
+            }
         }
     }
 
@@ -644,7 +659,10 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             if (showContextSheet) {
                 closeContextSheet()
             }
-            setDialog(null)
+            val currentDialog = activeDialog
+            if (currentDialog !is OverlayDialog.BootstrapProgress && currentDialog !is OverlayDialog.BootstrapError) {
+                setDialog(null)
+            }
         }
     }
 

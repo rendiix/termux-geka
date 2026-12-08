@@ -1,7 +1,7 @@
 use super::{
     decode_base64_flex, GraphicsActionResult, GraphicsStore, ImagePlacement, PlacementEnv,
-    IMAGE_FORMAT_ENCODED, MAX_IMAGE_BYTES, MAX_SEQUENCE_BYTES, PLACEMENT_FLAG_PRESERVE_ASPECT,
-    PLACEMENT_FLAG_REPLACE_OCCLUDED,
+    IMAGE_FORMAT_ENCODED, MAX_IMAGE_BYTES, MAX_IMAGE_DIM, MAX_SEQUENCE_BYTES,
+    PLACEMENT_FLAG_PRESERVE_ASPECT, PLACEMENT_FLAG_REPLACE_OCCLUDED,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -82,7 +82,12 @@ pub fn sniff_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             let marker = bytes[idx];
             idx += 1;
-            if marker == 0xD8 || marker == 0xD9 || marker == 0x00 || (0xD0..=0xD7).contains(&marker) {
+            if marker == 0xD8
+                || marker == 0xD9
+                || marker == 0x00
+                || marker == 0x01
+                || (0xD0..=0xD7).contains(&marker)
+            {
                 continue;
             }
             if idx + 2 > bytes.len() {
@@ -161,7 +166,20 @@ fn finish_iterm_file(
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return GraphicsActionResult::default();
     }
-    let (img_w, img_h) = sniff_image_dimensions(&bytes).unwrap_or((320, 240));
+    let Some((img_w, img_h)) = sniff_image_dimensions(&bytes) else {
+        return GraphicsActionResult::default();
+    };
+    if img_w == 0
+        || img_h == 0
+        || img_w > MAX_IMAGE_DIM
+        || img_h > MAX_IMAGE_DIM
+        || (img_w as u64)
+            .saturating_mul(img_h as u64)
+            .saturating_mul(4)
+            > MAX_IMAGE_BYTES as u64
+    {
+        return GraphicsActionResult::default();
+    }
     let cw = env.cell_w.max(1);
     let ch = env.cell_h.max(1);
 
@@ -233,9 +251,21 @@ pub fn handle_iterm_osc(
     }
     if let Some(rest) = raw_osc.strip_prefix(b"MultipartFile=") {
         let args = std::str::from_utf8(rest).unwrap_or("").to_string();
+        let size_hint = args
+            .split(';')
+            .find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k.trim() == "size" {
+                    v.trim().parse::<usize>().ok()
+                } else {
+                    None
+                }
+            })
+            .map(|sz| ((sz.saturating_add(2) / 3) * 4).min(MAX_SEQUENCE_BYTES))
+            .unwrap_or(0);
         store.iterm_multipart = Some(ITermMultipart {
             args,
-            payload: Vec::new(),
+            payload: Vec::with_capacity(size_hint),
         });
         return GraphicsActionResult::default();
     }

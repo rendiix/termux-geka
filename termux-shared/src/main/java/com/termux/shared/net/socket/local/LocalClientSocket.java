@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.util.Arrays;
 
 /** The client socket for {@link LocalSocketManager}. */
 public class LocalClientSocket implements Closeable {
@@ -26,6 +27,7 @@ public class LocalClientSocket implements Closeable {
 
     /** The {@link LocalSocketRunConfig} containing run config for the {@link LocalClientSocket}. */
     @NonNull protected final LocalSocketRunConfig mLocalSocketRunConfig;
+    @NonNull private final String mClientLogTitle;
 
     /**
      * The {@link LocalClientSocket} file descriptor.
@@ -53,15 +55,22 @@ public class LocalClientSocket implements Closeable {
      * @param peerCred The {@link #mPeerCred} value.
      */
     LocalClientSocket(@NonNull LocalSocketManager localSocketManager, int fd, @NonNull PeerCred peerCred) {
+        this(localSocketManager, fd, peerCred, true);
+    }
+
+    LocalClientSocket(@NonNull LocalSocketManager localSocketManager, int fd, @NonNull PeerCred peerCred, boolean fillPeerCredNow) {
         mLocalSocketManager = localSocketManager;
         mLocalSocketRunConfig = localSocketManager.getLocalSocketRunConfig();
+        mClientLogTitle = mLocalSocketRunConfig.getLogTitle() + " (client)";
         mCreationTime = System.currentTimeMillis();
         mOutputStream = new SocketOutputStream();
         mInputStream = new SocketInputStream();
         mPeerCred = peerCred;
 
         setFD(fd);
-        mPeerCred.fillPeerCred(localSocketManager.getContext());
+        if (fillPeerCredNow) {
+            mPeerCred.fillPeerCred(localSocketManager.getContext());
+        }
     }
 
 
@@ -88,8 +97,10 @@ public class LocalClientSocket implements Closeable {
     @Override
     public void close() throws IOException {
         if (mFD >= 0) {
-            Logger.logVerbose(LOG_TAG, "Client socket close for \"" + mLocalSocketRunConfig.getTitle() + "\" server: " + getPeerCred().getMinimalString());
-            JniResult result = LocalSocketManager.closeSocket(mLocalSocketRunConfig.getLogTitle() + " (client)", mFD);
+            if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE) {
+                Logger.logVerbose(LOG_TAG, "Client socket close for \"" + mLocalSocketRunConfig.getTitle() + "\" server: " + getPeerCred().getMinimalString());
+            }
+            JniResult result = LocalSocketManager.closeSocket(mClientLogTitle, mFD);
             if (result == null || result.retval != 0) {
                 throw new IOException(JniResult.getErrorString(result));
             }
@@ -128,7 +139,7 @@ public class LocalClientSocket implements Closeable {
                 mLocalSocketRunConfig.getTitle());
         }
 
-        JniResult result = LocalSocketManager.read(mLocalSocketRunConfig.getLogTitle() + " (client)",
+        JniResult result = LocalSocketManager.read(mClientLogTitle,
             mFD, data,
             mLocalSocketRunConfig.getDeadline() > 0 ? mCreationTime + mLocalSocketRunConfig.getDeadline() : 0);
         if (result == null || result.retval != 0) {
@@ -161,7 +172,7 @@ public class LocalClientSocket implements Closeable {
                 mLocalSocketRunConfig.getTitle());
         }
 
-        JniResult result = LocalSocketManager.send(mLocalSocketRunConfig.getLogTitle() + " (client)",
+        JniResult result = LocalSocketManager.send(mClientLogTitle,
             mFD, data,
             mLocalSocketRunConfig.getDeadline() > 0 ? mCreationTime + mLocalSocketRunConfig.getDeadline() : 0);
         if (result == null || result.retval != 0) {
@@ -409,20 +420,12 @@ public class LocalClientSocket implements Closeable {
     /** The {@link InputStream} implementation for the {@link LocalClientSocket}. */
     protected class SocketInputStream extends InputStream {
         private final byte[] mBytes = new byte[1];
+        private final MutableInt mReadCount = new MutableInt(0);
 
         @Override
         public int read() throws IOException {
-            MutableInt bytesRead = new MutableInt(0);
-            Error error = LocalClientSocket.this.read(mBytes, bytesRead);
-            if (error != null) {
-                throw new IOException(error.getErrorMarkdownString());
-            }
-
-            if (bytesRead.value == 0) {
-                return -1;
-            }
-
-            return mBytes[0];
+            int n = read(mBytes, 0, 1);
+            return (n == -1) ? -1 : (mBytes[0] & 0xFF);
         }
 
         @Override
@@ -430,18 +433,33 @@ public class LocalClientSocket implements Closeable {
             if (bytes == null) {
                 throw new NullPointerException("Read buffer can't be null");
             }
+            return read(bytes, 0, bytes.length);
+        }
 
-            MutableInt bytesRead = new MutableInt(0);
-            Error error = LocalClientSocket.this.read(bytes, bytesRead);
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (b == null) {
+                throw new NullPointerException("Read buffer can't be null");
+            }
+            if (off < 0 || len < 0 || len > b.length - off) {
+                throw new IndexOutOfBoundsException();
+            }
+            if (len == 0) {
+                return 0;
+            }
+            byte[] buf = (off == 0 && len == b.length) ? b : new byte[len];
+            mReadCount.value = 0;
+            Error error = LocalClientSocket.this.read(buf, mReadCount);
             if (error != null) {
                 throw new IOException(error.getErrorMarkdownString());
             }
-
-            if (bytesRead.value == 0) {
+            if (mReadCount.value == 0) {
                 return -1;
             }
-
-            return bytesRead.value;
+            if (buf != b) {
+                System.arraycopy(buf, 0, b, off, mReadCount.value);
+            }
+            return mReadCount.value;
         }
 
         @Override
@@ -464,16 +482,30 @@ public class LocalClientSocket implements Closeable {
         @Override
         public void write(int b) throws IOException {
             mBytes[0] = (byte) b;
-
-            Error error = LocalClientSocket.this.send(mBytes);
-            if (error != null) {
-                throw new IOException(error.getErrorMarkdownString());
-            }
+            write(mBytes, 0, 1);
         }
 
         @Override
         public void write(byte[] bytes) throws IOException {
-            Error error = LocalClientSocket.this.send(bytes);
+            if (bytes == null) {
+                throw new NullPointerException("Write buffer can't be null");
+            }
+            write(bytes, 0, bytes.length);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            if (b == null) {
+                throw new NullPointerException("Write buffer can't be null");
+            }
+            if (off < 0 || len < 0 || len > b.length - off) {
+                throw new IndexOutOfBoundsException();
+            }
+            if (len == 0) {
+                return;
+            }
+            byte[] slice = (off == 0 && len == b.length) ? b : Arrays.copyOfRange(b, off, off + len);
+            Error error = LocalClientSocket.this.send(slice);
             if (error != null) {
                 throw new IOException(error.getErrorMarkdownString());
             }

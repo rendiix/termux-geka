@@ -33,4 +33,19 @@ public class FileReceiverActivityTest {
         }
     }
 
+    @Test
+    public void testSanitizeAttachmentFileName() {
+        Assert.assertEquals("termux-file-editor", FileReceiverActivity.sanitizeAttachmentFileName("../bin/termux-file-editor"));
+        Assert.assertEquals(".bashrc", FileReceiverActivity.sanitizeAttachmentFileName("../../.bashrc"));
+        Assert.assertEquals("c.txt", FileReceiverActivity.sanitizeAttachmentFileName("a/b/c.txt"));
+        Assert.assertEquals("evil.sh", FileReceiverActivity.sanitizeAttachmentFileName("..\\..\\evil.sh"));
+        Assert.assertEquals("a_b.txt", FileReceiverActivity.sanitizeAttachmentFileName("a\u0000b.txt"));
+        Assert.assertEquals("notes.txt", FileReceiverActivity.sanitizeAttachmentFileName("notes.txt"));
+        Assert.assertNull(FileReceiverActivity.sanitizeAttachmentFileName(".."));
+        Assert.assertNull(FileReceiverActivity.sanitizeAttachmentFileName("."));
+        Assert.assertNull(FileReceiverActivity.sanitizeAttachmentFileName("/"));
+        Assert.assertNull(FileReceiverActivity.sanitizeAttachmentFileName(""));
+        Assert.assertNull(FileReceiverActivity.sanitizeAttachmentFileName(null));
+    }
+
 }

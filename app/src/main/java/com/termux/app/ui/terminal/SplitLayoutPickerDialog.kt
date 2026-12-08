@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -253,7 +254,8 @@ fun SplitLayoutPickerDialog(
                             .fillMaxWidth()
                             .padding(12.dp)
                     ) {
-                        visiblePresets.chunked(2).forEach { rowPresets ->
+                        val presetRows = remember(visiblePresets) { visiblePresets.chunked(2) }
+                        presetRows.forEach { rowPresets ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()

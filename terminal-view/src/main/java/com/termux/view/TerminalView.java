@@ -91,6 +91,7 @@ public final class TerminalView extends View {
     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
     /** Keep track of the time when a touch event leading to sending mouse scroll events started. */
     private long mMouseStartDownTime = -1;
+    private final int[] mTouchColRowScratch = new int[2];
 
     final OverScroller mScroller;
     final TerminalFlingRunnable mFlingRunnable = new TerminalFlingRunnable(this);
@@ -148,6 +149,7 @@ public final class TerminalView extends View {
 
     private final boolean mAccessibilityEnabled;
     private long mLastAccessibilityUpdateTime = 0;
+    private boolean mSuppressMousePrimaryUntilUp = false;
 
     /** The {@link KeyEvent} is generated from a virtual keyboard, like manually with the {@link KeyEvent#KeyEvent(int, int)} constructor. */
     public final static int KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD = KeyCharacterMap.VIRTUAL_KEYBOARD; // -1
@@ -161,8 +163,10 @@ public final class TerminalView extends View {
     private static final long SLOW_TEXT_BLINK_INTERVAL_MS = 540L;
     static final long CURSOR_BLINK_IDLE_TIMEOUT_MS = 30_000L;
     private boolean mTextBlinkerScheduled = false;
+    private boolean mTextBlinkerActive = false;
     private long mScheduledBlinkIntervalMs = 0L;
     private int mTextBlinkTick = 0;
+    private boolean mCursorBlinkCallbackPending = false;
     private final Runnable mTextBlinkRunnable = new Runnable() {
         @Override
         public void run() {
@@ -175,6 +179,7 @@ public final class TerminalView extends View {
                 return;
             }
             if (mRenderer.hasVisibleBlinkCells()) {
+                mTextBlinkerActive = true;
                 if (mRenderer.hasVisibleRapidBlinkCells()) {
                     mTextBlinkTick++;
                     mRenderer.toggleRapidTextBlinkVisible();
@@ -207,7 +212,7 @@ public final class TerminalView extends View {
     private BroadcastReceiver mPowerSaveReceiver;
     private Object mThermalStatusListener;
     private boolean mPowerSaveMode = false;
-    private int mThermalStatus = 0;
+    private volatile int mThermalStatus = 0;
     private float mLastRequestedFrameRateCategory = Float.NaN;
     private long mLastCursorActivityUptimeMs = 0L;
     private boolean mCursorBlinkPausedForIdle = false;
@@ -834,8 +839,12 @@ public final class TerminalView extends View {
      * @param textSize the new font size, in density-independent pixels.
      */
     public void setTextSize(int textSize) {
+        setTextSize(textSize, false);
+    }
+
+    public void setTextSize(int textSize, boolean throttleDuringZoom) {
         if (textSize <= 0) return;
-        if (mGestureRecognizer.isInProgress() && isAttachedToWindow()) {
+        if ((throttleDuringZoom || mGestureRecognizer.isInProgress()) && isAttachedToWindow()) {
             mPendingTextSize = textSize;
             if (!mScaleFrameScheduled) {
                 mScaleFrameScheduled = true;
@@ -868,7 +877,7 @@ public final class TerminalView extends View {
         }
     }
 
-    void flushPendingTextSize() {
+    public void flushPendingTextSize() {
         removeCallbacks(mApplyPendingTextSizeRunnable);
         mScaleFrameScheduled = false;
         int size = mPendingTextSize;
@@ -887,7 +896,7 @@ public final class TerminalView extends View {
             return;
         }
         if (oldRenderer != null) {
-            oldRenderer.clearGraphicsDecoderState();
+            oldRenderer.invalidateRowCache();
             oldRenderer.setGraphicsInvalidator(null);
         }
         if (oldRenderer == null) {
@@ -899,6 +908,7 @@ public final class TerminalView extends View {
                 oldRenderer.mTypefaceItalic,
                 oldRenderer.mTypefaceBoldItalic,
                 oldRenderer.mTypefaceThin);
+            mRenderer.transferGraphicsFrom(oldRenderer);
         }
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
         removeCallbacks(mDeferredResizeRunnable);
@@ -954,12 +964,26 @@ public final class TerminalView extends View {
      * @return Array with the column and row.
      */
     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
-        return getColumnAndRow(event.getX(), event.getY(), relativeToScroll);
+        int[] out = new int[2];
+        getColumnAndRow(event.getX(), event.getY(), relativeToScroll, out);
+        return out;
     }
 
     public int[] getColumnAndRow(float xPx, float yPx, boolean relativeToScroll) {
+        int[] out = new int[2];
+        getColumnAndRow(xPx, yPx, relativeToScroll, out);
+        return out;
+    }
+
+    public void getColumnAndRow(MotionEvent event, boolean relativeToScroll, int[] out2) {
+        getColumnAndRow(event.getX(), event.getY(), relativeToScroll, out2);
+    }
+
+    public void getColumnAndRow(float xPx, float yPx, boolean relativeToScroll, int[] out2) {
         if (mRenderer == null || mRenderer.mFontWidth <= 0f || mRenderer.mFontLineSpacing <= 0) {
-            return new int[] { 0, 0 };
+            out2[0] = 0;
+            out2[1] = 0;
+            return;
         }
         int column = (int) Math.floor((xPx - mTerminalPaddingLeft) / mRenderer.mFontWidth);
         int row = (int) Math.floor((yPx - mTerminalPaddingTop) / mRenderer.mFontLineSpacing);
@@ -972,12 +996,17 @@ public final class TerminalView extends View {
         if (relativeToScroll) {
             row += mTopRow;
         }
-        return new int[] { column, row };
+        out2[0] = column;
+        out2[1] = row;
+    }
+
+    private boolean canSendTerminalInput() {
+        return mInputEnabled && (mTermSession == null || (mTermSession.isInputEnabled() && !mTermSession.isViewerMode()));
     }
 
     /** Send a simulated mouse press + release click at view-local pixel coordinates. */
     public void sendMouseClickAt(float xPx, float yPx, int button) {
-        if (mEmulator == null || mRenderer == null || button < 0) return;
+        if (mEmulator == null || mRenderer == null || button < 0 || !canSendTerminalInput()) return;
         int[] columnAndRow = getColumnAndRow(xPx, yPx, false);
         int x = Math.max(1, Math.min(mEmulator.mColumns, columnAndRow[0] + 1));
         int y = Math.max(1, Math.min(mEmulator.mRows, columnAndRow[1] + 1));
@@ -995,10 +1024,10 @@ public final class TerminalView extends View {
 
     /** Send one or more identical mouse event codes in a single native PTY write. */
     public void sendMouseEventCodeRepeated(MotionEvent e, int button, boolean pressed, int count) {
-        if (mEmulator == null || count <= 0) return;
-        int[] columnAndRow = getColumnAndRow(e, false);
-        int x = Math.max(1, Math.min(mEmulator.mColumns, columnAndRow[0] + 1));
-        int y = Math.max(1, Math.min(mEmulator.mRows, columnAndRow[1] + 1));
+        if (mEmulator == null || count <= 0 || !canSendTerminalInput()) return;
+        getColumnAndRow(e, false, mTouchColRowScratch);
+        int x = Math.max(1, Math.min(mEmulator.mColumns, mTouchColRowScratch[0] + 1));
+        int y = Math.max(1, Math.min(mEmulator.mRows, mTouchColRowScratch[1] + 1));
         if (pressed && (button == TerminalEmulator.MOUSE_WHEELDOWN_BUTTON || button == TerminalEmulator.MOUSE_WHEELUP_BUTTON)) {
             if (mMouseStartDownTime == e.getDownTime()) {
                 x = mMouseScrollStartX;
@@ -1140,9 +1169,9 @@ public final class TerminalView extends View {
             case TUI_SCROLL_MODE_AUTO:
             default:
                 if (mEmulator.isMouseTrackingActive() && mTouchMouseSimulationEnabled) {
-                    int[] colRow = getColumnAndRow(xPx, yPx, false);
-                    int col = Math.max(1, Math.min(mEmulator.mColumns, colRow[0] + 1));
-                    int row = Math.max(1, Math.min(mEmulator.mRows, colRow[1] + 1));
+                    getColumnAndRow(xPx, yPx, false, mTouchColRowScratch);
+                    int col = Math.max(1, Math.min(mEmulator.mColumns, mTouchColRowScratch[0] + 1));
+                    int row = Math.max(1, Math.min(mEmulator.mRows, mTouchColRowScratch[1] + 1));
                     int button = effectiveUp ? TerminalEmulator.MOUSE_WHEELUP_BUTTON : TerminalEmulator.MOUSE_WHEELDOWN_BUTTON;
                     mEmulator.sendMouseEventRepeated(button, col, row, true, steps);
                 } else {
@@ -1251,22 +1280,36 @@ public final class TerminalView extends View {
             mGestureRecognizer.onTouchEvent(event);
             return true;
         } else if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                mScrollbarPending = false;
+                mScrollbarPendingAlt = false;
+            }
             if (!mEmulator.isAlternateBufferActive() && mEmulator.getActiveTranscriptRows() > 0) {
+                mScrollbarPendingAlt = false;
                 if (handleScrollbarTouchEvent(event, action)) {
                     return true;
                 }
             } else if (mEmulator.isAlternateBufferActive()) {
+                mScrollbarPending = false;
                 if (handleAltEdgeScrollTouchEvent(event, action)) {
                     return true;
                 }
+            } else {
+                mScrollbarPending = false;
+                mScrollbarPendingAlt = false;
             }
         }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                mSuppressMousePrimaryUntilUp = false;
+            }
             if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
+                mSuppressMousePrimaryUntilUp = true;
                 if (action == MotionEvent.ACTION_DOWN) showContextMenu();
                 return true;
             } else if (event.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) {
-                if (action == MotionEvent.ACTION_DOWN) {
+                mSuppressMousePrimaryUntilUp = true;
+                if (action == MotionEvent.ACTION_DOWN && canSendTerminalInput()) {
                     ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                     if (clipboardManager != null) {
                         ClipData clipData = clipboardManager.getPrimaryClip();
@@ -1278,6 +1321,11 @@ public final class TerminalView extends View {
                             }
                         }
                     }
+                }
+                return true;
+            } else if (mSuppressMousePrimaryUntilUp) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    mSuppressMousePrimaryUntilUp = false;
                 }
                 return true;
             } else if (mEmulator.isMouseTrackingActive()) { // BUTTON_PRIMARY.
@@ -1305,6 +1353,10 @@ public final class TerminalView extends View {
                 && event.getY() >= (mScrollbarRect.top - mScrollbarTouchWidthPx * 0.35f)
                 && event.getY() <= (mScrollbarRect.bottom + mScrollbarTouchWidthPx * 0.35f);
             if (hitVisibleThumb) {
+                if (!mScroller.isFinished()) {
+                    mScroller.abortAnimation();
+                }
+                mFlingRunnable.stop();
                 mDraggingScrollbar = true;
                 mScrollbarPending = false;
                 performSelectionHaptic();
@@ -1593,6 +1645,10 @@ public final class TerminalView extends View {
         // https://github.com/termux/termux-app/issues/731
         if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod)) {
             if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null) mClient.logInfo(LOG_TAG, "handleKeyCode() took key event");
+            if (mCombiningAccent != 0) {
+                mCombiningAccent = 0;
+                invalidate();
+            }
             if ((keyMod & KeyHandler.KEYMOD_SHIFT) == 0) {
                 scrollToBottomIfScrolled();
             }
@@ -1627,9 +1683,14 @@ public final class TerminalView extends View {
             mCombiningAccent = result & KeyCharacterMap.COMBINING_ACCENT_MASK;
         } else {
             if (mCombiningAccent != 0) {
-                int combinedChar = KeyCharacterMap.getDeadChar(mCombiningAccent, result);
-                if (combinedChar > 0) result = combinedChar;
+                int pendingAccent = mCombiningAccent;
                 mCombiningAccent = 0;
+                int combinedChar = KeyCharacterMap.getDeadChar(pendingAccent, result);
+                if (combinedChar > 0) {
+                    result = combinedChar;
+                } else {
+                    inputCodePoint(event.getDeviceId(), pendingAccent, controlDown, leftAltDown);
+                }
             }
             inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
         }
@@ -1891,6 +1952,7 @@ public final class TerminalView extends View {
                     removeCallbacks(mTextBlinkRunnable);
                 }
                 mTextBlinkerScheduled = true;
+                mTextBlinkerActive = true;
                 mScheduledBlinkIntervalMs = desiredIntervalMs;
                 postDelayed(mTextBlinkRunnable, desiredIntervalMs);
             }
@@ -1900,7 +1962,11 @@ public final class TerminalView extends View {
     }
 
     private void stopTextBlinker() {
+        if (!mTextBlinkerActive && !mTextBlinkerScheduled && mScheduledBlinkIntervalMs == 0L && mTextBlinkTick == 0) {
+            return;
+        }
         mTextBlinkerScheduled = false;
+        mTextBlinkerActive = false;
         mScheduledBlinkIntervalMs = 0L;
         mTextBlinkTick = 0;
         removeCallbacks(mTextBlinkRunnable);
@@ -1925,7 +1991,6 @@ public final class TerminalView extends View {
 
             if (mRenderer != null) {
                 if (mTerminalPaddingLeft != 0 || mTerminalPaddingTop != 0) {
-                    canvas.drawColor(mEmulator.mColors.mCurrentColors[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND]);
                     canvas.save();
                     canvas.translate(mTerminalPaddingLeft, mTerminalPaddingTop);
                     mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3], false, blockSelection);
@@ -2363,9 +2428,11 @@ public final class TerminalView extends View {
     }
 
     public void setTopRow(int topRow, boolean updateEmulator) {
-        mTopRow = topRow;
         if (updateEmulator && mEmulator != null) {
-            mEmulator.setTopRow(mTopRow);
+            mEmulator.setTopRow(topRow);
+            mTopRow = mEmulator.getCachedTopRow();
+        } else {
+            mTopRow = topRow;
         }
     }
 
@@ -2637,6 +2704,7 @@ public final class TerminalView extends View {
      */
     private synchronized void stopTerminalCursorBlinker() {
         mCursorBlinkerRunning = false;
+        mCursorBlinkCallbackPending = false;
         if (mTerminalCursorBlinkerHandler != null && mTerminalCursorBlinkerRunnable != null) {
             if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null)
                 mClient.logVerbose(LOG_TAG, "Stopping cursor blinker");
@@ -2663,14 +2731,19 @@ public final class TerminalView extends View {
         markCursorActivity();
         if (mCursorBlinkerRunning && mTerminalCursorBlinkerHandler != null && mTerminalCursorBlinkerRunnable != null
                 && mTerminalCursorBlinkerRate > 0 && hasWindowFocus() && isShown() && !mPowerSaveMode) {
-            mTerminalCursorBlinkerHandler.removeCallbacks(mTerminalCursorBlinkerRunnable);
             if (!mTerminalCursorBlinkerRunnable.mCursorVisible) {
                 mTerminalCursorBlinkerRunnable.mCursorVisible = true;
                 if (mEmulator != null) {
                     mEmulator.setCursorBlinkState(true);
                 }
+                invalidate();
+                mTerminalCursorBlinkerHandler.removeCallbacks(mTerminalCursorBlinkerRunnable);
+                mTerminalCursorBlinkerHandler.postDelayed(mTerminalCursorBlinkerRunnable, mTerminalCursorBlinkerRate);
+                mCursorBlinkCallbackPending = true;
+            } else if (!mCursorBlinkCallbackPending) {
+                mTerminalCursorBlinkerHandler.postDelayed(mTerminalCursorBlinkerRunnable, mTerminalCursorBlinkerRate);
+                mCursorBlinkCallbackPending = true;
             }
-            mTerminalCursorBlinkerHandler.postDelayed(mTerminalCursorBlinkerRunnable, mTerminalCursorBlinkerRate);
         }
     }
 
@@ -2837,6 +2910,7 @@ public final class TerminalView extends View {
 
         public void run() {
             synchronized (TerminalView.this) {
+                mCursorBlinkCallbackPending = false;
                 if (!mCursorBlinkerRunning) return;
                 if (mEmulator == null || !mEmulator.isCursorEnabled() || !isAttachedToWindow()
                         || !isShown() || !hasWindowFocus() || getWindowVisibility() != View.VISIBLE) {
@@ -2847,8 +2921,9 @@ public final class TerminalView extends View {
                     }
                     return;
                 }
+                final long nowMs = SystemClock.uptimeMillis();
                 if (mPowerSaveMode || shouldPauseCursorBlinkForIdle(
-                        mLastCursorActivityUptimeMs, SystemClock.uptimeMillis(), CURSOR_BLINK_IDLE_TIMEOUT_MS)) {
+                        mLastCursorActivityUptimeMs, nowMs, CURSOR_BLINK_IDLE_TIMEOUT_MS)) {
                     mCursorBlinkerRunning = false;
                     mCursorBlinkPausedForIdle = !mPowerSaveMode;
                     mEmulator.setCursorBlinkingEnabled(false);
@@ -2859,12 +2934,23 @@ public final class TerminalView extends View {
                     }
                     return;
                 }
+                if (mCursorVisible) {
+                    long remainingMs = (mLastCursorActivityUptimeMs + mBlinkRate) - nowMs;
+                    if (remainingMs > 0L) {
+                        if (mCursorBlinkerRunning && mTerminalCursorBlinkerHandler != null) {
+                            mTerminalCursorBlinkerHandler.postDelayed(this, remainingMs);
+                            mCursorBlinkCallbackPending = true;
+                        }
+                        return;
+                    }
+                }
                 // Toggle the blink state and redraw view with updated cursor state
                 mCursorVisible = !mCursorVisible;
                 mEmulator.setCursorBlinkState(mCursorVisible);
                 invalidate();
                 if (mCursorBlinkerRunning && mTerminalCursorBlinkerHandler != null) {
                     mTerminalCursorBlinkerHandler.postDelayed(this, mBlinkRate);
+                    mCursorBlinkCallbackPending = true;
                 }
             }
         }
@@ -2900,7 +2986,7 @@ public final class TerminalView extends View {
     }
 
     private boolean hideTextSelectionCursors() {
-        return getTextSelectionCursorController().hide();
+        return mTextSelectionCursorController != null && mTextSelectionCursorController.hide();
     }
 
     private void renderTextSelection() {

@@ -1,40 +1,24 @@
 use std::sync::atomic::Ordering;
-use std::sync::OnceLock;
 
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use jni::objects::{
-    GlobalRef, JByteArray, JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString,
+    JByteArray, JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString,
 };
 use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jobjectArray, jstring};
 use jni::JNIEnv;
 
-static JAVA_LANG_STRING_CLASS: OnceLock<GlobalRef> = OnceLock::new();
-
-fn string_class<'a>(env: &mut JNIEnv<'a>) -> Option<&'a JClass<'a>> {
-    let global = if let Some(g) = JAVA_LANG_STRING_CLASS.get() {
-        g
-    } else {
-        let cls = env.find_class("java/lang/String").ok()?;
-        let global_ref = env.new_global_ref(&cls).ok()?;
-        let _ = env.delete_local_ref(cls);
-        let _ = JAVA_LANG_STRING_CLASS.set(global_ref);
-        JAVA_LANG_STRING_CLASS.get()?
-    };
-    Some(<&JClass>::from(global.as_obj()))
-}
-
 use super::{
     jni_catch, jstring_opt, jstring_vec, read_engine_state, register_session, session_get,
-    to_jstring_or_null, unregister_session, with_engine, with_session, UiWaitGuard, MAX_TERM_COLS,
-    MAX_TERM_ROWS,
+    string_class, to_jstring_or_null, unregister_session, with_engine, with_session, UiWaitGuard,
+    MAX_TERM_COLS, MAX_TERM_ROWS,
 };
 use crate::selection::{
     expand_selection, find_link_or_path_at, get_hyperlink_at, get_screen_line_raw,
-    get_screen_line_text, get_selected_text, get_transcript_text,
+    get_screen_line_text, get_selected_text, get_transcript_tail_text, get_transcript_text,
 };
 use crate::session::NativeSession;
-use crate::snapshot::{write_viewport_snapshot, write_viewport_snapshot_if_changed};
+use crate::snapshot::{write_viewport_snapshot, write_viewport_snapshot_if_changed_no_expire};
 
 fn with_jbyte_array_slice(
     env: &JNIEnv,
@@ -49,6 +33,7 @@ fn with_jbyte_array_slice(
             return;
         }
         let Ok(arr_len) = env.get_array_length(data) else {
+            let _ = env.exception_clear();
             return;
         };
         let arr_len = arr_len.max(0) as usize;
@@ -68,6 +53,8 @@ fn with_jbyte_array_slice(
                     std::slice::from_raw_parts(stack.as_ptr().cast::<u8>(), slice_len)
                 };
                 f(s, bytes);
+            } else {
+                let _ = env.exception_clear();
             }
         } else {
             let mut heap = vec![0i8; slice_len];
@@ -76,6 +63,8 @@ fn with_jbyte_array_slice(
                     std::slice::from_raw_parts(heap.as_ptr().cast::<u8>(), slice_len)
                 };
                 f(s, bytes);
+            } else {
+                let _ = env.exception_clear();
             }
         }
     });
@@ -85,8 +74,14 @@ fn direct_buffer_mut<'a>(env: &JNIEnv, buf: &JByteBuffer) -> Option<&'a mut [u8]
     if buf.is_null() {
         return None;
     }
-    let ptr = env.get_direct_buffer_address(buf).ok()?;
-    let cap = env.get_direct_buffer_capacity(buf).ok()?;
+    let Ok(ptr) = env.get_direct_buffer_address(buf) else {
+        let _ = env.exception_clear();
+        return None;
+    };
+    let Ok(cap) = env.get_direct_buffer_capacity(buf) else {
+        let _ = env.exception_clear();
+        return None;
+    };
     if ptr.is_null() || cap == 0 {
         return None;
     }
@@ -124,7 +119,13 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_createSession(
 
         let jvm = env.get_java_vm().ok();
         let cb_ref = if !wakeup_callback.is_null() {
-            env.new_global_ref(&wakeup_callback).ok()
+            match env.new_global_ref(&wakeup_callback) {
+                Ok(r) => Some(r),
+                Err(_) => {
+                    let _ = env.exception_clear();
+                    None
+                }
+            }
         } else {
             None
         };
@@ -305,9 +306,13 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_drainPtyWrites(
         if bytes.is_empty() {
             return std::ptr::null_mut();
         }
-        env.byte_array_from_slice(&bytes)
-            .map(|a| a.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        match env.byte_array_from_slice(&bytes) {
+            Ok(a) => a.into_raw(),
+            Err(_) => {
+                let _ = env.exception_clear();
+                std::ptr::null_mut()
+            }
+        }
     })
 }
 
@@ -387,6 +392,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_syncState(
             return;
         }
         let Ok(arr_len) = env.get_array_length(&out_state) else {
+            let _ = env.exception_clear();
             return;
         };
         let n = (arr_len.max(0) as usize).min(8);
@@ -397,7 +403,9 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_syncState(
             let eng = s.engine.lock();
             read_engine_state(&eng)
         };
-        let _ = env.set_int_array_region(&out_state, 0, &state[..n]);
+        if env.set_int_array_region(&out_state, 0, &state[..n]).is_err() {
+            let _ = env.exception_clear();
+        }
     });
 }
 
@@ -538,6 +546,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setPaletteColors(
             return;
         }
         let Ok(arr_len) = env.get_array_length(&colors) else {
+            let _ = env.exception_clear();
             return;
         };
         if arr_len < 259 {
@@ -550,6 +559,8 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setPaletteColors(
                 argb[i] = tmp[i] as u32;
             }
             s.engine.lock().set_base_palette(&argb);
+        } else {
+            let _ = env.exception_clear();
         }
     });
 }
@@ -566,6 +577,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getPaletteColors(
             return;
         }
         let Ok(arr_len) = env.get_array_length(&out_colors) else {
+            let _ = env.exception_clear();
             return;
         };
         let n = (arr_len.max(0) as usize).min(259);
@@ -577,7 +589,9 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getPaletteColors(
         for i in 0..n {
             tmp[i] = merged[i] as i32;
         }
-        let _ = env.set_int_array_region(&out_colors, 0, &tmp[..n]);
+        if env.set_int_array_region(&out_colors, 0, &tmp[..n]).is_err() {
+            let _ = env.exception_clear();
+        }
     });
 }
 
@@ -602,8 +616,12 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshot(
             s.flush_pty_writes();
         }
         match res {
-            Ok(written) => written as jint,
-            Err(needed) => -(needed as jint),
+            Ok(written) => {
+                if written > i32::MAX as usize { 0 } else { written as jint }
+            }
+            Err(needed) => {
+                if needed > i32::MAX as usize { 0 } else { -(needed as jint) }
+            }
         }
     })
 }
@@ -618,9 +636,9 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshotVersi
     out_version1: JLongArray,
 ) -> jint {
     with_session(handle, 0, |s| {
-        let Some(slice) = direct_buffer_mut(&env, &direct_buf) else {
+        if direct_buf.is_null() {
             return 0;
-        };
+        }
         let known_u64 = known_version as u64;
         if known_u64 != 0
             && !s.sync_active.load(Ordering::Acquire)
@@ -628,13 +646,16 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshotVersi
         {
             return 1;
         }
+        let Some(slice) = direct_buffer_mut(&env, &direct_buf) else {
+            return 0;
+        };
         let (expired, res) = {
             let _wait = UiWaitGuard::new(s);
             let mut eng = s.engine.lock();
             let expired = eng.expire_sync_update_if_needed();
             (
                 expired,
-                write_viewport_snapshot_if_changed(&mut eng, slice, known_version as u64),
+                write_viewport_snapshot_if_changed_no_expire(&mut eng, slice, known_u64),
             )
         };
         if expired {
@@ -643,15 +664,29 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_fillSnapshotVersi
         match res {
             Ok(None) => 1,
             Ok(Some((written, ver))) => {
-                if !out_version1.is_null()
-                    && env.get_array_length(&out_version1).unwrap_or(0) >= 1
-                {
-                    let v = [ver as jlong];
-                    let _ = env.set_long_array_region(&out_version1, 0, &v);
+                if written > i32::MAX as usize {
+                    return 0;
+                }
+                if !out_version1.is_null() {
+                    let len = match env.get_array_length(&out_version1) {
+                        Ok(l) => l,
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                            0
+                        }
+                    };
+                    if len >= 1 {
+                        let v = [ver as jlong];
+                        if env.set_long_array_region(&out_version1, 0, &v).is_err() {
+                            let _ = env.exception_clear();
+                        }
+                    }
                 }
                 written as jint
             },
-            Err(needed) => -(needed as jint),
+            Err(needed) => {
+                if needed > i32::MAX as usize { 0 } else { -(needed as jint) }
+            }
         }
     })
 }
@@ -664,30 +699,48 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getVisiblePlaceme
     out_ints: JIntArray,
 ) -> jint {
     with_session(handle, 0, |s| {
-        let ints = {
+        let mut ints = {
             let _wait = UiWaitGuard::new(s);
-            let eng = s.engine.lock();
-            let mut out = Vec::new();
+            let mut eng = s.engine.lock();
+            let mut v = std::mem::take(&mut eng.visible_placements_scratch);
             eng.graphics.collect_visible_placements(
                 eng.is_alt_screen(),
                 eng.viewport_abs_top(),
                 eng.rows as i32,
-                &mut out,
+                &mut v,
             );
-            out
+            v
         };
-        if ints.is_empty() {
-            return 0;
+        let len = ints.len();
+        let ret = if len == 0 || len > i32::MAX as usize {
+            0
+        } else if out_ints.is_null() {
+            -(len as jint)
+        } else {
+            let arr_len = match env.get_array_length(&out_ints) {
+                Ok(l) => l.max(0) as usize,
+                Err(_) => {
+                    let _ = env.exception_clear();
+                    0
+                }
+            };
+            if arr_len < len {
+                -(len as jint)
+            } else {
+                if env.set_int_array_region(&out_ints, 0, &ints).is_err() {
+                    let _ = env.exception_clear();
+                }
+                len as jint
+            }
+        };
+        ints.clear();
+        if ints.capacity() > 0 {
+            let mut eng = s.engine.lock();
+            if eng.visible_placements_scratch.capacity() < ints.capacity() {
+                eng.visible_placements_scratch = ints;
+            }
         }
-        if out_ints.is_null() {
-            return -(ints.len() as jint);
-        }
-        let arr_len = env.get_array_length(&out_ints).unwrap_or(0).max(0) as usize;
-        if arr_len < ints.len() {
-            return -(ints.len() as jint);
-        }
-        let _ = env.set_int_array_region(&out_ints, 0, &ints);
-        ints.len() as jint
+        ret
     })
 }
 
@@ -713,16 +766,25 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_copyImagePixels(
             return 0;
         };
         let len = arc_bytes.len();
+        if len > i32::MAX as usize {
+            return 0;
+        }
         if slice.len() < len {
             return -(len as jint);
         }
         slice[..len].copy_from_slice(&arc_bytes);
         if !out_meta4.is_null() {
-            let arr_len = env.get_array_length(&out_meta4).unwrap_or(0).max(0) as usize;
+            let arr_len = match env.get_array_length(&out_meta4) {
+                Ok(l) => l.max(0) as usize,
+                Err(_) => {
+                    let _ = env.exception_clear();
+                    0
+                }
+            };
             let meta = [fmt, w as i32, h as i32, len as i32];
             let n = arr_len.min(meta.len());
-            if n > 0 {
-                let _ = env.set_int_array_region(&out_meta4, 0, &meta[..n]);
+            if n > 0 && env.set_int_array_region(&out_meta4, 0, &meta[..n]).is_err() {
+                let _ = env.exception_clear();
             }
         }
         len as jint
@@ -766,6 +828,34 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getTranscriptText
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getTranscriptTailText(
+    mut env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    max_lines: jint,
+    lines_joined: jboolean,
+) -> jstring {
+    with_session(handle, std::ptr::null_mut(), |s| {
+        let txt = {
+            let eng = s.engine.lock();
+            get_transcript_tail_text(&eng, max_lines.max(1) as usize, lines_joined != 0)
+        };
+        to_jstring_or_null(&mut env, &txt)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getSnapshotVersion(
+    _env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+) -> jlong {
+    with_session(handle, 0, |s| {
+        s.snapshot_version.load(Ordering::Acquire) as jlong
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getHyperlinkAt(
     mut env: JNIEnv,
     _cls: JClass,
@@ -802,9 +892,12 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_expandSelection(
             [col, row, col, row]
         };
         let Ok(arr) = env.new_int_array(4) else {
+            let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        let _ = env.set_int_array_region(&arr, 0, &bounds);
+        if env.set_int_array_region(&arr, 0, &bounds).is_err() {
+            let _ = env.exception_clear();
+        }
         arr.into_raw()
     })
 }
@@ -961,16 +1054,15 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             clip_opt,
         ) = {
             use std::sync::atomic::Ordering;
-            s.flags.wakeup_in_flight.store(false, Ordering::SeqCst);
 
             let _wait = UiWaitGuard::new(s);
             let eng = s.engine.lock();
             let mut ev = s.events.lock();
             let dirty = s.flags.screen_dirty.swap(false, Ordering::SeqCst);
-            let colors_dirty = s.flags.colors_dirty.swap(false, Ordering::SeqCst);
-            let bells = s.flags.bell_count.swap(0, Ordering::SeqCst) as i32;
-            s.flags.urgent_dirty.store(false, Ordering::SeqCst);
-            s.flags.metadata_dirty.store(false, Ordering::SeqCst);
+            let colors_dirty = s.flags.colors_dirty.swap(false, Ordering::AcqRel);
+            let bells = s.flags.bell_count.swap(0, Ordering::Relaxed) as i32;
+            s.flags.urgent_dirty.store(false, Ordering::Release);
+            s.flags.metadata_dirty.store(false, Ordering::Release);
             let state = read_engine_state(&eng);
             let scroll_counter = eng.scroll_counter;
             let blink_changed = match ev.cursor_blinking.take() {
@@ -984,6 +1076,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             };
             let title_opt = ev.title.take();
             let clip_opt = ev.clipboard_text.take();
+            s.flags.wakeup_in_flight.store(false, Ordering::SeqCst);
             (
                 state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7],
                 scroll_counter, dirty, bells, colors_dirty, blink_changed, has_exit, exit_code,
@@ -1009,7 +1102,13 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
                 top_row,
                 scroll_counter,
             ];
-            let arr_len = env.get_array_length(&out_stats).unwrap_or(0).max(0) as usize;
+            let arr_len = match env.get_array_length(&out_stats) {
+                Ok(l) => l.max(0) as usize,
+                Err(_) => {
+                    let _ = env.exception_clear();
+                    0
+                }
+            };
             let n = arr_len.min(stats.len());
             if n > 0 && env.set_int_array_region(&out_stats, 0, &stats[..n]).is_err() {
                 let _ = env.exception_clear();
