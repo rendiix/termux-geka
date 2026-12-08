@@ -594,6 +594,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
                     if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null || isFinishing() || isDestroyed()) return; // Activity might have been destroyed.
                     try {
+                        syncPendingStylingChanges();
                         boolean launchFailsafe = false;
                         if (intent != null && intent.getExtras() != null) {
                             launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);

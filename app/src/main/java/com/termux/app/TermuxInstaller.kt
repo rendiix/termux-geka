@@ -210,6 +210,13 @@ internal object TermuxInstaller {
                 // Recreate env file since termux prefix was wiped earlier
                 TermuxShellEnvironment.writeEnvironmentToFile(activity)
 
+                // Apply default theme, extra keys, standalone Zsh/P10k assets, and default shell
+                runCatching {
+                    TermuxPreconfigInstaller.applyDefaultsIfNeeded(activity)
+                }.onFailure { e ->
+                    Logger.logStackTraceWithMessage(LOG_TAG, "Failed to apply default pre-configuration", e)
+                }
+
                 installSucceeded = true
                 activity.runOnUiThread {
                     bridge?.dismissBootstrapProgress()
