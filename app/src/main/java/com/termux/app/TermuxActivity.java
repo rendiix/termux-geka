@@ -458,7 +458,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (mTermuxService != null) {
                 mTermuxService.setSavedSplitPaneState(stateToPersist, true);
             } else if (mPreferences != null) {
-                mPreferences.setSplitPaneState(SplitPaneLayoutEngine.serializeState(stateToPersist), true);
+                mPreferences.setSplitPaneState(stateToPersist.isSplitMode() ? SplitPaneLayoutEngine.serializeState(stateToPersist) : null, true);
             }
         }
 
@@ -1937,7 +1937,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxService != null) {
             mTermuxService.setSavedSplitPaneState(newState);
         } else if (mPreferences != null) {
-            mPreferences.setSplitPaneState(SplitPaneLayoutEngine.serializeState(newState));
+            mPreferences.setSplitPaneState(newState.isSplitMode() ? SplitPaneLayoutEngine.serializeState(newState) : null);
         }
     }
 
@@ -2065,6 +2065,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (persisted != null) {
                 mPreferences.setSplitPaneState(null);
             }
+        }
+        if (mTermuxService.getSavedSplitPaneState() != null) {
+            mTermuxService.setSavedSplitPaneState(null);
         }
         return false;
     }

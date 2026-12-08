@@ -1445,7 +1445,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private void persistSplitPaneStateToPreferences(@Nullable SplitPaneState state, boolean commitToFile) {
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
         if (preferences != null) {
-            preferences.setSplitPaneState(SplitPaneLayoutEngine.serializeState(state), commitToFile);
+            String serialized = (state != null && state.isSplitMode())
+                ? SplitPaneLayoutEngine.serializeState(state)
+                : null;
+            preferences.setSplitPaneState(serialized, commitToFile);
         }
     }
 

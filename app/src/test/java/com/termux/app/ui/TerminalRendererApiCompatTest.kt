@@ -74,13 +74,13 @@ class TerminalRendererApiCompatTest {
             "renderRowFromSnapshot",
             Canvas::class.java, IntArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType, Int::class.javaPrimitiveType
+            Int::class.javaPrimitiveType, Float::class.javaPrimitiveType, Int::class.javaPrimitiveType
         )
         m.isAccessible = true
         return m.invoke(
-            renderer, canvas, ints, 0, cols, 16, 0,
+            renderer, canvas, ints, 0, cols, 16, 0, 0,
             0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(),
             false, cursorX, 0, 0xFFFFFFFF.toInt(), 0, -1, -1, cellBottom, 0
         ) as Boolean

@@ -494,13 +494,13 @@ class UiStabilityTest {
             "renderRowFromSnapshot",
             Canvas::class.java, IntArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType, Int::class.javaPrimitiveType
+            Int::class.javaPrimitiveType, Float::class.javaPrimitiveType, Int::class.javaPrimitiveType
         )
         renderRowMethod.isAccessible = true
         val drew = renderRowMethod.invoke(
-            renderer, Canvas(), ints, 0, cols, 16, parsed,
+            renderer, Canvas(), ints, 0, cols, 16, 0, parsed,
             0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(),
             false, -1, 0, 0xFFFFFFFF.toInt(), 0, -1, -1, 20f, 0
         ) as Boolean
