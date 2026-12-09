@@ -77,6 +77,9 @@ class SettingsViewModel(
             terminalViewKeyLogging = prefs?.isTerminalViewKeyLoggingEnabled ?: false,
             pluginErrorNotifications = prefs?.arePluginErrorNotificationsEnabled(false) ?: true,
             crashReportNotifications = prefs?.areCrashReportNotificationsEnabled(false) ?: true,
+            boldAsBright = prefs?.isTerminalBoldAsBrightEnabled ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
+            fontLigatures = prefs?.isTerminalFontLigaturesEnabled ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
+            lineSpacingPercent = prefs?.terminalLineSpacingPercent ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
             properties = if (loadPropertiesFromDisk) propertiesRepo.load() else TermuxRuntimePropertiesState()
         )
         val gesturePrefs = TermuxGesturePreferencesState(
@@ -274,12 +277,31 @@ class SettingsViewModel(
             it.copy(disableSessionChangeToast = enabled)
         }
 
+    fun toggleBoldAsBright(enabled: Boolean) {
+        updateCore { it.copy(boldAsBright = enabled) }
+        sharedPrefs?.setTerminalBoldAsBrightEnabled(enabled)
+    }
+
+    fun toggleFontLigatures(enabled: Boolean) {
+        updateCore { it.copy(fontLigatures = enabled) }
+        sharedPrefs?.setTerminalFontLigaturesEnabled(enabled)
+    }
+
+    fun selectLineSpacingPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 150)
+        updateCore { it.copy(lineSpacingPercent = clamped) }
+        sharedPrefs?.setTerminalLineSpacingPercent(clamped)
+    }
+
     fun resetAppearanceDefaults() {
         val defaults = TermuxRuntimePropertiesState()
         updateCore { core ->
             core.copy(
                 terminalMarginAdjustment = true,
                 keepScreenOn = false,
+                boldAsBright = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
+                fontLigatures = TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
+                lineSpacingPercent = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
                 properties = core.properties.copy(
                     cursorStyle = defaults.cursorStyle,
                     cursorBlinkRate = defaults.cursorBlinkRate,
@@ -293,6 +315,9 @@ class SettingsViewModel(
         }
         sharedPrefs?.setTerminalMarginAdjustment(true)
         sharedPrefs?.setKeepScreenOn(false)
+        sharedPrefs?.setTerminalBoldAsBrightEnabled(TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT)
+        sharedPrefs?.setTerminalFontLigaturesEnabled(TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES)
+        sharedPrefs?.setTerminalLineSpacingPercent(TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING)
         TermuxThemeUtils.setAppNightMode(defaults.nightMode)
         persistProperties(
             mapOf(
@@ -500,6 +525,9 @@ class SettingsViewModel(
                 onToggleDisableHardwareKeyboardShortcuts = ::toggleDisableHardwareKeyboardShortcuts,
                 onToggleCtrlSpaceWorkaround = ::toggleCtrlSpaceWorkaround,
                 onToggleDisableSessionChangeToast = ::toggleDisableSessionChangeToast,
+                onToggleBoldAsBright = ::toggleBoldAsBright,
+                onToggleFontLigatures = ::toggleFontLigatures,
+                onSelectLineSpacingPercent = ::selectLineSpacingPercent,
                 onResetAppearanceDefaults = ::resetAppearanceDefaults,
                 onResetKeyboardDefaults = ::resetKeyboardDefaults,
                 onResetDiagnosticsDefaults = ::resetDiagnosticsDefaults

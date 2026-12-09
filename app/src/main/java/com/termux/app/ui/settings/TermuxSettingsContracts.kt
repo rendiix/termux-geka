@@ -16,6 +16,9 @@ data class TermuxCorePreferencesState(
     val terminalViewKeyLogging: Boolean = false,
     val pluginErrorNotifications: Boolean = true,
     val crashReportNotifications: Boolean = true,
+    val boldAsBright: Boolean = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
+    val fontLigatures: Boolean = TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
+    val lineSpacingPercent: Int = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
     val properties: TermuxRuntimePropertiesState = TermuxRuntimePropertiesState()
 )
 
@@ -79,6 +82,9 @@ data class TermuxCoreSettingsCallbacks(
     val onToggleDisableHardwareKeyboardShortcuts: (Boolean) -> Unit = {},
     val onToggleCtrlSpaceWorkaround: (Boolean) -> Unit = {},
     val onToggleDisableSessionChangeToast: (Boolean) -> Unit = {},
+    val onToggleBoldAsBright: (Boolean) -> Unit = {},
+    val onToggleFontLigatures: (Boolean) -> Unit = {},
+    val onSelectLineSpacingPercent: (Int) -> Unit = {},
     val onResetAppearanceDefaults: () -> Unit = {},
     val onResetKeyboardDefaults: () -> Unit = {},
     val onResetDiagnosticsDefaults: () -> Unit = {}
@@ -119,9 +125,10 @@ data class TermuxSettingsNavigationCallbacks(
     val onNavigateBack: () -> Unit = {},
     val onOpenStyling: () -> Unit = {},
     val onOpenExtraKeysEditor: () -> Unit = {},
+    val onBackupConfig: () -> Unit = {},
+    val onRestoreConfig: () -> Unit = {},
     val onOpenHelp: () -> Unit = {},
     val onOpenAbout: () -> Unit = {},
-    val onOpenDonate: () -> Unit = {},
     val onOpenReport: () -> Unit = {}
 )
 

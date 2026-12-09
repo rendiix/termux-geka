@@ -12,6 +12,7 @@ import android.graphics.RenderNode;
 import android.graphics.Typeface;
 import android.os.Build;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.TerminalEmulator;
@@ -125,6 +126,11 @@ public final class TerminalRenderer {
     private int[] mCombiningOffset = new int[64];
     private int[] mCombiningLen = new int[64];
     private int[] mCombiningCodePoints = new int[128];
+    private int mCombiningTableEndInt = 0;
+    private int mLastParsedUnderlineColors = 0;
+    private int[] mUnderlineColorCellIdx = new int[64];
+    private int[] mUnderlineColorArgb = new int[64];
+    private int[] mColUnderlineColor = new int[256];
     private Matcher mUrlMatcher;
     private final MutableCharArraySeq mUrlScanSeq = new MutableCharArraySeq();
 
@@ -164,9 +170,16 @@ public final class TerminalRenderer {
     private int[] mRunResolvedBg = new int[128];
     private float[] mRunMes = new float[128];
     private int[] mRunMeta = new int[128]; // bit 0: nextCellBlank, bit 1: isUrl
+    private int[] mRunUnderlineColor = new int[128];
+    final float mLineSpacingMultiplier;
+    final boolean mFontLigaturesEnabled;
 
     private static final int RUN_META_NEXT_BLANK = 1;
     private static final int RUN_META_IS_URL = 2;
+
+    private int[] mSearchMatches;
+    private int mActiveSearchMatchIndex = -1;
+    private final Paint mSearchStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // Cached cursor cell snapshot from last render() to avoid redundant fillSnapshot() in renderCursor()
     private boolean mCursorCacheValid = false;
@@ -251,6 +264,16 @@ public final class TerminalRenderer {
     static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask,
                                   int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
                                   int combStart, int combEnd, int rowCellBase, int[] outInspect) {
+        return inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, visualAttrMask,
+            combCellIdx, combOffset, combLen, combCps, combStart, combEnd,
+            null, null, 0, 0, rowCellBase, outInspect);
+    }
+
+    static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask,
+                                  int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
+                                  int combStart, int combEnd,
+                                  int[] ucolorCellIdx, int[] ucolorArgb, int ucolorStart, int ucolorEnd,
+                                  int rowCellBase, int[] outInspect) {
         int mask = 0;
         long hash = 0xcbf29ce484222325L;
         hash ^= 0; // blinkStateMask = 0
@@ -299,6 +322,12 @@ public final class TerminalRenderer {
                 hash ^= combCps[off + k];
                 hash *= 0x100000001b3L;
             }
+        }
+        for (int ui = ucolorStart; ui < ucolorEnd; ui++) {
+            hash ^= (ucolorCellIdx[ui] - rowCellBase);
+            hash *= 0x100000001b3L;
+            hash ^= ucolorArgb[ui];
+            hash *= 0x100000001b3L;
         }
         outInspect[0] = mask;
         return (hash == 0L) ? 1L : hash;
@@ -357,6 +386,16 @@ public final class TerminalRenderer {
     static long computeRowHash(int[] ints, int rowIntBase, int columns, int selx1, int selx2,
                                int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
                                int combStart, int combEnd, int rowCellBase, int blinkStateMask) {
+        return computeRowHash(ints, rowIntBase, columns, selx1, selx2,
+            combCellIdx, combOffset, combLen, combCps, combStart, combEnd,
+            null, null, 0, 0, rowCellBase, blinkStateMask);
+    }
+
+    static long computeRowHash(int[] ints, int rowIntBase, int columns, int selx1, int selx2,
+                               int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
+                               int combStart, int combEnd,
+                               int[] ucolorCellIdx, int[] ucolorArgb, int ucolorStart, int ucolorEnd,
+                               int rowCellBase, int blinkStateMask) {
         long hash = 0xcbf29ce484222325L;
         hash ^= blinkStateMask;
         hash *= 0x100000001b3L;
@@ -382,6 +421,12 @@ public final class TerminalRenderer {
                 hash ^= combCps[off + k];
                 hash *= 0x100000001b3L;
             }
+        }
+        for (int ui = ucolorStart; ui < ucolorEnd; ui++) {
+            hash ^= (ucolorCellIdx[ui] - rowCellBase);
+            hash *= 0x100000001b3L;
+            hash ^= ucolorArgb[ui];
+            hash *= 0x100000001b3L;
         }
         return (hash == 0L) ? 1L : hash;
     }
@@ -415,7 +460,15 @@ public final class TerminalRenderer {
     }
 
     public TerminalRenderer(int textSize, Typeface regular, Typeface bold, Typeface italic, Typeface boldItalic, Typeface thin) {
+        this(textSize, regular, bold, italic, boldItalic, thin, 1.0f, true);
+    }
+
+    public TerminalRenderer(int textSize, Typeface regular, Typeface bold, Typeface italic, Typeface boldItalic, Typeface thin,
+                            float lineSpacingMultiplier, boolean fontLigaturesEnabled) {
         mTextSize = textSize;
+        mLineSpacingMultiplier = (Float.isFinite(lineSpacingMultiplier) && lineSpacingMultiplier >= 1.0f)
+            ? Math.min(2.0f, lineSpacingMultiplier) : 1.0f;
+        mFontLigaturesEnabled = fontLigaturesEnabled;
         mTypeface = (regular != null) ? regular : Typeface.MONOSPACE;
         mTypefaceRegular = mTypeface;
 
@@ -444,7 +497,7 @@ public final class TerminalRenderer {
         mLigaturePaint.setAntiAlias(true);
         mLigaturePaint.setSubpixelText(true);
         mLigaturePaint.setTextSize(textSize);
-        mLigaturePaint.setFontFeatureSettings("'calt' 1, 'liga' 1");
+        mLigaturePaint.setFontFeatureSettings(mFontLigaturesEnabled ? "'calt' 1, 'liga' 1" : "'liga' 0, 'calt' 0, 'dlig' 0");
         mTrackedTextPaint.initFromPaint(mTypefaceRegular);
         mTrackedLigaturePaint.initFromPaint(mTypefaceRegular);
 
@@ -458,7 +511,8 @@ public final class TerminalRenderer {
         mFontAscent = fm.ascent;
         mFontDescent = fm.descent;
         float fontHeight = mFontDescent - fm.ascent;
-        mFontLineSpacing = Math.max(1, (int) Math.ceil(Math.max(mTextPaint.getFontSpacing(), fontHeight)));
+        int baseLineSpacing = Math.max(1, (int) Math.ceil(Math.max(mTextPaint.getFontSpacing(), fontHeight)));
+        mFontLineSpacing = Math.max(baseLineSpacing, (int) Math.ceil(baseLineSpacing * mLineSpacingMultiplier));
         mFontLineSpacingAndAscent = Math.round(mFontLineSpacing + mFontAscent);
 
         mFontProfile = isSystemMonospace ? null : TerminalFontMetrics.getActiveProfile();
@@ -486,6 +540,10 @@ public final class TerminalRenderer {
         mUnderlinePaint.setStrokeWidth(Math.max(1.5f, textSize / 14f));
         mBoxFillPaint.setStyle(Paint.Style.FILL);
         mBoxFillPaint.setAntiAlias(false);
+
+        mSearchStrokePaint.setStyle(Paint.Style.STROKE);
+        mSearchStrokePaint.setStrokeWidth(Math.max(2f, textSize / 12f));
+        mSearchStrokePaint.setColor(0xFFFFAB40);
 
         float dotSize = Math.max(1.5f, mFontWidth * 0.2f);
         mDottedPathEffect = new DashPathEffect(new float[]{dotSize, dotSize * 1.5f}, 0);
@@ -573,6 +631,7 @@ public final class TerminalRenderer {
             mColBg = new int[cols];
             mColWidth = new int[cols];
             mColIsUrl = new boolean[cols];
+            mColUnderlineColor = new int[cols];
         }
         if (mRowChars.length < minChars) {
             int newCap = Math.max(minChars, mRowChars.length * 2);
@@ -623,6 +682,7 @@ public final class TerminalRenderer {
     }
 
     private int parseCombiningTable(int[] ints, int startIntIdx, int combiningCount, int totalInts) {
+        mCombiningTableEndInt = Math.max(0, startIntIdx);
         if (combiningCount <= 0 || startIntIdx < 0 || startIntIdx >= totalInts) return 0;
         if (mCombiningCellIdx.length < combiningCount) {
             mCombiningCellIdx = new int[combiningCount];
@@ -644,6 +704,26 @@ public final class TerminalRenderer {
             for (int k = 0; k < extraLen; k++) {
                 mCombiningCodePoints[cpCursor++] = ints[pos++];
             }
+            parsed++;
+        }
+        mCombiningTableEndInt = pos;
+        return parsed;
+    }
+
+    private int parseUnderlineColorTable(int[] ints, int startIntIdx, int totalInts) {
+        if (startIntIdx < 0 || startIntIdx >= totalInts) return 0;
+        int count = ints[startIntIdx];
+        if (count <= 0) return 0;
+        if (mUnderlineColorCellIdx.length < count) {
+            mUnderlineColorCellIdx = new int[count];
+            mUnderlineColorArgb = new int[count];
+        }
+        int pos = startIntIdx + 1;
+        int parsed = 0;
+        for (int i = 0; i < count; i++) {
+            if (pos + 2 > totalInts) break;
+            mUnderlineColorCellIdx[parsed] = ints[pos++];
+            mUnderlineColorArgb[parsed] = ints[pos++];
             parsed++;
         }
         return parsed;
@@ -838,6 +918,12 @@ public final class TerminalRenderer {
             parsedCombining = (colsHdr > 0 && rowsHdr > 0 && combStartHdr <= totalInts)
                 ? parseCombiningTable(ints, combStartHdr, ints[13], totalInts)
                 : 0;
+            if (colsHdr > 0 && rowsHdr > 0 && (ints[15] & TerminalEmulator.EXTRA_FLAG_HAS_UNDERLINE_COLORS) != 0) {
+                int uStart = (ints[13] > 0) ? mCombiningTableEndInt : combStartHdr;
+                mLastParsedUnderlineColors = parseUnderlineColorTable(ints, uStart, totalInts);
+            } else {
+                mLastParsedUnderlineColors = 0;
+            }
             mLastSnapshotEmulator = mEmulator;
             mLastSnapshotVersion = mSnapshotVersionOut[0];
             mLastSnapshotTotalInts = totalInts;
@@ -916,6 +1002,7 @@ public final class TerminalRenderer {
             | TextStyle.CHARACTER_ATTRIBUTE_BLINK
             | TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID
             | TextStyle.CHARACTER_ATTRIBUTE_HYPERLINK
+            | TerminalEmulator.CELL_FLAG_HAS_UNDERLINE_COLOR
             | (1 << 18);
 
         final int rowHeightPx = Math.max(1, mFontLineSpacing);
@@ -970,6 +1057,7 @@ public final class TerminalRenderer {
         }
 
         int combCursor = 0;
+        int ucolorCursor = 0;
         for (int r = 0; r < rows; r++) {
             final int row = snapTopRow + r;
             final float cellTop = heightOffset;
@@ -984,6 +1072,11 @@ public final class TerminalRenderer {
                 combCursor++;
             }
             final int combEnd = combCursor;
+            final int ucolorStart = ucolorCursor;
+            while (ucolorCursor < mLastParsedUnderlineColors && mUnderlineColorCellIdx[ucolorCursor] < rowCellEnd) {
+                ucolorCursor++;
+            }
+            final int ucolorEnd = ucolorCursor;
 
             if (hasClip && (cellTop >= mClipBounds.bottom || cellBottom <= mClipBounds.top)) {
                 continue;
@@ -995,7 +1088,8 @@ public final class TerminalRenderer {
                 if (rowCache != null) {
                     precomputedBaseHash = inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, visualAttrMask,
                         mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
-                        combStart, combEnd, rowCellBase, mRowInspectOut);
+                        combStart, combEnd, mUnderlineColorCellIdx, mUnderlineColorArgb,
+                        ucolorStart, ucolorEnd, rowCellBase, mRowInspectOut);
                     rowInspect = mRowInspectOut[0];
                     mCachedRowInspect[r] = rowInspect;
                     mCachedRowBaseHash[r] = precomputedBaseHash;
@@ -1028,7 +1122,8 @@ public final class TerminalRenderer {
                 if (rowHash == 0L) {
                     rowHash = computeRowHash(ints, rowIntBase, columns, selx1, selx2,
                         mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
-                        combStart, combEnd, rowCellBase, activeBlinkMask);
+                        combStart, combEnd, mUnderlineColorCellIdx, mUnderlineColorArgb,
+                        ucolorStart, ucolorEnd, rowCellBase, activeBlinkMask);
                     if (canReuseBaseHash) {
                         mCachedRowBaseHash[r] = rowHash;
                     }
@@ -1040,6 +1135,7 @@ public final class TerminalRenderer {
                         boolean recorded = false;
                         try {
                             renderRowFromSnapshot(rc, ints, r, columns, cellsStartInt, combStart, combEnd,
+                                ucolorStart, ucolorEnd,
                                 defaultFg, defaultBg, canvasClearColor, reverseVideo,
                                 cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, rowHeightPx, visualAttrMask);
                             recorded = true;
@@ -1048,12 +1144,14 @@ public final class TerminalRenderer {
                         }
                     } else {
                         renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd,
+                            ucolorStart, ucolorEnd,
                             defaultFg, defaultBg, canvasClearColor, reverseVideo,
                             cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, cellBottom, visualAttrMask);
                     }
                 }
             } else {
                 renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd,
+                    ucolorStart, ucolorEnd,
                     defaultFg, defaultBg, canvasClearColor, reverseVideo,
                     cursorX, cursorCol, cursorColor, cursorShape, selx1, selx2, cellBottom, visualAttrMask);
             }
@@ -1067,10 +1165,42 @@ public final class TerminalRenderer {
             canvas.restore();
         }
 
+        drawSearchMatchHighlights(canvas, snapTopRow, rows, columns);
+
         if (snapshotUpdated || !mCursorCacheValid || mCachedCursorEmulator != mEmulator
                 || (mCachedCursorTopRow != snapTopRow && mCachedCursorRequestedTopRow != topRow)) {
             cacheCursorCellFromInts(mEmulator, ints, totalInts, columns, rows, snapTopRow, topRow,
                 cursorCol, cursorRow, cursorShape, modeFlags, defaultFg, defaultBg, cursorColor, parsedCombining);
+        }
+    }
+
+    public void setSearchMatches(@Nullable int[] packedTriples, int activeIndex) {
+        mSearchMatches = packedTriples;
+        mActiveSearchMatchIndex = activeIndex;
+    }
+
+    private void drawSearchMatchHighlights(Canvas canvas, int snapTopRow, int rows, int columns) {
+        int[] matches = mSearchMatches;
+        if (matches == null || matches.length < 3) return;
+        int matchCount = matches.length / 3;
+        int visibleEndRow = snapTopRow + rows;
+        for (int i = 0; i < matchCount; i++) {
+            int base = i * 3;
+            int absRow = matches[base];
+            if (absRow < snapTopRow || absRow >= visibleEndRow) continue;
+            int startCol = Math.max(0, Math.min(columns - 1, matches[base + 1]));
+            int endCol = Math.max(startCol, Math.min(columns - 1, matches[base + 2]));
+            int relRow = absRow - snapTopRow;
+            float left = startCol * mFontWidth;
+            float right = (endCol + 1) * mFontWidth;
+            float top = relRow * mFontLineSpacing;
+            float bottom = top + mFontLineSpacing;
+            boolean active = (i == mActiveSearchMatchIndex);
+            mBoxFillPaint.setColor(active ? 0x99FF6D00 : 0x55FFB300);
+            canvas.drawRect(left, top, right, bottom, mBoxFillPaint);
+            if (active) {
+                canvas.drawRect(left, top, right, bottom, mSearchStrokePaint);
+            }
         }
     }
 
@@ -1285,6 +1415,7 @@ public final class TerminalRenderer {
             mRunResolvedBg = new int[newCap];
             mRunMes = new float[newCap];
             mRunMeta = new int[newCap];
+            mRunUnderlineColor = new int[newCap];
         }
     }
 
@@ -1294,8 +1425,20 @@ public final class TerminalRenderer {
         return reverseVideoHere ? fg : bg;
     }
 
+    @SuppressWarnings("unused")
     private boolean renderRowFromSnapshot(Canvas canvas, int[] ints, int r, int columns, int cellsStartInt,
-                                          int combStart, int combEnd, int defaultFg, int defaultBg, int canvasClearColor,
+                                          int combStart, int combEnd,
+                                          int defaultFg, int defaultBg, int canvasClearColor,
+                                          boolean reverseVideo, int cursorX, int cursorCol, int cursorColor,
+                                          int cursorShape, int selx1, int selx2, float cellBottom, int visualAttrMask) {
+        return renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd, 0, 0,
+            defaultFg, defaultBg, canvasClearColor, reverseVideo, cursorX, cursorCol, cursorColor,
+            cursorShape, selx1, selx2, cellBottom, visualAttrMask);
+    }
+
+    private boolean renderRowFromSnapshot(Canvas canvas, int[] ints, int r, int columns, int cellsStartInt,
+                                          int combStart, int combEnd, int ucolorStart, int ucolorEnd,
+                                          int defaultFg, int defaultBg, int canvasClearColor,
                                           boolean reverseVideo, int cursorX, int cursorCol, int cursorColor,
                                           int cursorShape, int selx1, int selx2, float cellBottom, int visualAttrMask) {
         ensureRowScratchCapacity(columns, columns * 4);
@@ -1303,6 +1446,7 @@ public final class TerminalRenderer {
         int charCursor = 0;
         int lastNonBlankCol = -1;
         int rowCombCursor = combStart;
+        int rowUcolorCursor = ucolorStart;
         final int rowCellBase = r * columns;
         final int rowIntBase = cellsStartInt + rowCellBase * 4;
 
@@ -1317,6 +1461,17 @@ public final class TerminalRenderer {
             mColFg[c] = fg;
             mColBg[c] = bg;
             mColIsUrl[c] = (flags & TextStyle.CHARACTER_ATTRIBUTE_HYPERLINK) != 0;
+            int ucolor = 0;
+            if ((flags & TerminalEmulator.CELL_FLAG_HAS_UNDERLINE_COLOR) != 0 && rowUcolorCursor < ucolorEnd) {
+                int targetCellIdx = rowCellBase + c;
+                while (rowUcolorCursor < ucolorEnd && mUnderlineColorCellIdx[rowUcolorCursor] < targetCellIdx) {
+                    rowUcolorCursor++;
+                }
+                if (rowUcolorCursor < ucolorEnd && mUnderlineColorCellIdx[rowUcolorCursor] == targetCellIdx) {
+                    ucolor = mUnderlineColorArgb[rowUcolorCursor++];
+                }
+            }
+            mColUnderlineColor[c] = ucolor;
 
             if ((cp != ' ' && cp != 0)
                     || bg != canvasClearColor
@@ -1391,6 +1546,7 @@ public final class TerminalRenderer {
         int lastRunFlags = 0;
         int lastRunFg = 0;
         int lastRunBg = 0;
+        int lastRunUnderlineColor = 0;
         boolean lastRunInsideSelection = false;
         boolean lastRunIsUrl = false;
         boolean lastRunFontWidthMismatch = false;
@@ -1430,6 +1586,7 @@ public final class TerminalRenderer {
             int flags = mColFlags[column];
             int fg = mColFg[column];
             int bg = mColBg[column];
+            int ucolor = mColUnderlineColor[column];
             boolean isUrl = mColIsUrl[column];
 
             if (column == effectiveCursorX) {
@@ -1467,6 +1624,7 @@ public final class TerminalRenderer {
                 lastRunFlags = renderFlags;
                 lastRunFg = fg;
                 lastRunBg = bg;
+                lastRunUnderlineColor = ucolor;
                 lastRunInsideSelection = insideSelection;
                 lastRunIsUrl = isUrl;
                 lastRunFontWidthMismatch = fontWidthMismatch;
@@ -1477,6 +1635,7 @@ public final class TerminalRenderer {
                     || renderFlags != lastRunFlags
                     || fg != lastRunFg
                     || bg != lastRunBg
+                    || ucolor != lastRunUnderlineColor
                     || isUrl != lastRunIsUrl
                     || insideSelection != lastRunInsideSelection
                     || isGeom != lastRunIsGeometric
@@ -1502,12 +1661,14 @@ public final class TerminalRenderer {
                 mRunResolvedBg[runCount] = resolvedBg;
                 mRunMes[runCount] = measuredWidthForRun;
                 mRunMeta[runCount] = (nextBlank ? RUN_META_NEXT_BLANK : 0) | (lastRunIsUrl ? RUN_META_IS_URL : 0);
+                mRunUnderlineColor[runCount] = lastRunUnderlineColor;
                 runCount++;
 
                 measuredWidthForRun = 0.f;
                 lastRunFlags = renderFlags;
                 lastRunFg = fg;
                 lastRunBg = bg;
+                lastRunUnderlineColor = ucolor;
                 lastRunIsUrl = isUrl;
                 lastRunInsideSelection = insideSelection;
                 lastRunStartColumn = column;
@@ -1544,6 +1705,7 @@ public final class TerminalRenderer {
             mRunResolvedBg[runCount] = resolvedBg;
             mRunMes[runCount] = measuredWidthForRun;
             mRunMeta[runCount] = (nextBlank ? RUN_META_NEXT_BLANK : 0) | (lastRunIsUrl ? RUN_META_IS_URL : 0);
+            mRunUnderlineColor[runCount] = lastRunUnderlineColor;
             runCount++;
         }
 
@@ -1577,8 +1739,8 @@ public final class TerminalRenderer {
             drawTextRunForegroundSnapshot(canvas, defaultFg, defaultBg, cellBottom,
                 mRunStartCol[i], mRunCols[i], mRunStartChar[i], mRunChars[i], mRunMes[i],
                 effectiveCursorX, cursorWidthCols, cursorColor, cursorShape,
-                mRunFlags[i], mRunResolvedFg[i], mRunResolvedBg[i], (meta & RUN_META_IS_URL) != 0,
-                (meta & RUN_META_NEXT_BLANK) != 0);
+                mRunFlags[i], mRunResolvedFg[i], mRunResolvedBg[i], mRunUnderlineColor[i],
+                (meta & RUN_META_IS_URL) != 0, (meta & RUN_META_NEXT_BLANK) != 0);
         }
         return true;
     }
@@ -1676,6 +1838,12 @@ public final class TerminalRenderer {
             int parsedCombining = (combiningCount > 0)
                 ? parseCombiningTable(ints, 16 + columns * rows * 4, combiningCount, totalInts)
                 : 0;
+            if ((ints[15] & TerminalEmulator.EXTRA_FLAG_HAS_UNDERLINE_COLORS) != 0) {
+                int uStart = (combiningCount > 0) ? mCombiningTableEndInt : (16 + columns * rows * 4);
+                mLastParsedUnderlineColors = parseUnderlineColorTable(ints, uStart, totalInts);
+            } else {
+                mLastParsedUnderlineColors = 0;
+            }
             cacheCursorCellFromInts(mEmulator, ints, totalInts, columns, rows, snapTopRow, topRow,
                 cursorCol, cursorRow, cursorStyle, modeFlags, defaultFg, defaultBg, cursorColor, parsedCombining);
         }
@@ -1753,7 +1921,7 @@ public final class TerminalRenderer {
                                                float y, int startColumn, int runWidthColumns,
                                                int startCharIndex, int runWidthChars, float mes,
                                                int cursorX, int cursorWidthCols, int cursorColor, int cursorStyle,
-                                               int effect, int foreColor, int resolvedBg,
+                                               int effect, int foreColor, int resolvedBg, int explicitUnderlineColor,
                                                boolean isUrl, boolean nextCellBlankSpace) {
         final boolean bold = (effect & TextStyle.CHARACTER_ATTRIBUTE_BOLD) != 0;
         final boolean hiddenByBlink = isBlinkEffectHidden(effect);
@@ -1838,9 +2006,11 @@ public final class TerminalRenderer {
             if (underline) {
                 float strokeW = mUnderlinePaint.getStrokeWidth();
                 float underlineY = Math.min(textBaseline + Math.max(1.5f, mFontDescent * 0.40f), cellBottom - strokeW);
-                int underlineColor = (isUrl && !hasExplicitUnderlineStyle)
-                    ? ((foreColor & 0x00FFFFFF) | 0xB8000000)
-                    : foreColor;
+                int underlineColor = (explicitUnderlineColor != 0)
+                    ? explicitUnderlineColor
+                    : ((isUrl && !hasExplicitUnderlineStyle)
+                        ? ((foreColor & 0x00FFFFFF) | 0xB8000000)
+                        : foreColor);
                 mUnderlinePaint.setColor(underlineColor);
                 if (hasCursorInRun && cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK && runWidthColumns > cursorWidthCols) {
                     canvas.save();
@@ -1991,7 +2161,7 @@ public final class TerminalRenderer {
             targetTypeface = mTypefaceRegular;
         }
 
-        TrackedPaint trackedPaint = hasLigatureCandidate(text, startCharIndex, runWidthChars)
+        TrackedPaint trackedPaint = (mFontLigaturesEnabled && hasLigatureCandidate(text, startCharIndex, runWidthChars))
             ? mTrackedLigaturePaint
             : mTrackedTextPaint;
         trackedPaint.sync(targetTypeface, fakeBold, fakeItalic ? -0.25f : 0.f, strikeThrough, foreColor);

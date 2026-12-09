@@ -113,11 +113,15 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
             }
             if (mTermuxTerminalSessionActivityClient != null)
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
-        }  else if ("SCROLL".equals(key)) {
+        } else if ("SCROLL".equals(key)) {
             if (mTermuxTerminalViewClient == null || mTermuxTerminalViewClient.getActivity() == null) return;
             TerminalView terminalView = mTermuxTerminalViewClient.getActivity().getTerminalView();
             if (terminalView != null && terminalView.mEmulator != null)
                 terminalView.mEmulator.toggleAutoScrollDisabled();
+        } else if ("SEARCH".equals(key)) {
+            if (mActivity != null && mActivity.getTerminalUiOverlayBridge() != null) {
+                mActivity.getTerminalUiOverlayBridge().showSearchBar();
+            }
         } else {
             super.onTerminalExtraKeyButtonClick(view, key, ctrlDown, altDown, shiftDown, fnDown);
         }

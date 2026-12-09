@@ -38,12 +38,21 @@ public final class TerminalEmulator {
     public static final int MODE_FLAG_BRACKETED_PASTE = 1 << 6;
     public static final int MODE_FLAG_AUTO_SCROLL_DISABLED = 1 << 7;
     public static final int MODE_FLAG_CURSOR_ENABLED = 1 << 8;
+    public static final int MODE_FLAG_FOCUS_REPORTING = 1 << 9;
+
+    public static final int KITTY_FLAG_DISAMBIGUATE = 1;
+    public static final int KITTY_FLAG_REPORT_EVENTS = 1 << 1;
+    public static final int KITTY_FLAG_REPORT_ALTERNATE = 1 << 2;
+    public static final int KITTY_FLAG_REPORT_ALL_KEYS = 1 << 3;
+    public static final int KITTY_FLAG_REPORT_TEXT = 1 << 4;
 
     public static final int SNAPSHOT_MAGIC = 0x544D5831;
     public static final int SNAPSHOT_HEADER_BYTES = 64;
     public static final int SNAPSHOT_CELL_BYTES = 16;
     public static final int SNAPSHOT_UNCHANGED = 1;
     public static final int EXTRA_FLAG_HAS_GRAPHICS = 1 << 2;
+    public static final int EXTRA_FLAG_HAS_UNDERLINE_COLORS = 1 << 3;
+    public static final int CELL_FLAG_HAS_UNDERLINE_COLOR = 1 << 22;
     public static final int PLACEMENT_STRIDE_INTS = 17;
     public static final int PLACEMENT_FLAG_PRESERVE_ASPECT = 1 << 0;
     public static final int PLACEMENT_FLAG_REPLACE_OCCLUDED = 1 << 1;
@@ -91,13 +100,17 @@ public final class TerminalEmulator {
     private int mTopRow;
     private boolean mLastNotifiedCursorEnabled = true;
     private String mTitle;
+    private String mOsc7Cwd;
+    private int mProgressState = 0;
+    private int mProgressValue = 0;
     private final Object mSnapshotLock = new Object();
     private ByteBuffer mSnapshotBuffer;
-    private final int[] mTempStats = new int[15];
+    private final int[] mTempStats = new int[17];
     private final int[] mStateSyncBuf = new int[8];
     private int mCachedScrollCounter = 0;
     private boolean mCursorBlinkingEnabled = false;
     private boolean mCursorBlinkState = true;
+    private Boolean mLastFocusReported = null;
 
     /** Factory method attached to a live PTY session handle owned by TerminalSession. */
     static TerminalEmulator attach(TerminalOutput session, long nativeHandle, int columns, int rows,
@@ -118,6 +131,7 @@ public final class TerminalEmulator {
         mColors.setOnPaletteResetListener(this::pushPaletteColorsToNative);
         pushPaletteColorsToNative();
         setCursorStyle(false);
+        setBoldAsBright(client == null || client.isTerminalBoldAsBrightEnabled());
         syncNativeState();
         mLastNotifiedCursorEnabled = isCursorEnabled();
     }
@@ -139,6 +153,7 @@ public final class TerminalEmulator {
         mColors.setOnPaletteResetListener(this::pushPaletteColorsToNative);
         pushPaletteColorsToNative();
         setCursorStyle(false);
+        setBoldAsBright(client == null || client.isTerminalBoldAsBrightEnabled());
         syncNativeState();
         mLastNotifiedCursorEnabled = isCursorEnabled();
     }
@@ -291,6 +306,28 @@ public final class TerminalEmulator {
         return (mModeFlags & MODE_FLAG_AUTO_SCROLL_DISABLED) != 0;
     }
 
+    public boolean isFocusReportingActive() {
+        return (mModeFlags & MODE_FLAG_FOCUS_REPORTING) != 0;
+    }
+
+    public int getKittyKeyboardFlags() {
+        return (mModeFlags >>> 10) & 0x1F;
+    }
+
+    public void sendFocusEvent(boolean focused) {
+        if (!isFocusReportingActive()) {
+            mLastFocusReported = null;
+            return;
+        }
+        if (mLastFocusReported != null && mLastFocusReported == focused) {
+            return;
+        }
+        mLastFocusReported = focused;
+        if (mSession != null) {
+            mSession.write(focused ? "\033[I" : "\033[O");
+        }
+    }
+
     public void toggleAutoScrollDisabled() {
         long h = mNativeHandle;
         if (h != 0) {
@@ -377,7 +414,13 @@ public final class TerminalEmulator {
         if (h != 0) {
             NativeTerminal.reset(h);
             NativeTerminal.getPaletteColors(h, mColors.mCurrentColors);
+            TerminalSessionClient client = mClient;
+            setBoldAsBright(client == null || client.isTerminalBoldAsBrightEnabled());
             mTitle = null;
+            mOsc7Cwd = null;
+            mProgressState = 0;
+            mProgressValue = 0;
+            mLastFocusReported = null;
             syncNativeState();
         }
     }
@@ -610,6 +653,39 @@ public final class TerminalEmulator {
         return (h == 0 || directBuf == null) ? 0 : NativeTerminal.copyImagePixels(h, imageId, directBuf, outMeta4);
     }
 
+    public int[] searchTranscript(String query, boolean caseSensitive, boolean useRegex, int maxMatches) {
+        long h = mNativeHandle;
+        if (h == 0 || query == null || query.isEmpty() || maxMatches <= 0) {
+            return new int[0];
+        }
+        int[] res = NativeTerminal.searchTranscript(h, query, caseSensitive, useRegex, maxMatches);
+        return res == null ? new int[0] : res;
+    }
+
+    public String getOsc7Cwd() {
+        return mOsc7Cwd;
+    }
+
+    public int getProgressState() {
+        return mProgressState;
+    }
+
+    public int getProgressValue() {
+        return mProgressValue;
+    }
+
+    public int jumpToPrompt(int currentTopRow, int direction) {
+        long h = mNativeHandle;
+        return h == 0 ? Integer.MIN_VALUE : NativeTerminal.jumpToPrompt(h, currentTopRow, direction);
+    }
+
+    public void setBoldAsBright(boolean enabled) {
+        long h = mNativeHandle;
+        if (h != 0) {
+            NativeTerminal.setBoldAsBright(h, enabled);
+        }
+    }
+
     String[] pollEvents(int[] outStats) {
         long h = mNativeHandle;
         if (h == 0) return null;
@@ -643,6 +719,10 @@ public final class TerminalEmulator {
         applySyncedState(stats, 6);
         if (stats.length >= 15) {
             mCachedScrollCounter = stats[14];
+        }
+        if (stats.length >= 17) {
+            mProgressState = stats[15];
+            mProgressValue = stats[16];
         }
     }
 
@@ -697,6 +777,7 @@ public final class TerminalEmulator {
                     client.onCopyTextToClipboard(realSession, strings[1]);
                 }
             }
+            applyShellIntegrationStrings(strings);
         }
         int bells = stats[1];
         for (int i = 0; i < bells; i++) {
@@ -708,6 +789,26 @@ public final class TerminalEmulator {
             if (client != null && realSession != null) client.onColorsChanged(realSession);
         }
         dispatchPendingCursorStateChange();
+    }
+
+    void applyShellIntegrationStrings(String[] strings) {
+        if (strings == null) return;
+        TerminalSession realSession = (mSession instanceof TerminalSession) ? (TerminalSession) mSession : null;
+        TerminalSessionClient client = mClient;
+        if (strings.length > 2 && strings[2] != null) {
+            String nextCwd = strings[2].isEmpty() ? null : strings[2];
+            if (!java.util.Objects.equals(mOsc7Cwd, nextCwd)) {
+                mOsc7Cwd = nextCwd;
+                if (client != null && realSession != null) {
+                    client.onTitleChanged(realSession);
+                }
+            }
+        }
+        if (strings.length > 4 && (strings[3] != null || strings[4] != null) && client != null && realSession != null) {
+            String notifTitle = strings[3] != null ? strings[3] : "";
+            String notifBody = strings[4] != null ? strings[4] : "";
+            client.onTerminalNotification(realSession, notifTitle, notifBody);
+        }
     }
 
     @Override

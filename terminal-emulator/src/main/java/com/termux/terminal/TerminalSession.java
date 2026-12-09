@@ -80,7 +80,7 @@ public final class TerminalSession extends TerminalOutput {
 
     private final AtomicBoolean mWakeupPending = new AtomicBoolean(false);
     private final Handler mMainThreadHandler = new MainThreadHandler();
-    private final int[] mEventStats = new int[15];
+    private final int[] mEventStats = new int[17];
 
     private final NativeTerminal.WakeupCallback mWakeupCallback = () -> {
         if (mWakeupPending.compareAndSet(false, true)) {
@@ -482,6 +482,12 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public String getCwd() {
+        if (mEmulator != null) {
+            String osc7 = mEmulator.getOsc7Cwd();
+            if (osc7 != null && !osc7.isEmpty()) {
+                return osc7.endsWith("/") ? osc7 : (osc7 + "/");
+            }
+        }
         if (mShellPid < 1 || !isRunning()) {
             return null;
         }
@@ -551,6 +557,7 @@ public final class TerminalSession extends TerminalOutput {
             if (strings[1] != null) {
                 onCopyTextToClipboard(strings[1]);
             }
+            mEmulator.applyShellIntegrationStrings(strings);
         }
 
         for (int i = 0; i < bellCount; i++) {

@@ -289,6 +289,18 @@ public final class TermuxPreferenceConstants {
 
         public static final String KEY_SPLIT_PANE_STATE = "split_pane_state";
 
+        /**
+         * Typography options.
+         */
+        public static final String KEY_TERMINAL_BOLD_AS_BRIGHT = "terminal_bold_as_bright";
+        public static final boolean DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT = true;
+
+        public static final String KEY_TERMINAL_FONT_LIGATURES = "terminal_font_ligatures";
+        public static final boolean DEFAULT_VALUE_TERMINAL_FONT_LIGATURES = true;
+
+        public static final String KEY_TERMINAL_LINE_SPACING = "terminal_line_spacing";
+        public static final int DEFAULT_VALUE_TERMINAL_LINE_SPACING = 100;
+
     }
 
 

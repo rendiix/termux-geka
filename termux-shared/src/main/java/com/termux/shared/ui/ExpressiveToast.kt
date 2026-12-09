@@ -25,9 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,9 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.termux.shared.R
 import kotlinx.coroutines.delay
 
 /**
@@ -114,8 +116,8 @@ private fun ExpressiveToastPill(
     val (accentColor, icon) = when (toast.tone) {
         ToastTone.INFO -> MaterialTheme.colorScheme.primary to Icons.Rounded.Info
         ToastTone.SUCCESS -> Color(0xFF00E676) to Icons.Rounded.CheckCircle
-        ToastTone.WARNING -> Color(0xFFFFB74D) to Icons.Rounded.WarningAmber
-        ToastTone.ERROR -> MaterialTheme.colorScheme.error to Icons.Rounded.ErrorOutline
+        ToastTone.WARNING -> Color(0xFFFFB74D) to Icons.Rounded.Warning
+        ToastTone.ERROR -> MaterialTheme.colorScheme.error to ImageVector.vectorResource(R.drawable.ic_shared_error_outline)
     }
     val pillShape = RoundedCornerShape(24.dp)
 

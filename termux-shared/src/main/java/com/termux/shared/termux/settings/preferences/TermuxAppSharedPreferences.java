@@ -634,4 +634,29 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setSplitPaneDragSwapEnabled(TERMUX_APP.DEFAULT_VALUE_SPLIT_PANE_DRAG_SWAP_ENABLED);
     }
 
+    public boolean isTerminalBoldAsBrightEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_BOLD_AS_BRIGHT, TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT);
+    }
+
+    public void setTerminalBoldAsBrightEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_BOLD_AS_BRIGHT, value, false);
+    }
+
+    public boolean isTerminalFontLigaturesEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_FONT_LIGATURES, TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES);
+    }
+
+    public void setTerminalFontLigaturesEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_FONT_LIGATURES, value, false);
+    }
+
+    public int getTerminalLineSpacingPercent() {
+        int val = SharedPreferenceUtils.getInt(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_LINE_SPACING, TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING);
+        return DataUtils.clamp(val, 100, 150);
+    }
+
+    public void setTerminalLineSpacingPercent(int value) {
+        SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_LINE_SPACING, DataUtils.clamp(value, 100, 150), false);
+    }
+
 }

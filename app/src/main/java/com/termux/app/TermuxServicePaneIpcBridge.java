@@ -29,6 +29,7 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     private final TermuxService mService;
     private final Handler mMainHandler;
     private final AtomicBoolean mDestroyed;
+    private volatile String mLastCreateFailureReason;
     private final Set<CountDownLatch> mActiveMainSyncLatches =
         Collections.newSetFromMap(new ConcurrentHashMap<>());
 
@@ -199,11 +200,25 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     }
 
     @Override
+    @Nullable
+    public String getLastCreateFailureReason() {
+        return mLastCreateFailureReason;
+    }
+
+    @Override
     public SessionInfo createSession(@NonNull CreateOrEnsureRequest request) {
         return runOnMainSync(() -> {
+            mLastCreateFailureReason = null;
             TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
             TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
-            if (activity == null) return null;
+            if (activity == null) {
+                mLastCreateFailureReason = "Termux activity is not active";
+                return null;
+            }
+            if (mService.getTermuxSessionsSize() >= TermuxTerminalSessionActivityClient.getMaxSessions()) {
+                mLastCreateFailureReason = "Maximum session limit (" + TermuxTerminalSessionActivityClient.getMaxSessions() + ") reached";
+                return null;
+            }
             TerminalSession.SessionMode mode = TerminalSession.SessionMode.fromWireName(request.getMode());
             TerminalSession created = client.createSessionWithOptions(
                 mode,
@@ -214,7 +229,10 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                 request.getExecCommand(),
                 false
             );
-            if (created == null) return null;
+            if (created == null) {
+                mLastCreateFailureReason = "Failed to create session (limit reached or unavailable)";
+                return null;
+            }
             if (request.getSplitPreset() != null || request.getAutoSplit() || request.getSlotIndex() != null) {
                 activity.applyPanePlacement(
                     created.mHandle,
@@ -238,9 +256,13 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     @Override
     public SessionInfo ensureSession(@NonNull CreateOrEnsureRequest request) {
         return runOnMainSync(() -> {
+            mLastCreateFailureReason = null;
             TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
             TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
-            if (activity == null) return null;
+            if (activity == null) {
+                mLastCreateFailureReason = "Termux activity is not active";
+                return null;
+            }
 
             String requestedName = request.getName() != null ? request.getName().trim() : "";
             TerminalSession existing = null;

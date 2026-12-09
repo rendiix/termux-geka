@@ -28,7 +28,8 @@ data class SessionDrawerItem(
     val isRunning: Boolean,
     val exitStatus: Int,
     val isSelected: Boolean,
-    val splitPaneNumber: Int = -1
+    val splitPaneNumber: Int = -1,
+    val cwd: String = ""
 )
 
 /**
@@ -253,6 +254,17 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
             val title = customName.ifEmpty {
                 ts.title?.takeIf { it.isNotBlank() } ?: "Session $displayIndex"
             }
+            val rawOsc7 = ts.emulator?.osc7Cwd?.trim().orEmpty()
+            val homeDir = com.termux.shared.termux.TermuxConstants.TERMUX_HOME_DIR_PATH
+            val shortCwd = if (rawOsc7.isEmpty()) {
+                ""
+            } else if (rawOsc7 == homeDir || rawOsc7 == "$homeDir/") {
+                "~"
+            } else if (rawOsc7.startsWith("$homeDir/")) {
+                "~" + rawOsc7.substring(homeDir.length)
+            } else {
+                rawOsc7
+            }
             return SessionDrawerItem(
                 handle = ts.mHandle,
                 index = displayIndex,
@@ -261,7 +273,8 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
                 isRunning = ts.isRunning,
                 exitStatus = ts.exitStatus,
                 isSelected = ts === currentSession,
-                splitPaneNumber = if (splitPaneSlot >= 0) splitPaneSlot + 1 else -1
+                splitPaneNumber = if (splitPaneSlot >= 0) splitPaneSlot + 1 else -1,
+                cwd = shortCwd
             )
         }
 

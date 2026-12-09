@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.HorizontalDivider
@@ -102,7 +103,8 @@ fun TerminalContextBottomSheet(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onResetTerminal: () -> Unit,
     onKillProcess: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFindInTerminal: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
@@ -198,7 +200,8 @@ fun TerminalContextBottomSheet(
                         onAutofillPassword = onAutofillPassword,
                         onToggleKeepScreenOn = onToggleKeepScreenOn,
                         onResetTerminal = onResetTerminal,
-                        onKillProcess = onKillProcess
+                        onKillProcess = onKillProcess,
+                        onFindInTerminal = onFindInTerminal
                     )
                 }
             }
@@ -217,7 +220,8 @@ fun TerminalContextSheetContent(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onResetTerminal: () -> Unit,
     onKillProcess: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFindInTerminal: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -305,6 +309,13 @@ fun TerminalContextSheetContent(
                 label = stringResource(R.string.terminal_context_transcript),
                 accent = MaterialTheme.colorScheme.secondary,
                 onClick = onShareTranscript,
+                modifier = Modifier.weight(1f)
+            )
+            QuickTile(
+                icon = Icons.Default.Search,
+                label = stringResource(R.string.terminal_context_find),
+                accent = MaterialTheme.colorScheme.secondary,
+                onClick = onFindInTerminal,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(

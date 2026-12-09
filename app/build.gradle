@@ -10,9 +10,18 @@ ext {
     // crash at startup.
     // Bootstrap of a different variant must not be manually installed by the user after app installation
     // by replacing $PREFIX since app code is dependant on the variant used to build the APK.
-    // Currently supported values are: [ "apt-android-7" "apt-android-5" ]
+    // Currently supported values are: [ "apt-android-7" ]
     packageVariant = System.getenv("TERMUX_PACKAGE_VARIANT") ?: "apt-android-7" // Default: "apt-android-7"
 }
+
+def localProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def releaseKeystorePath = System.getenv("TERMUX_RELEASE_KEYSTORE") ?: localProps.getProperty("release.storeFile")
+def releaseKeystoreFile = releaseKeystorePath ? file(releaseKeystorePath) : null
+def hasReleaseKeystore = releaseKeystoreFile != null && releaseKeystoreFile.exists()
 
 android {
     namespace "com.termux"
@@ -21,8 +30,6 @@ android {
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
-    def splitAPKsForDebugBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS") ?: "1"
-    def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0" // F-Droid does not support split APKs #1904
 
     dependencies {
         implementation "androidx.annotation:annotation:1.11.0"
@@ -30,12 +37,6 @@ android {
         implementation "androidx.drawerlayout:drawerlayout:1.2.0"
         implementation "androidx.viewpager:viewpager:1.0.0"
         implementation "com.google.android.material:material:1.14.0"
-        implementation "com.google.guava:guava:24.1-jre"
-        implementation "io.noties.markwon:core:$markwonVersion"
-        implementation "io.noties.markwon:ext-strikethrough:$markwonVersion"
-        implementation "io.noties.markwon:linkify:$markwonVersion"
-        implementation "io.noties.markwon:recycler:$markwonVersion"
-        implementation 'com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava'
 
         implementation project(":terminal-view")
         implementation project(":termux-shared")
@@ -63,6 +64,7 @@ android {
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
         versionCode 10000 // Above Google Play Store versionCode (142+) to suppress Play Store update notifications
         versionName "0.118.0"
+        resourceConfigurations += ["en", "in", "id"]
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
@@ -102,6 +104,14 @@ android {
             storePassword 'xrj45yWGLbsO7W0v'
             keyPassword 'xrj45yWGLbsO7W0v'
         }
+        if (hasReleaseKeystore) {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword System.getenv("TERMUX_RELEASE_KEYSTORE_PASSWORD") ?: localProps.getProperty("release.storePassword", "")
+                keyAlias System.getenv("TERMUX_RELEASE_KEY_ALIAS") ?: localProps.getProperty("release.keyAlias", "")
+                keyPassword System.getenv("TERMUX_RELEASE_KEY_PASSWORD") ?: localProps.getProperty("release.keyPassword", "")
+            }
+        }
     }
 
     buildTypes {
@@ -109,7 +119,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
 
         debug {
@@ -144,11 +154,24 @@ android {
     tasks.withType(Test).configureEach {
         dependsOn(":terminal-emulator:buildRustHost")
         systemProperty "java.library.path", file("../termux-core/target/debug").absolutePath
+        if (System.getenv("TERMUX_VERSION") != null) {
+            systemProperty "robolectric.conscryptMode", "OFF"
+        }
     }
 
     packagingOptions {
         jniLibs {
             useLegacyPackaging true
+        }
+        resources {
+            excludes += [
+                'META-INF/*.version',
+                'META-INF/LICENSE*',
+                'META-INF/NOTICE*',
+                '**/*.java',
+                'DebugProbesKt.bin',
+                'org/commonmark/**'
+            ]
         }
     }
 
@@ -265,22 +288,19 @@ def downloadVerifiedFile(File file, String remoteUrl, String expectedChecksum, S
     }
 }
 
-def downloadBootstrap(String arch, String expectedChecksum, String version) {
-    def file = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
-    def remoteUrl = "https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
-    downloadVerifiedFile(file, remoteUrl, expectedChecksum)
-}
-
-def augmentBootstrapForArch(String arch, File upstreamZip, File libcapDeb, File zshDeb, List<File> gitstatusTarballs, String stampInput) {
-    def targetZip = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
-    def scriptFile = new File(projectDir, "scripts/augment_bootstrap.py")
-    def stampFile = new File(projectDir, "build/preconfig-cache/bootstrap-" + arch + ".stamp")
-
+def computeBootstrapStamp(File scriptFile, String stampInput) {
     def digest = java.security.MessageDigest.getInstance("SHA-256")
     digest.update(sha256Hex(scriptFile).getBytes("UTF-8"))
     digest.update(stampInput.getBytes("UTF-8"))
     def expectedStamp = new BigInteger(1, digest.digest()).toString(16)
     while (expectedStamp.length() < 64) { expectedStamp = "0" + expectedStamp }
+    return expectedStamp
+}
+
+def augmentBootstrapForArch(String arch, File upstreamZip, File libcapDeb, File zshDeb, List<File> gitstatusTarballs, String expectedStamp) {
+    def targetZip = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
+    def scriptFile = new File(projectDir, "scripts/augment_bootstrap.py")
+    def stampFile = new File(projectDir, "build/preconfig-cache/bootstrap-" + arch + ".stamp")
 
     if (targetZip.exists() && stampFile.exists() && stampFile.text.trim() == expectedStamp) {
         return
@@ -311,7 +331,28 @@ clean {
     }
 }
 
+def bootstrapAbiToArch = [
+    "arm64-v8a"  : "aarch64",
+    "armeabi-v7a": "arm",
+    "x86"        : "i686",
+    "x86_64"     : "x86_64"
+]
+def activeBootstrapArchs = rootProject.ext.termuxActiveAbis
+    .collect { bootstrapAbiToArch[it] }
+    .findAll { it != null }
+    .unique()
+if (activeBootstrapArchs.isEmpty()) {
+    activeBootstrapArchs = ["aarch64"]
+}
+
 task downloadBootstraps() {
+    inputs.property("packageVariant", project.ext.packageVariant)
+    inputs.property("activeArchs", activeBootstrapArchs.join(","))
+    inputs.file(new File(projectDir, "scripts/augment_bootstrap.py"))
+    activeBootstrapArchs.each { arch ->
+        outputs.file(new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip"))
+        outputs.file(new File(projectDir, "build/preconfig-cache/bootstrap-" + arch + ".stamp"))
+    }
     doLast {
         def packageVariant = project.ext.packageVariant
         if (packageVariant == "apt-android-7") {
@@ -322,6 +363,7 @@ task downloadBootstraps() {
             def gsDir = new File(cacheDir, "gitstatus")
             def aptUa = "Debian APT-HTTP/1.3"
             def aptBase = "https://packages-cf.termux.dev/apt/termux-main"
+            def scriptFile = new File(projectDir, "scripts/augment_bootstrap.py")
 
             def upstreamHashes = [
                 aarch64: "ea2aeba8819e517db711f8c32369e89e7c52cee73e07930ff91185e1ab93f4f3",
@@ -348,38 +390,48 @@ task downloadBootstraps() {
                 x86_64 : [ver: "v1.5.4", file: "gitstatusd-linux-x86_64.tar.gz",  sha256: "9633816e7832109e530c9e2532b11a1edae08136d63aa7e40246c0339b7db304"]
             ]
 
-            def gsFiles = [:]
-            gsSpecs.each { gsKey, spec ->
-                def f = new File(gsDir, spec.file)
-                def url = "https://github.com/romkatv/gitstatus/releases/download/" + spec.ver + "/" + spec.file
-                downloadVerifiedFile(f, url, spec.sha256)
-                gsFiles[gsKey] = f
-            }
-
-            ["aarch64", "arm", "i686", "x86_64"].each { arch ->
-                def upstreamFile = new File(upstreamDir, "bootstrap-" + arch + ".zip")
-                def existingCppFile = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
-                def upstreamUrl = "https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
-                downloadVerifiedFile(upstreamFile, upstreamUrl, upstreamHashes[arch], null, existingCppFile)
-
-                def libcapFile = new File(debDir, "libcap_2.78_" + arch + ".deb")
-                downloadVerifiedFile(libcapFile, aptBase + "/pool/main/libc/libcap/libcap_2.78_" + arch + ".deb", libcapHashes[arch], aptUa)
-
-                def zshFile = new File(debDir, "zsh_5.9.2-2_" + arch + ".deb")
-                downloadVerifiedFile(zshFile, aptBase + "/pool/main/z/zsh/zsh_5.9.2-2_" + arch + ".deb", zshHashes[arch], aptUa)
-
-                def archGs = arch == "arm" ? [gsFiles.armv7l, gsFiles.aarch64] : [gsFiles[arch]]
-                def gsStamp = arch == "arm" ? (gsSpecs.armv7l.sha256 + "+" + gsSpecs.aarch64.sha256) : gsSpecs[arch].sha256
+            def pendingArchs = []
+            def neededGsKeys = [] as Set
+            activeBootstrapArchs.each { arch ->
+                def gsKeys = arch == "arm" ? ["armv7l", "aarch64"] : [arch]
+                def gsStamp = gsKeys.collect { gsSpecs[it].sha256 }.join("+")
                 def stampInput = [upstreamHashes[arch], libcapHashes[arch], zshHashes[arch], gsStamp].join(":")
-
-                augmentBootstrapForArch(arch, upstreamFile, libcapFile, zshFile, archGs, stampInput)
+                def expectedStamp = computeBootstrapStamp(scriptFile, stampInput)
+                def targetZip = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
+                def stampFile = new File(cacheDir, "bootstrap-" + arch + ".stamp")
+                if (!(targetZip.exists() && stampFile.exists() && stampFile.text.trim() == expectedStamp)) {
+                    pendingArchs << [arch: arch, gsKeys: gsKeys, expectedStamp: expectedStamp]
+                    neededGsKeys.addAll(gsKeys)
+                }
             }
-        } else if (packageVariant == "apt-android-5") {
-            def version = "2022.04.28-r6" + "+" + packageVariant
-            downloadBootstrap("aarch64", "913609d439415c828c5640be1b0561467e539cb1c7080662decaaca2fb4820e7", version)
-            downloadBootstrap("arm", "26bfb45304c946170db69108e5eb6e3641aad751406ce106c80df80cad2eccf8", version)
-            downloadBootstrap("i686", "46dcfeb5eef67ba765498db9fe4c50dc4690805139aa0dd141a9d8ee0693cd27", version)
-            downloadBootstrap("x86_64", "615b590679ee6cd885b7fd2ff9473c845e920f9b422f790bb158c63fe42b8481", version)
+
+            if (!pendingArchs.isEmpty()) {
+                def gsFiles = [:]
+                neededGsKeys.each { gsKey ->
+                    def spec = gsSpecs[gsKey]
+                    def f = new File(gsDir, spec.file)
+                    def url = "https://github.com/romkatv/gitstatus/releases/download/" + spec.ver + "/" + spec.file
+                    downloadVerifiedFile(f, url, spec.sha256)
+                    gsFiles[gsKey] = f
+                }
+
+                pendingArchs.each { entry ->
+                    def arch = entry.arch
+                    def upstreamFile = new File(upstreamDir, "bootstrap-" + arch + ".zip")
+                    def existingCppFile = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
+                    def upstreamUrl = "https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
+                    downloadVerifiedFile(upstreamFile, upstreamUrl, upstreamHashes[arch], null, existingCppFile)
+
+                    def libcapFile = new File(debDir, "libcap_2.78_" + arch + ".deb")
+                    downloadVerifiedFile(libcapFile, aptBase + "/pool/main/libc/libcap/libcap_2.78_" + arch + ".deb", libcapHashes[arch], aptUa)
+
+                    def zshFile = new File(debDir, "zsh_5.9.2-2_" + arch + ".deb")
+                    downloadVerifiedFile(zshFile, aptBase + "/pool/main/z/zsh/zsh_5.9.2-2_" + arch + ".deb", zshHashes[arch], aptUa)
+
+                    def archGs = entry.gsKeys.collect { gsFiles[it] }
+                    augmentBootstrapForArch(arch, upstreamFile, libcapFile, zshFile, archGs, entry.expectedStamp)
+                }
+            }
         } else {
             throw new GradleException("Unsupported TERMUX_PACKAGE_VARIANT \"" + packageVariant + "\"")
         }

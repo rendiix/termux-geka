@@ -219,6 +219,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private long mAppliedPropertiesGeneration = -1L;
     private boolean mLastImeVisibleInFullscreen = false;
     private boolean mAppliedFullscreenPadding = false;
+    private SplitPaneState mPreZoomSplitState = null;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
@@ -859,10 +860,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
                 @Override
                 public void onPaneMaximizeRequested(int slotIndex) {
-                    List<String> handles = mSplitState.getPaneSessionHandles();
-                    if (slotIndex >= 0 && slotIndex < handles.size()) {
-                        applySplitLayout(handles.get(slotIndex), SplitLayoutPreset.SINGLE, 0);
-                    }
+                    togglePaneZoom(slotIndex);
                 }
 
                 @Override
@@ -1165,9 +1163,24 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mPreferences != null) {
             boolean keepScreenOn = mPreferences.shouldKeepScreenOn();
+            float lineSpacing = mPreferences.getTerminalLineSpacingPercent() / 100f;
+            boolean ligatures = mPreferences.isTerminalFontLigaturesEnabled();
+            boolean boldAsBright = mPreferences.isTerminalBoldAsBrightEnabled();
             for (TerminalView view : getAllPooledTerminalViews()) {
                 if (view.getKeepScreenOn() != keepScreenOn) {
                     view.setKeepScreenOn(keepScreenOn);
+                }
+                view.setTypographyOptions(lineSpacing, ligatures);
+                if (view.mEmulator != null) {
+                    view.mEmulator.setBoldAsBright(boldAsBright);
+                }
+            }
+            if (mTermuxService != null) {
+                for (TermuxSession ts : mTermuxService.getTermuxSessions()) {
+                    TerminalSession s = ts.getTerminalSession();
+                    if (s != null && s.getEmulator() != null) {
+                        s.getEmulator().setBoldAsBright(boldAsBright);
+                    }
                 }
             }
         }
@@ -1529,6 +1542,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             view.setTextSize(mPreferences.getFontSize());
             view.setKeepScreenOn(mPreferences.shouldKeepScreenOn());
             view.setIsTerminalViewKeyLoggingEnabled(mPreferences.isTerminalViewKeyLoggingEnabled());
+            view.setTypographyOptions(
+                mPreferences.getTerminalLineSpacingPercent() / 100f,
+                mPreferences.isTerminalFontLigaturesEnabled()
+            );
+            if (view.mEmulator != null) {
+                view.mEmulator.setBoldAsBright(mPreferences.isTerminalBoldAsBrightEnabled());
+            }
         }
         if (mTermuxTerminalViewClient != null) {
             mTermuxTerminalViewClient.syncGesturePreferencesForView(view);
@@ -1540,6 +1560,25 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalSessionActivityClient != null) {
             mTermuxTerminalSessionActivityClient.applyCurrentTypefacesTo(view);
         }
+        androidx.core.view.ViewCompat.setOnReceiveContentListener(
+            view,
+            new String[]{"image/*"},
+            (v, payload) -> {
+                android.content.ClipData clip = payload.getClip();
+                if (clip == null || clip.getItemCount() == 0) {
+                    return payload;
+                }
+                if (view.mEmulator == null || !view.isInputEnabled()) {
+                    return payload;
+                }
+                android.net.Uri uri = clip.getItemAt(0).getUri();
+                if (uri == null) {
+                    return payload;
+                }
+                com.termux.app.terminal.TermuxClipboardImageHelper.pasteImageUriAsync(this, uri, view.mEmulator);
+                return null;
+            }
+        );
         view.onActivityVisibilityChanged(mIsVisible);
     }
 
@@ -1676,6 +1715,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void applySplitLayout(@NonNull String targetHandle, @NonNull SplitLayoutPreset preset, int slotIndex) {
         if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) return;
         if (mTermuxService.getTerminalSessionForHandle(targetHandle) == null) return;
+        clearPaneZoomState();
 
         List<String> runningHandles = new ArrayList<>();
         List<String> otherHandles = new ArrayList<>();
@@ -1717,6 +1757,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                                    boolean focusTarget) {
         if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) return;
         if (mTermuxService.getTerminalSessionForHandle(targetHandle) == null) return;
+        clearPaneZoomState();
         TerminalSession current = getCurrentSession();
         String anchor = current != null ? current.mHandle : null;
         SplitPaneState nextState = SplitPaneLayoutEngine.placeSessionInLayout(
@@ -1829,6 +1870,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 previousView.stopTextSelectionMode();
             }
             previousView.setTerminalCursorBlinkerState(false, true);
+            if (previousView.mEmulator != null && previousView.isInputEnabled()) {
+                previousView.mEmulator.sendFocusEvent(false);
+            }
         }
 
         updateSplitState(new SplitPaneState(mSplitState.getPreset(), handles, slotIndex));
@@ -1840,6 +1884,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             configureTerminalViewIfNeeded(mTerminalView);
             if (mTerminalView.isInputEnabled()) {
                 mTerminalView.requestFocus();
+                if (mTerminalView.mEmulator != null) {
+                    mTerminalView.mEmulator.sendFocusEvent(mIsVisible);
+                }
             }
         }
         if (mTermuxTerminalViewClient != null) {
@@ -1853,6 +1900,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     public void closeSplitPane(int slotIndex) {
+        clearPaneZoomState();
         List<String> handles = mSplitState.getPaneSessionHandles();
         if (handles.size() <= 1) {
             exitSplitMode();
@@ -1888,7 +1936,44 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
+    public boolean isPaneZoomed() {
+        return mPreZoomSplitState != null;
+    }
+
+    public boolean isSplitModeActive() {
+        return mSplitState.isSplitMode();
+    }
+
+    private void clearPaneZoomState() {
+        mPreZoomSplitState = null;
+        if (mSplitContainer != null) {
+            mSplitContainer.setPaneZoomed(false);
+        }
+    }
+
+    public void togglePaneZoom(int slotIndex) {
+        if (mPreZoomSplitState != null) {
+            SplitPaneState restoreCandidate = mPreZoomSplitState;
+            clearPaneZoomState();
+            SplitPaneState validated = validateSplitCandidate(restoreCandidate);
+            if (validated != null && validated.isSplitMode()) {
+                applySplitState(validated, true);
+            }
+            return;
+        }
+        if (!mSplitState.isSplitMode()) return;
+        List<String> handles = mSplitState.getPaneSessionHandles();
+        if (handles.size() <= 1) return;
+        int idx = Math.max(0, Math.min(slotIndex, handles.size() - 1));
+        mPreZoomSplitState = mSplitState;
+        if (mSplitContainer != null) {
+            mSplitContainer.setPaneZoomed(true);
+        }
+        applySplitState(new SplitPaneState(SplitLayoutPreset.SINGLE, Collections.singletonList(handles.get(idx)), 0), true);
+    }
+
     public void exitSplitMode() {
+        clearPaneZoomState();
         String activeHandle = mSplitState.getActiveSessionHandle();
         if (activeHandle == null) {
             TerminalSession current = getCurrentSession();

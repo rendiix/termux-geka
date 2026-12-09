@@ -95,6 +95,9 @@ public final class TerminalView extends View {
 
     final OverScroller mScroller;
     final TerminalFlingRunnable mFlingRunnable = new TerminalFlingRunnable(this);
+    private final Paint mProgressBarPaint = new Paint();
+    private float mLineSpacingMultiplier = 1.0f;
+    private boolean mFontLigaturesEnabled = true;
 
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
@@ -539,6 +542,44 @@ public final class TerminalView extends View {
         }
     }
 
+    private void drawOscProgressBar(Canvas canvas) {
+        if (mEmulator == null) return;
+        int state = mEmulator.getProgressState();
+        if (state == 0) return;
+        int width = getWidth();
+        if (width <= 0) return;
+
+        float barHeight = Math.max(4f, 2.5f * getResources().getDisplayMetrics().density);
+        int color;
+        switch (state) {
+            case 2: // error
+                color = 0xFFEF5350;
+                break;
+            case 4: // paused / warning
+                color = 0xFFFFB74D;
+                break;
+            case 1: // normal
+            case 3: // indeterminate
+            default:
+                color = 0xFF4FC3F7;
+                break;
+        }
+        mProgressBarPaint.setColor(color);
+        if (state == 3) {
+            float segWidth = width * 0.30f;
+            float phase = (SystemClock.uptimeMillis() % 1200L) / 1200f;
+            float left = -segWidth + (width + segWidth) * phase;
+            canvas.drawRect(Math.max(0f, left), 0f, Math.min((float) width, left + segWidth), barHeight, mProgressBarPaint);
+            postInvalidateOnAnimation();
+        } else {
+            int val = Math.max(0, Math.min(100, mEmulator.getProgressValue()));
+            float right = (state == 2 && val == 0) ? (float) width : (width * (val / 100f));
+            if (right > 0f) {
+                canvas.drawRect(0f, 0f, right, barHeight, mProgressBarPaint);
+            }
+        }
+    }
+
     private void drawEdgeEffects(Canvas canvas) {
         int width = getWidth();
         int height = getHeight();
@@ -900,14 +941,17 @@ public final class TerminalView extends View {
             oldRenderer.setGraphicsInvalidator(null);
         }
         if (oldRenderer == null) {
-            mRenderer = new TerminalRenderer(textSize, Typeface.MONOSPACE);
+            mRenderer = new TerminalRenderer(textSize, Typeface.MONOSPACE, null, null, null, null,
+                mLineSpacingMultiplier, mFontLigaturesEnabled);
         } else {
             mRenderer = new TerminalRenderer(textSize,
                 oldRenderer.mTypefaceRegular,
                 oldRenderer.mTypefaceBold,
                 oldRenderer.mTypefaceItalic,
                 oldRenderer.mTypefaceBoldItalic,
-                oldRenderer.mTypefaceThin);
+                oldRenderer.mTypefaceThin,
+                mLineSpacingMultiplier,
+                mFontLigaturesEnabled);
             mRenderer.transferGraphicsFrom(oldRenderer);
         }
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
@@ -936,10 +980,31 @@ public final class TerminalView extends View {
             oldRenderer.clearGraphicsDecoderState();
             oldRenderer.setGraphicsInvalidator(null);
         }
-        mRenderer = new TerminalRenderer(textSize, regular, bold, italic, boldItalic, thin);
+        mRenderer = new TerminalRenderer(textSize, regular, bold, italic, boldItalic, thin,
+            mLineSpacingMultiplier, mFontLigaturesEnabled);
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
         updateSize();
         invalidate();
+    }
+
+    public void setTypographyOptions(float lineSpacingMultiplier, boolean fontLigaturesEnabled) {
+        float clampedSpacing = (Float.isFinite(lineSpacingMultiplier) && lineSpacingMultiplier >= 1.0f)
+            ? Math.min(2.0f, lineSpacingMultiplier) : 1.0f;
+        if (Math.abs(clampedSpacing - mLineSpacingMultiplier) < 0.001f && fontLigaturesEnabled == mFontLigaturesEnabled) {
+            return;
+        }
+        mLineSpacingMultiplier = clampedSpacing;
+        mFontLigaturesEnabled = fontLigaturesEnabled;
+        TerminalRenderer oldRenderer = mRenderer;
+        if (oldRenderer != null) {
+            setTypefaces(
+                oldRenderer.mTypefaceRegular,
+                oldRenderer.mTypefaceBold,
+                oldRenderer.mTypefaceItalic,
+                oldRenderer.mTypefaceBoldItalic,
+                oldRenderer.mTypefaceThin
+            );
+        }
     }
 
     @Override
@@ -1051,7 +1116,7 @@ public final class TerminalView extends View {
         if (output == null) return;
         mEmulator.setCursorBlinkState(true);
         String code = KeyHandler.getCode(keyCode, keyMod,
-            mEmulator.isCursorKeysApplicationMode(), mEmulator.isKeypadApplicationMode());
+            mEmulator.isCursorKeysApplicationMode(), mEmulator.isKeypadApplicationMode(), mEmulator.getKittyKeyboardFlags());
         if (code == null) return;
         int n = Math.min(count, 64);
         if (n == 1) {
@@ -1078,6 +1143,38 @@ public final class TerminalView extends View {
                 invalidate();
             }
         }
+    }
+
+    public void setSearchMatches(@Nullable int[] packedTriples, int activeMatchIndex) {
+        if (mRenderer != null) {
+            mRenderer.setSearchMatches(packedTriples, activeMatchIndex);
+        }
+        invalidate();
+    }
+
+    public void scrollToRow(int absRow) {
+        if (mEmulator == null) return;
+        int targetTop = Math.min(0, Math.max(-mEmulator.getActiveTranscriptRows(), absRow - Math.max(1, mEmulator.mRows / 3)));
+        setTopRow(targetTop);
+        awakenCustomScrollbar();
+        if (isShown()) {
+            invalidate();
+        }
+    }
+
+    public boolean jumpToPrompt(int direction) {
+        if (mEmulator == null) return false;
+        int targetTopRow = mEmulator.jumpToPrompt(mTopRow, direction);
+        if (targetTopRow == Integer.MIN_VALUE) {
+            return false;
+        }
+        int clamped = Math.min(0, Math.max(-mEmulator.getActiveTranscriptRows(), targetTopRow));
+        setTopRow(clamped);
+        awakenCustomScrollbar();
+        if (isShown()) {
+            invalidate();
+        }
+        return true;
     }
 
     void onFlingStopped() {
@@ -1692,7 +1789,7 @@ public final class TerminalView extends View {
                     inputCodePoint(event.getDeviceId(), pendingAccent, controlDown, leftAltDown);
                 }
             }
-            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
+            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown, shiftDown);
         }
 
         if (mCombiningAccent != oldCombiningAccent) invalidate();
@@ -1701,6 +1798,10 @@ public final class TerminalView extends View {
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
+        inputCodePoint(eventSource, codePoint, controlDownFromEvent, leftAltDownFromEvent, false);
+    }
+
+    public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent, boolean shiftDownFromEvent) {
         if (!mInputEnabled) return;
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null) {
             mClient.logInfo(LOG_TAG, "inputCodePoint(eventSource=" + eventSource + ", codePoint=" + codePoint + ", controlDownFromEvent=" + controlDownFromEvent + ", leftAltDownFromEvent="
@@ -1719,8 +1820,20 @@ public final class TerminalView extends View {
 
         final boolean controlDown = controlDownFromEvent || (mClient != null && mClient.readControlKey());
         final boolean altDown = leftAltDownFromEvent || (mClient != null && mClient.readAltKey());
+        final boolean shiftDown = shiftDownFromEvent || (mClient != null && mClient.readShiftKey());
 
         if (mClient != null && mClient.onCodePoint(codePoint, controlDown, mTermSession)) return;
+
+        if (mEmulator != null) {
+            int kittyFlags = mEmulator.getKittyKeyboardFlags();
+            if (kittyFlags != 0) {
+                String kittySeq = KeyHandler.getKittyCodePoint(codePoint, controlDown, altDown, shiftDown, kittyFlags);
+                if (kittySeq != null) {
+                    mTermSession.write(kittySeq);
+                    return;
+                }
+            }
+        }
 
         if (controlDown) {
             if (codePoint >= 'a' && codePoint <= 'z') {
@@ -1782,7 +1895,7 @@ public final class TerminalView extends View {
         if (mTermSession == null) return false;
         TerminalEmulator term = mTermSession.getEmulator();
         if (term == null) return false;
-        String code = KeyHandler.getCode(keyCode, keyMod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode());
+        String code = KeyHandler.getCode(keyCode, keyMod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode(), term.getKittyKeyboardFlags());
         if (code == null) return false;
         mTermSession.write(code);
         return true;
@@ -2009,6 +2122,7 @@ public final class TerminalView extends View {
             renderTextSelection();
             drawCustomScrollbar(canvas);
             drawEdgeEffects(canvas);
+            drawOscProgressBar(canvas);
             updateTextBlinkerSchedule();
             updateRequestedFrameRateHint();
         }
@@ -2770,6 +2884,9 @@ public final class TerminalView extends View {
                 invalidate();
             }
         }
+        if (mEmulator != null && mInputEnabled) {
+            mEmulator.sendFocusEvent(gainFocus && hasWindowFocus());
+        }
     }
 
     @Override
@@ -2833,6 +2950,9 @@ public final class TerminalView extends View {
             if (mEmulator != null) {
                 mEmulator.setCursorBlinkState(true);
             }
+        }
+        if (mEmulator != null && mInputEnabled) {
+            mEmulator.sendFocusEvent(hasWindowFocus && hasFocus());
         }
     }
 

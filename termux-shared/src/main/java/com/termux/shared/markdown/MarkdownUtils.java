@@ -2,40 +2,14 @@ package com.termux.shared.markdown;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
 import android.text.Spanned;
-import android.text.style.AbsoluteSizeSpan;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.BulletSpan;
-import android.text.style.QuoteSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
-import android.text.util.Linkify;
-
-import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
-
-import com.google.common.base.Strings;
-import com.termux.shared.R;
-import com.termux.shared.theme.ThemeUtils;
-
-import org.commonmark.ext.gfm.strikethrough.Strikethrough;
-import org.commonmark.node.BlockQuote;
-import org.commonmark.node.Code;
-import org.commonmark.node.Emphasis;
-import org.commonmark.node.FencedCodeBlock;
-import org.commonmark.node.ListItem;
-import org.commonmark.node.StrongEmphasis;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import io.noties.markwon.AbstractMarkwonPlugin;
-import io.noties.markwon.Markwon;
-import io.noties.markwon.MarkwonSpansFactory;
-import io.noties.markwon.MarkwonVisitor;
-import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
-import io.noties.markwon.linkify.LinkifyPlugin;
 
 public class MarkdownUtils {
 
@@ -65,7 +39,7 @@ public class MarkdownUtils {
             backticksCountToUse = maxConsecutiveBackTicksCount + 1;
 
         // create a string with n backticks where n==backticksCountToUse
-        String backticksToUse = Strings.repeat(backtick, backticksCountToUse);
+        String backticksToUse = repeat(backtick, backticksCountToUse);
 
         if (codeBlock)
             return backticksToUse + "\n" + string + "\n" + backticksToUse;
@@ -132,76 +106,49 @@ public class MarkdownUtils {
     }
 
 
-    /** Check following for more info:
-     * https://github.com/noties/Markwon/tree/v4.6.2/app-sample
-     * https://noties.io/Markwon/docs/v4/recycler/
-     * https://github.com/noties/Markwon/blob/v4.6.2/app-sample/src/main/java/io/noties/markwon/app/readme/ReadMeActivity.kt
-     */
-    public static Markwon getRecyclerMarkwonBuilder(Context context) {
-        return Markwon.builder(context)
-            .usePlugin(LinkifyPlugin.create(Linkify.EMAIL_ADDRESSES | Linkify.WEB_URLS))
-            .usePlugin(new AbstractMarkwonPlugin() {
-                @Override
-                public void configureVisitor(@NonNull MarkwonVisitor.Builder builder) {
-                    builder.on(FencedCodeBlock.class, (visitor, fencedCodeBlock) -> {
-                        // we actually won't be applying code spans here, as our custom xml view will
-                        // draw background and apply mono typeface
-                        //
-                        // NB the `trim` operation on literal (as code will have a new line at the end)
-                        final CharSequence code = visitor.configuration()
-                            .syntaxHighlight()
-                            .highlight(fencedCodeBlock.getInfo(), fencedCodeBlock.getLiteral().trim());
-                        visitor.builder().append(code);
-                    });
-                }
-
-                @Override
-                public void configureSpansFactory(@NonNull MarkwonSpansFactory.Builder builder) {
-                    // Do not change color for night themes
-                    if (!ThemeUtils.isNightModeEnabled(context)) {
-                        builder
-                            // set color for inline code
-                            .setFactory(Code.class, (configuration, props) -> new Object[]{
-                                new BackgroundColorSpan(ContextCompat.getColor(context, R.color.background_markdown_code_inline)),
-                            });
-                    }
-                }
-            })
-            .build();
+    private static String repeat(String str, int count) {
+        if (count <= 0 || str == null || str.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(str.length() * count);
+        for (int i = 0; i < count; i++) {
+            sb.append(str);
+        }
+        return sb.toString();
     }
 
-    /** Check following for more info:
-     * https://github.com/noties/Markwon/tree/v4.6.2/app-sample
-     * https://github.com/noties/Markwon/blob/v4.6.2/app-sample/src/main/java/io/noties/markwon/app/samples/notification/NotificationSample.java
-     */
-    public static Markwon getSpannedMarkwonBuilder(Context context) {
-        return Markwon.builder(context)
-                .usePlugin(StrikethroughPlugin.create())
-                .usePlugin(new AbstractMarkwonPlugin() {
-                    @Override
-                    public void configureSpansFactory(@NonNull MarkwonSpansFactory.Builder builder) {
-                        builder
-                            .setFactory(Emphasis.class, (configuration, props) -> new StyleSpan(Typeface.ITALIC))
-                            .setFactory(StrongEmphasis.class, (configuration, props) -> new StyleSpan(Typeface.BOLD))
-                            .setFactory(BlockQuote.class, (configuration, props) -> new QuoteSpan())
-                            .setFactory(Strikethrough.class, (configuration, props) -> new StrikethroughSpan())
-                            // NB! notification does not handle background color
-                            .setFactory(Code.class, (configuration, props) -> new Object[]{
-                                new BackgroundColorSpan(ContextCompat.getColor(context, R.color.background_markdown_code_inline)),
-                                new TypefaceSpan("monospace"),
-                                new AbsoluteSizeSpan(48)
-                            })
-                            // NB! both ordered and bullet list items
-                            .setFactory(ListItem.class, (configuration, props) -> new BulletSpan());
-                    }
-                })
-                .build();
-    }
+    private static final Pattern INLINE_MARKDOWN_PATTERN = Pattern.compile(
+        "(`+)([^`]+?)\\1|\\*\\*([^*]+?)\\*\\*|~~([^~]+?)~~|\\*([^*\\n]+?)\\*"
+    );
 
     public static Spanned getSpannedMarkdownText(Context context, String string) {
         if (context == null || string == null) return null;
-        final Markwon markwon = getSpannedMarkwonBuilder(context);
-        return markwon.toMarkdown(string);
+
+        SpannableStringBuilder builder = new SpannableStringBuilder();
+        Matcher matcher = INLINE_MARKDOWN_PATTERN.matcher(string);
+        int lastEnd = 0;
+        while (matcher.find()) {
+            if (matcher.start() > lastEnd) {
+                builder.append(string, lastEnd, matcher.start());
+            }
+            int spanStart = builder.length();
+            if (matcher.group(2) != null) {
+                builder.append(matcher.group(2));
+                builder.setSpan(new TypefaceSpan("monospace"), spanStart, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(3) != null) {
+                builder.append(matcher.group(3));
+                builder.setSpan(new StyleSpan(Typeface.BOLD), spanStart, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(4) != null) {
+                builder.append(matcher.group(4));
+                builder.setSpan(new StrikethroughSpan(), spanStart, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (matcher.group(5) != null) {
+                builder.append(matcher.group(5));
+                builder.setSpan(new StyleSpan(Typeface.ITALIC), spanStart, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            lastEnd = matcher.end();
+        }
+        if (lastEnd < string.length()) {
+            builder.append(string, lastEnd, string.length());
+        }
+        return builder;
     }
 
 }

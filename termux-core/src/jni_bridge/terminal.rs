@@ -16,6 +16,7 @@ use super::{
 use crate::selection::{
     expand_selection, find_link_or_path_at, get_hyperlink_at, get_screen_line_raw,
     get_screen_line_text, get_selected_text, get_transcript_tail_text, get_transcript_text,
+    search_transcript,
 };
 use crate::session::NativeSession;
 use crate::snapshot::{write_viewport_snapshot, write_viewport_snapshot_if_changed_no_expire};
@@ -903,6 +904,50 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_expandSelection(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_searchTranscript(
+    mut env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    query: JString,
+    case_sensitive: jboolean,
+    use_regex: jboolean,
+    max_matches: jint,
+) -> jintArray {
+    jni_catch(std::ptr::null_mut(), || {
+        let Some(q) = jstring_opt(&mut env, &query) else {
+            return std::ptr::null_mut();
+        };
+        if q.is_empty() || max_matches <= 0 {
+            return std::ptr::null_mut();
+        }
+        let matches = if let Some(s) = session_get(handle) {
+            let eng = s.engine.lock();
+            search_transcript(
+                &eng,
+                &q,
+                case_sensitive != 0,
+                use_regex != 0,
+                max_matches.min(10_000) as usize,
+            )
+        } else {
+            Vec::new()
+        };
+        if matches.is_empty() {
+            return std::ptr::null_mut();
+        }
+        let Ok(arr) = env.new_int_array(matches.len() as i32) else {
+            let _ = env.exception_clear();
+            return std::ptr::null_mut();
+        };
+        if env.set_int_array_region(&arr, 0, &matches).is_err() {
+            let _ = env.exception_clear();
+            return std::ptr::null_mut();
+        }
+        arr.into_raw()
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_NativeTerminal_detectLinkOrPathAt(
     mut env: JNIEnv,
     _cls: JClass,
@@ -1050,8 +1095,12 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             blink_changed,
             has_exit,
             exit_code,
+            progress_state,
+            progress_value,
             title_opt,
             clip_opt,
+            osc7_opt,
+            notif_opt,
         ) = {
             use std::sync::atomic::Ordering;
 
@@ -1074,13 +1123,18 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
                 Some(code) => (1, code),
                 None => (0, 0),
             };
+            let progress_state = ev.progress_state as i32;
+            let progress_value = ev.progress_value as i32;
             let title_opt = ev.title.take();
             let clip_opt = ev.clipboard_text.take();
+            let osc7_opt = ev.osc7_cwd.take();
+            let notif_opt = ev.notification.take();
             s.flags.wakeup_in_flight.store(false, Ordering::SeqCst);
             (
                 state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7],
                 scroll_counter, dirty, bells, colors_dirty, blink_changed, has_exit, exit_code,
-                title_opt, clip_opt,
+                progress_state, progress_value,
+                title_opt, clip_opt, osc7_opt, notif_opt,
             )
         };
 
@@ -1101,6 +1155,8 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
                 hist_rows,
                 top_row,
                 scroll_counter,
+                progress_state,
+                progress_value,
             ];
             let arr_len = match env.get_array_length(&out_stats) {
                 Ok(l) => l.max(0) as usize,
@@ -1115,7 +1171,7 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             }
         }
 
-        if title_opt.is_none() && clip_opt.is_none() {
+        if title_opt.is_none() && clip_opt.is_none() && osc7_opt.is_none() && notif_opt.is_none() {
             return std::ptr::null_mut();
         }
 
@@ -1123,11 +1179,21 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
             let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        let Ok(arr) = env.new_object_array(2, str_cls, JObject::null()) else {
+        let Ok(arr) = env.new_object_array(5, str_cls, JObject::null()) else {
             let _ = env.exception_clear();
             return std::ptr::null_mut();
         };
-        for (idx, maybe_text) in [(0, title_opt), (1, clip_opt)] {
+        let (notif_title_opt, notif_body_opt) = match notif_opt {
+            Some((t, b)) => (Some(t), Some(b)),
+            None => (None, None),
+        };
+        for (idx, maybe_text) in [
+            (0, title_opt),
+            (1, clip_opt),
+            (2, osc7_opt),
+            (3, notif_title_opt),
+            (4, notif_body_opt),
+        ] {
             if let Some(text) = maybe_text {
                 match env.new_string(text) {
                     Ok(js) => {
@@ -1144,4 +1210,29 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_pollEvents(
         }
         arr.into_raw()
     })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_jumpToPrompt(
+    _env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    current_top_row: jint,
+    direction: jint,
+) -> jint {
+    with_engine(handle, i32::MIN, false, |eng| {
+        eng.jump_to_prompt(current_top_row, direction).unwrap_or(i32::MIN)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setBoldAsBright(
+    _env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    enabled: jboolean,
+) {
+    with_engine(handle, (), false, |eng| {
+        eng.set_bold_as_bright(enabled != 0);
+    });
 }

@@ -36,6 +36,11 @@ pub struct PendingEvents {
     pub title: Option<String>,
     pub current_title: String,
     pub clipboard_text: Option<String>,
+    pub osc7_cwd: Option<String>,
+    pub current_osc7_cwd: String,
+    pub progress_state: u8,
+    pub progress_value: u8,
+    pub notification: Option<(String, String)>,
     pub pty_writes: Vec<u8>,
     pub cursor_blinking: Option<bool>,
     pub exit_status: Option<i32>,
@@ -107,6 +112,61 @@ impl TermuxEventProxy {
 
     pub fn set_cursor_blinking(&self, blinking: bool) {
         self.events.lock().cursor_blinking = Some(blinking);
+    }
+
+    pub fn set_osc7_cwd(&self, mut cwd: String) {
+        if cwd.len() > MAX_TITLE_BYTES {
+            let end = floor_char_boundary(&cwd, MAX_TITLE_BYTES);
+            cwd.truncate(end);
+        }
+        let changed = {
+            let mut ev = self.events.lock();
+            if ev.current_osc7_cwd == cwd {
+                false
+            } else {
+                ev.current_osc7_cwd.clone_from(&cwd);
+                ev.osc7_cwd = Some(cwd);
+                true
+            }
+        };
+        if changed {
+            self.flags.metadata_dirty.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn set_progress(&self, state: u8, value: u8) {
+        let clamped_state = state.min(4);
+        let clamped_val = if clamped_state == 0 { 0 } else { value.min(100) };
+        let changed = {
+            let mut ev = self.events.lock();
+            if ev.progress_state == clamped_state && ev.progress_value == clamped_val {
+                false
+            } else {
+                ev.progress_state = clamped_state;
+                ev.progress_value = clamped_val;
+                true
+            }
+        };
+        if changed {
+            self.flags.metadata_dirty.store(true, Ordering::Release);
+            self.flags.screen_dirty.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn push_notification(&self, mut title: String, mut body: String) {
+        if title.len() > 256 {
+            let end = floor_char_boundary(&title, 256);
+            title.truncate(end);
+        }
+        if body.len() > 1024 {
+            let end = floor_char_boundary(&body, 1024);
+            body.truncate(end);
+        }
+        if title.is_empty() && body.is_empty() {
+            return;
+        }
+        self.events.lock().notification = Some((title, body));
+        self.flags.urgent_dirty.store(true, Ordering::Release);
     }
 }
 

@@ -1,8 +1,13 @@
 package com.termux.app.terminal;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
@@ -18,6 +23,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.R;
 import com.termux.shared.interact.ShareUtils;
+import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.app.TermuxActivity;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
@@ -47,7 +53,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     private final TermuxActivity mActivity;
 
-    private static final int MAX_SESSIONS = 8;
+    private static final int MAX_SESSIONS = 16;
+
+    public static int getMaxSessions() {
+        return MAX_SESSIONS;
+    }
 
     private SoundPool mBellSoundPool;
 
@@ -318,8 +328,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (terminalView == null || terminalView.mEmulator == null || !terminalView.isInputEnabled()) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
-        if (text != null)
+        if (text != null) {
             terminalView.mEmulator.paste(text);
+        } else {
+            TermuxClipboardImageHelper.pasteClipboardImageAsync(mActivity, terminalView.mEmulator);
+        }
     }
 
     @Override
@@ -337,6 +350,56 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 // Ignore the bell character.
                 break;
         }
+    }
+
+    private static final String SHELL_NOTIFICATION_CHANNEL_ID = "termux_shell_notifications";
+    private final AtomicInteger mShellNotificationId = new AtomicInteger(7000);
+    private boolean mShellNotificationChannelCreated = false;
+
+    @Override
+    public void onTerminalNotification(@NonNull TerminalSession session, @NonNull String title, @NonNull String message) {
+        String resolvedTitle = title.isEmpty() ? mActivity.getString(R.string.application_name) : title;
+        String resolvedBody = message.isEmpty() ? resolvedTitle : message;
+        if (mActivity.isVisible() && session == mActivity.getCurrentSession()) {
+            String toastMsg = title.isEmpty() ? resolvedBody : (resolvedTitle + ": " + resolvedBody);
+            mActivity.showToast(toastMsg, false);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            mActivity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (mActivity.isVisible()) {
+                String toastMsg = title.isEmpty() ? resolvedBody : (resolvedTitle + ": " + resolvedBody);
+                mActivity.showToast(toastMsg, false);
+            }
+            return;
+        }
+        NotificationManager nm = NotificationUtils.getNotificationManager(mActivity);
+        if (nm == null) return;
+        if (!mShellNotificationChannelCreated) {
+            NotificationUtils.setupNotificationChannel(
+                mActivity,
+                SHELL_NOTIFICATION_CHANNEL_ID,
+                "Terminal Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            mShellNotificationChannelCreated = true;
+        }
+        Intent contentIntent = new Intent(mActivity, TermuxActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+            mActivity,
+            0,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        Notification notification = new Notification.Builder(mActivity, SHELL_NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_service_notification)
+            .setContentTitle(resolvedTitle)
+            .setContentText(resolvedBody)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build();
+        nm.notify(mShellNotificationId.getAndIncrement(), notification);
     }
 
     @Override
@@ -399,6 +462,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     @Override
     public Integer getTerminalCursorStyle() {
         return mActivity.getProperties().getTerminalCursorStyle();
+    }
+
+    @Override
+    public boolean isTerminalBoldAsBrightEnabled() {
+        return mActivity.getPreferences() == null || mActivity.getPreferences().isTerminalBoldAsBrightEnabled();
     }
 
 

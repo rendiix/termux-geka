@@ -30,6 +30,13 @@ public interface TerminalSessionClient {
         onTerminalCursorStateChange(state);
     }
 
+    default void onTerminalNotification(@NonNull TerminalSession session, @NonNull String title, @NonNull String message) {
+    }
+
+    default boolean isTerminalBoldAsBrightEnabled() {
+        return true;
+    }
+
     void setTerminalShellPid(@NonNull TerminalSession session, int pid);
 
 

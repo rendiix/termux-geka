@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import com.termux.BuildConfig
 import com.termux.R
 import com.termux.app.models.UserAction
+import com.termux.app.settings.TermuxConfigBackupManager
 import com.termux.app.ui.settings.SettingsViewModel
 import com.termux.app.ui.settings.TermuxExpressiveSettingsScreen
 import com.termux.app.ui.settings.TermuxSettingsNavigationCallbacks
@@ -36,6 +38,8 @@ import com.termux.shared.termux.TermuxConstants
 import com.termux.shared.termux.TermuxUtils
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.ui.ExpressiveToastHost
+import com.termux.shared.ui.TermuxToastBus
+import com.termux.shared.ui.ToastTone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +51,71 @@ class SettingsActivity : ComponentActivity() {
     private val isLaunchingReport = AtomicBoolean(false)
     private lateinit var settingsViewModel: SettingsViewModel
     private var hasResumedOnce = false
+
+    private val backupCreateLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        TermuxConfigBackupManager.exportBackup(this@SettingsActivity, out)
+                    } ?: throw IllegalStateException("Cannot write selected destination")
+                }
+            }
+            result.fold(
+                onSuccess = { stats ->
+                    TermuxToastBus.show(
+                        getString(R.string.backup_export_success, stats.filesCount, stats.prefsCount),
+                        false,
+                        ToastTone.INFO
+                    )
+                },
+                onFailure = { err ->
+                    Logger.logStackTraceWithMessage("SettingsActivity", "Backup export failed", err)
+                    TermuxToastBus.show(
+                        getString(R.string.backup_failed, err.localizedMessage ?: "error"),
+                        true,
+                        ToastTone.ERROR
+                    )
+                }
+            )
+        }
+    }
+
+    private val backupRestoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        TermuxConfigBackupManager.importBackup(this@SettingsActivity, input)
+                    } ?: throw IllegalStateException("Cannot read selected backup archive")
+                }
+            }
+            result.fold(
+                onSuccess = { stats ->
+                    settingsViewModel.reloadAsync()
+                    TermuxToastBus.show(
+                        getString(R.string.backup_import_success, stats.filesCount, stats.prefsCount),
+                        false,
+                        ToastTone.INFO
+                    )
+                },
+                onFailure = { err ->
+                    Logger.logStackTraceWithMessage("SettingsActivity", "Backup restore failed", err)
+                    TermuxToastBus.show(
+                        getString(R.string.backup_failed, err.localizedMessage ?: "error"),
+                        true,
+                        ToastTone.ERROR
+                    )
+                }
+            )
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,9 +156,14 @@ class SettingsActivity : ComponentActivity() {
                         onNavigateBack = { finish() },
                         onOpenStyling = { startActivity(Intent(this@SettingsActivity, TermuxStylingActivity::class.java)) },
                         onOpenExtraKeysEditor = { startActivity(Intent(this@SettingsActivity, ExtraKeysEditorActivity::class.java)) },
+                        onBackupConfig = {
+                            backupCreateLauncher.launch(TermuxConfigBackupManager.suggestedBackupFileName())
+                        },
+                        onRestoreConfig = {
+                            backupRestoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                        },
                         onOpenHelp = { startActivity(Intent(this@SettingsActivity, HelpActivity::class.java)) },
                         onOpenAbout = { openAbout() },
-                        onOpenDonate = { openDonate() },
                         onOpenReport = { openReport() }
                     )
                 )
@@ -133,7 +207,7 @@ class SettingsActivity : ComponentActivity() {
                         append("- **Rust Core (`termux-core`)**: `alacritty_terminal` (Apache-2.0) and permissive Rust crates (MIT / Apache-2.0 / 0BSD / Zlib / Unlicense / Unicode-3.0)\n")
                         append("- **Bundled Font**: JetBrains Mono (SIL OFL 1.1, `assets/fonts/OFL.txt`) patched with Nerd Fonts (MIT License)\n")
                         append("- **Built-in Color Schemes**: `termux-styling` (GPLv3) and upstream theme authors (MIT / Apache-2.0)\n")
-                        append("- **Android / Kotlin Libraries**: AndroidX, Jetpack Compose, Material 3, Kotlin Coroutines, Guava, Markwon, Commons IO, HiddenApiBypass (Apache-2.0); `desugar_jdk_libs` (GPLv2 with Classpath Exception); see `THIRD_PARTY_LICENSES.md` for full list.\n\n")
+                        append("- **Android / Kotlin Libraries**: AndroidX, Jetpack Compose, Material 3, Kotlin Coroutines, HiddenApiBypass (Apache-2.0); `desugar_jdk_libs` (GPLv2 with Classpath Exception); see `THIRD_PARTY_LICENSES.md` for full list.\n\n")
                         append(TermuxUtils.getAppInfoMarkdownString(this@SettingsActivity, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGES))
                         append("\n\n").append(AndroidUtils.getDeviceInfoMarkdownString(this@SettingsActivity, true))
                         append("\n\n").append(TermuxUtils.getImportantLinksMarkdownString(this@SettingsActivity))
@@ -159,10 +233,6 @@ class SettingsActivity : ComponentActivity() {
                 isLaunchingReport.set(false)
             }
         }
-    }
-
-    private fun openDonate() {
-        ShareUtils.openUrl(this, TermuxConstants.TERMUX_DONATE_URL)
     }
 
     private fun openReport() {

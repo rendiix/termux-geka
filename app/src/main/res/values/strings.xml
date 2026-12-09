@@ -181,7 +181,13 @@
     <!-- Terminal Context Sheet & Floating Pills -->
     <string name="terminal_context_select_url">URLs</string>
     <string name="terminal_context_transcript">Transcript</string>
+    <string name="terminal_context_find">Find</string>
     <string name="terminal_context_reset">Reset</string>
+    <string name="terminal_search_hint">Find in terminal</string>
+    <string name="terminal_search_prev">Previous match</string>
+    <string name="terminal_search_next">Next match</string>
+    <string name="terminal_pane_unzoom">Unzoom</string>
+    <string name="terminal_clipboard_image_pasted">Pasted image path</string>
     <string name="terminal_context_section_text_autofill">Text &amp; Autofill</string>
     <string name="terminal_context_share_selected">Share Selected Text</string>
     <string name="terminal_context_autofill_username">Autofill Username</string>
@@ -264,7 +270,6 @@
     <string name="settings_system_report_title">System Report</string>
     <string name="settings_about_title">About Termux</string>
     <string name="settings_about_version">Version %1$s</string>
-    <string name="settings_donate_title">Donate &amp; Community</string>
 
     <string name="settings_section_appearance_cursor">Display &amp; Cursor</string>
     <string name="settings_section_terminal_behavior">Terminal Behavior</string>
@@ -475,6 +480,10 @@
     <string name="styling_error_search">Failed to search themes: %1$s</string>
     <string name="styling_error_reset_color">Failed to reset color theme: %1$s</string>
     <string name="styling_error_reset_font">Failed to reset font: %1$s</string>
+    <string name="styling_import_color_cd">Import color scheme (.properties)</string>
+    <string name="styling_import_font_cd">Import font (.ttf / .otf)</string>
+    <string name="styling_import_color_success">Imported custom color scheme</string>
+    <string name="styling_import_font_success">Imported custom font</string>
 
     <!-- Extra Keys Editor -->
     <string name="extra_keys_settings_title">Extra Keys Editor</string>
@@ -675,5 +684,26 @@
 
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donate</string>
+
+    <!-- Typography & Backup -->
+    <string name="settings_bold_as_bright">Bold Text as Bright Color</string>
+    <string name="settings_bold_as_bright_desc">Render ANSI bold text using bright colors 8–15</string>
+    <string name="settings_font_ligatures">Font Ligatures</string>
+    <string name="settings_font_ligatures_desc">Combine programming operator glyphs such as -&gt; and !==</string>
+    <string name="settings_line_spacing">Line Spacing</string>
+    <string name="opt_line_spacing_100">1.0x (Default)</string>
+    <string name="opt_line_spacing_110">1.1x</string>
+    <string name="opt_line_spacing_120">1.2x</string>
+    <string name="opt_line_spacing_130">1.3x</string>
+    <string name="settings_section_backup_restore">Backup &amp; Restore</string>
+    <string name="settings_backup_config">Backup Configuration</string>
+    <string name="settings_backup_config_desc">Export properties, theme, font, and preferences to ZIP</string>
+    <string name="settings_restore_config">Restore Configuration</string>
+    <string name="settings_restore_config_desc">Import configuration from a saved ZIP backup</string>
+    <string name="backup_export_success">Backup saved (%1$d files, %2$d prefs)</string>
+    <string name="backup_import_success">Restored %1$d files and %2$d settings</string>
+    <string name="backup_failed">Backup operation failed: %1$s</string>
+    <string name="help_offline_subtitle">Offline Reference &amp; Shortcuts</string>
+    <string name="help_open_wiki">Open Termux Wiki</string>
 
 </resources>

@@ -118,7 +118,9 @@ pub(super) fn read_engine_state(eng: &TerminalEngine) -> [i32; 8] {
         | ((eng.is_app_keypad() as i32) << 5)
         | ((eng.is_bracketed_paste() as i32) << 6)
         | ((eng.auto_scroll_disabled as i32) << 7)
-        | ((eng.is_cursor_enabled() as i32) << 8);
+        | ((eng.is_cursor_enabled() as i32) << 8)
+        | ((eng.is_focus_reporting() as i32) << 9)
+        | (((eng.kitty_keyboard_flags() & 0x1F) as i32) << 10);
     [
         eng.cols as i32,
         eng.rows as i32,

@@ -14,17 +14,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.Subject
+import androidx.compose.material.icons.automirrored.filled.ViewQuilt
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AdsClick
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditAttributes
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatLineSpacing
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PanToolAlt
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.Terminal
@@ -44,7 +49,6 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -97,15 +101,15 @@ internal fun MainSettingsContent(
             )
             SettingsRowDivider()
             SettingsItemRow(
-                icon = Icons.Default.GridView,
+                icon = Icons.Default.Dialpad,
                 title = stringResource(R.string.settings_extra_keys_title),
                 onClick = navigation.onOpenExtraKeysEditor
             )
             SettingsRowDivider()
             SettingsItemRow(
-                icon = Icons.Default.GridView,
+                icon = Icons.AutoMirrored.Filled.ViewQuilt,
                 title = stringResource(R.string.settings_split_pane_title),
-                onClick = { onNavigateRoute(SettingsRoute.EXTRA_KEYS_SPLIT_PANE) }
+                onClick = { onNavigateRoute(SettingsRoute.SPLIT_PANE) }
             )
             SettingsRowDivider()
             SettingsItemRow(
@@ -118,6 +122,25 @@ internal fun MainSettingsContent(
                 icon = Icons.Default.BugReport,
                 title = stringResource(R.string.settings_diagnostics_title),
                 onClick = { onNavigateRoute(SettingsRoute.DIAGNOSTICS) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_backup_restore))
+        SettingsGroupCard {
+            SettingsItemRow(
+                icon = Icons.Default.SaveAlt,
+                title = stringResource(R.string.settings_backup_config),
+                subtitle = stringResource(R.string.settings_backup_config_desc),
+                onClick = navigation.onBackupConfig
+            )
+            SettingsRowDivider()
+            SettingsItemRow(
+                icon = Icons.Default.Download,
+                title = stringResource(R.string.settings_restore_config),
+                subtitle = stringResource(R.string.settings_restore_config_desc),
+                onClick = navigation.onRestoreConfig
             )
         }
 
@@ -142,12 +165,6 @@ internal fun MainSettingsContent(
                 title = stringResource(R.string.settings_about_title),
                 subtitle = stringResource(R.string.settings_about_version, appVersion),
                 onClick = navigation.onOpenAbout
-            )
-            SettingsRowDivider()
-            SettingsItemRow(
-                icon = Icons.Default.VolunteerActivism,
-                title = stringResource(R.string.settings_donate_title),
-                onClick = navigation.onOpenDonate
             )
         }
 
@@ -237,6 +254,29 @@ internal fun TermuxAppearanceSettingsContent(
                 title = stringResource(R.string.settings_open_url_on_tap),
                 checked = props.onClickUrlOpen,
                 onCheckedChange = callbacks.onToggleOnClickUrlOpen
+            )
+            SettingsRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Default.FormatBold,
+                title = stringResource(R.string.settings_bold_as_bright),
+                subtitle = stringResource(R.string.settings_bold_as_bright_desc),
+                checked = corePrefs.boldAsBright,
+                onCheckedChange = callbacks.onToggleBoldAsBright
+            )
+            SettingsRowDivider()
+            SettingsSwitchRow(
+                icon = Icons.Default.Code,
+                title = stringResource(R.string.settings_font_ligatures),
+                subtitle = stringResource(R.string.settings_font_ligatures_desc),
+                checked = corePrefs.fontLigatures,
+                onCheckedChange = callbacks.onToggleFontLigatures
+            )
+            SettingsRowDivider()
+            SettingsItemRow(
+                icon = Icons.Default.FormatLineSpacing,
+                title = stringResource(R.string.settings_line_spacing),
+                subtitle = lineSpacingLabel(corePrefs.lineSpacingPercent),
+                onClick = { onPickTarget(AppearancePickerTarget.LINE_SPACING) }
             )
         }
 

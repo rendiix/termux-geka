@@ -105,7 +105,6 @@ class ComposeUiInteractionTest {
                     onOpenStyling = {},
                     onOpenHelp = { helpClicked = true },
                     onOpenAbout = { aboutClicked = true },
-                    onOpenDonate = {},
                     onOpenReport = {}
                 )
             }
@@ -269,7 +268,6 @@ class ComposeUiInteractionTest {
                     onNavigateBack = {},
                     onOpenStyling = {},
                     onOpenAbout = {},
-                    onOpenDonate = {},
                     onOpenReport = {}
                 )
             }

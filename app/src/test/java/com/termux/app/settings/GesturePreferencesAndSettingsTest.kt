@@ -147,7 +147,6 @@ class GesturePreferencesAndSettingsTest {
                     onNavigateBack = {},
                     onOpenStyling = {},
                     onOpenAbout = {},
-                    onOpenDonate = {},
                     onOpenReport = {},
                     gesturePrefs = TermuxGesturePreferencesState(),
                     onSelectDoubleTapAction = { selectedDoubleTap = it },

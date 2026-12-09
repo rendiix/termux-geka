@@ -81,6 +81,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         fun createSession(request: CreateOrEnsureRequest): SessionInfo? = null
         fun ensureSession(request: CreateOrEnsureRequest): SessionInfo? =
             createSession(request)
+        fun getLastCreateFailureReason(): String? = null
         fun writeDirect(
             handle: String,
             data: ByteArray,
@@ -534,7 +535,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         val req = parseCreateOrEnsureRequest(query, body, requireName = false, output = output) ?: return
         val created = bridge.createSession(req)
         if (created == null) {
-            PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Failed to create session (limit reached or activity inactive)\n")
+            val reason = bridge.getLastCreateFailureReason() ?: "Failed to create session (limit reached or activity inactive)"
+            PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "$reason\n")
             return
         }
         PaneIpcHttpCodec.writeResponse(output, 200, "text/plain; charset=utf-8", "${created.index}\t${created.handle}\n")
@@ -544,7 +546,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         val req = parseCreateOrEnsureRequest(query, body, requireName = true, output = output) ?: return
         val ensured = bridge.ensureSession(req)
         if (ensured == null) {
-            PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Failed to ensure session (limit reached or activity inactive)\n")
+            val reason = bridge.getLastCreateFailureReason() ?: "Failed to ensure session (limit reached or activity inactive)"
+            PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "$reason\n")
             return
         }
         PaneIpcHttpCodec.writeResponse(output, 200, "text/plain; charset=utf-8", "${ensured.index}\t${ensured.handle}\n")

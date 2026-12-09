@@ -61,7 +61,6 @@ class LocalizationAndConciseUiTest {
                     onNavigateBack = {},
                     onOpenStyling = {},
                     onOpenAbout = {},
-                    onOpenDonate = {},
                     onOpenReport = {}
                 )
             }

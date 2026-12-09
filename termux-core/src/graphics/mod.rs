@@ -788,6 +788,10 @@ mod tests {
                 StreamAction::QuerySixelGraphics { item, action, value } => {
                     xtsm.push((item, action, value))
                 }
+                StreamAction::Osc7Cwd(_)
+                | StreamAction::Osc9ProgressOrNotify(_)
+                | StreamAction::Osc133Marker(_)
+                | StreamAction::Osc777Notify(_) => {}
             });
         }
         let mut expected = b"abc".to_vec();

@@ -19,7 +19,7 @@ internal enum class SettingsRoute {
     MAIN,
     APPEARANCE_TERMINAL,
     KEYBOARD_INPUT,
-    EXTRA_KEYS_SPLIT_PANE,
+    SPLIT_PANE,
     GESTURES,
     DIAGNOSTICS
 }
@@ -36,7 +36,8 @@ internal enum class AppearancePickerTarget {
     CURSOR_BLINK_RATE,
     NIGHT_MODE,
     BELL_BEHAVIOUR,
-    TRANSCRIPT_ROWS
+    TRANSCRIPT_ROWS,
+    LINE_SPACING
 }
 
 internal enum class KeyboardPickerTarget {
@@ -379,6 +380,22 @@ internal fun transcriptRowsLabel(rows: Int): String = when (rows) {
     25000 -> stringResource(R.string.opt_rows_25000)
     50000 -> stringResource(R.string.opt_rows_50000)
     else -> stringResource(R.string.opt_rows_custom, rows)
+}
+
+@Composable
+internal fun lineSpacingOptions(): List<SettingsPickerOption<Int>> = listOf(
+    SettingsPickerOption(100, stringResource(R.string.opt_line_spacing_100)),
+    SettingsPickerOption(110, stringResource(R.string.opt_line_spacing_110)),
+    SettingsPickerOption(120, stringResource(R.string.opt_line_spacing_120)),
+    SettingsPickerOption(130, stringResource(R.string.opt_line_spacing_130))
+)
+
+@Composable
+internal fun lineSpacingLabel(percent: Int): String = when (percent) {
+    110 -> stringResource(R.string.opt_line_spacing_110)
+    120 -> stringResource(R.string.opt_line_spacing_120)
+    130 -> stringResource(R.string.opt_line_spacing_130)
+    else -> stringResource(R.string.opt_line_spacing_100)
 }
 
 @Composable

@@ -359,17 +359,29 @@ private fun SessionItemRow(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Session Title
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                textDecoration = if (!isRunning) TextDecoration.LineThrough else TextDecoration.None,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            // Session Title & optional OSC 7 CWD
+            androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    textDecoration = if (!isRunning) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.cwd.isNotEmpty()) {
+                    Text(
+                        text = item.cwd,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             // Split pane badge (P1..P4) when visible in split mode
             if (item.splitPaneNumber > 0) {

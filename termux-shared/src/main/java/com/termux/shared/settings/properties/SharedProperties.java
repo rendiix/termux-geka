@@ -5,9 +5,6 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.common.collect.BiMap;
-import com.google.common.collect.ImmutableBiMap;
-import com.google.common.primitives.Primitives;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.file.filesystem.FileType;
 import com.termux.shared.logger.Logger;
@@ -16,9 +13,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 
@@ -67,18 +67,20 @@ public class SharedProperties {
     private final Object mLock = new Object();
 
     /** Defines the bidirectional map for boolean values and their internal values  */
-    public static final ImmutableBiMap<String, Boolean> MAP_GENERIC_BOOLEAN =
-        new ImmutableBiMap.Builder<String, Boolean>()
-            .put("true", true)
-            .put("false", false)
-            .build();
-
+    public static final Map<String, Boolean> MAP_GENERIC_BOOLEAN;
     /** Defines the bidirectional map for inverted boolean values and their internal values  */
-    public static final ImmutableBiMap<String, Boolean> MAP_GENERIC_INVERTED_BOOLEAN =
-        new ImmutableBiMap.Builder<String, Boolean>()
-            .put("true", false)
-            .put("false", true)
-            .build();
+    public static final Map<String, Boolean> MAP_GENERIC_INVERTED_BOOLEAN;
+    static {
+        Map<String, Boolean> generic = new LinkedHashMap<>();
+        generic.put("true", true);
+        generic.put("false", false);
+        MAP_GENERIC_BOOLEAN = Collections.unmodifiableMap(generic);
+
+        Map<String, Boolean> inverted = new LinkedHashMap<>();
+        inverted.put("true", false);
+        inverted.put("false", true);
+        MAP_GENERIC_INVERTED_BOOLEAN = Collections.unmodifiableMap(inverted);
+    }
 
     private static final String LOG_TAG = "SharedProperties";
 
@@ -412,7 +414,7 @@ public class SharedProperties {
         boolean put = false;
         if (value != null) {
             Class<?> clazz = value.getClass();
-            if (clazz.isPrimitive() || Primitives.isWrapperType(clazz) || value instanceof String) {
+            if (clazz.isPrimitive() || isWrapperType(clazz) || value instanceof String) {
                 put = true;
             }
         } else {
@@ -539,12 +541,30 @@ public class SharedProperties {
      * @return Returns the value for the {@code inputValue} key from the map if it exists. Otherwise
      * returns default value.
      */
-    public static Object getDefaultIfNotInMap(String key, @NonNull BiMap<?, ?> map, Object inputValue, Object defaultOutputValue, boolean logErrorOnInvalidValue, String logTag) {
+    private static boolean isWrapperType(Class<?> clazz) {
+        return clazz == Boolean.class ||
+            clazz == Byte.class ||
+            clazz == Character.class ||
+            clazz == Double.class ||
+            clazz == Float.class ||
+            clazz == Integer.class ||
+            clazz == Long.class ||
+            clazz == Short.class ||
+            clazz == Void.class;
+    }
+
+    public static Object getDefaultIfNotInMap(String key, @NonNull Map<?, ?> map, Object inputValue, Object defaultOutputValue, boolean logErrorOnInvalidValue, String logTag) {
         Object outputValue = map.get(inputValue);
         if (outputValue == null) {
-            Object defaultInputValue = map.inverse().get(defaultOutputValue);
+            Object defaultInputValue = null;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (Objects.equals(entry.getValue(), defaultOutputValue)) {
+                    defaultInputValue = entry.getKey();
+                    break;
+                }
+            }
             if (defaultInputValue == null)
-                Logger.logError(LOG_TAG, "The default output value \"" + defaultOutputValue + "\" for the key \"" + key + "\" does not exist as a value in the BiMap passed to getDefaultIfNotInMap(): " + map.values());
+                Logger.logError(LOG_TAG, "The default output value \"" + defaultOutputValue + "\" for the key \"" + key + "\" does not exist as a value in the map passed to getDefaultIfNotInMap(): " + map.values());
 
             if (logErrorOnInvalidValue && inputValue != null) {
                 if (key != null)

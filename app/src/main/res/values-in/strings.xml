@@ -180,7 +180,13 @@
     <!-- Terminal Context Sheet & Floating Pills -->
     <string name="terminal_context_select_url">Pilih URL</string>
     <string name="terminal_context_transcript">Transkrip</string>
+    <string name="terminal_context_find">Cari</string>
     <string name="terminal_context_reset">Setel Ulang</string>
+    <string name="terminal_search_hint">Cari di terminal</string>
+    <string name="terminal_search_prev">Hasil sebelumnya</string>
+    <string name="terminal_search_next">Hasil berikutnya</string>
+    <string name="terminal_pane_unzoom">Kembalikan Grid</string>
+    <string name="terminal_clipboard_image_pasted">Path gambar ditempel</string>
     <string name="terminal_context_section_text_autofill">Teks &amp; Isi Otomatis</string>
     <string name="terminal_context_share_selected">Bagikan Teks Terpilih</string>
     <string name="terminal_context_autofill_username">Isi Otomatis Nama Pengguna</string>
@@ -263,7 +269,6 @@
     <string name="settings_system_report_title">Laporan Sistem</string>
     <string name="settings_about_title">Tentang Termux</string>
     <string name="settings_about_version">Versi %1$s</string>
-    <string name="settings_donate_title">Donasi &amp; Komunitas</string>
 
     <string name="settings_section_appearance_cursor">Tampilan &amp; Kursor</string>
     <string name="settings_section_terminal_behavior">Perilaku Terminal</string>
@@ -474,6 +479,10 @@
     <string name="styling_error_search">Gagal mencari tema: %1$s</string>
     <string name="styling_error_reset_color">Gagal menyetel ulang warna: %1$s</string>
     <string name="styling_error_reset_font">Gagal menyetel ulang font: %1$s</string>
+    <string name="styling_import_color_cd">Impor skema warna (.properties)</string>
+    <string name="styling_import_font_cd">Impor font (.ttf / .otf)</string>
+    <string name="styling_import_color_success">Skema warna khusus berhasil diimpor</string>
+    <string name="styling_import_font_success">Font khusus berhasil diimpor</string>
 
     <!-- Extra Keys Editor -->
     <string name="extra_keys_settings_title">Editor Extra Keys</string>
@@ -674,5 +683,26 @@
 
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donasi</string>
+
+    <!-- Typography & Backup -->
+    <string name="settings_bold_as_bright">Teks Tebal Lebih Terang</string>
+    <string name="settings_bold_as_bright_desc">Render teks ANSI tebal memakai palet warna terang 8–15</string>
+    <string name="settings_font_ligatures">Ligatur Font</string>
+    <string name="settings_font_ligatures_desc">Gabungkan glif operator kode seperti -&gt; dan !==</string>
+    <string name="settings_line_spacing">Jarak Baris</string>
+    <string name="opt_line_spacing_100">1.0x (Bawaan)</string>
+    <string name="opt_line_spacing_110">1.1x</string>
+    <string name="opt_line_spacing_120">1.2x</string>
+    <string name="opt_line_spacing_130">1.3x</string>
+    <string name="settings_section_backup_restore">Cadangkan &amp; Pulihkan</string>
+    <string name="settings_backup_config">Cadangkan Konfigurasi</string>
+    <string name="settings_backup_config_desc">Ekspor properti, tema, font, dan preferensi ke ZIP</string>
+    <string name="settings_restore_config">Pulihkan Konfigurasi</string>
+    <string name="settings_restore_config_desc">Impor konfigurasi dari berkas cadangan ZIP</string>
+    <string name="backup_export_success">Cadangan tersimpan (%1$d berkas, %2$d pref)</string>
+    <string name="backup_import_success">%1$d berkas dan %2$d pengaturan dipulihkan</string>
+    <string name="backup_failed">Operasi cadangan gagal: %1$s</string>
+    <string name="help_offline_subtitle">Panduan Luring &amp; Pintasan</string>
+    <string name="help_open_wiki">Buka Wiki Termux</string>
 
 </resources>

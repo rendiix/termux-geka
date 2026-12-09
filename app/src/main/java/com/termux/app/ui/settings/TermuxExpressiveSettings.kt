@@ -40,7 +40,7 @@ fun TermuxExpressiveSettingsScreen(
     initialRouteName: String? = null
 ) {
     val startRoute = remember(initialRouteName) {
-        if (initialRouteName == "split_pane") SettingsRoute.EXTRA_KEYS_SPLIT_PANE else SettingsRoute.MAIN
+        if (initialRouteName == "split_pane") SettingsRoute.SPLIT_PANE else SettingsRoute.MAIN
     }
     var currentRoute by rememberSaveable(initialRouteName) { mutableStateOf(startRoute) }
     var showLogLevelDialog by remember { mutableStateOf(false) }
@@ -63,7 +63,7 @@ fun TermuxExpressiveSettingsScreen(
                         SettingsRoute.MAIN -> stringResource(R.string.settings_title)
                         SettingsRoute.APPEARANCE_TERMINAL -> stringResource(R.string.settings_appearance_title)
                         SettingsRoute.KEYBOARD_INPUT -> stringResource(R.string.settings_keyboard_title)
-                        SettingsRoute.EXTRA_KEYS_SPLIT_PANE -> stringResource(R.string.settings_split_pane_title)
+                        SettingsRoute.SPLIT_PANE -> stringResource(R.string.settings_split_pane_title)
                         SettingsRoute.GESTURES -> stringResource(R.string.settings_gestures_title)
                         SettingsRoute.DIAGNOSTICS -> stringResource(R.string.settings_diagnostics_title)
                     }
@@ -120,7 +120,7 @@ fun TermuxExpressiveSettingsScreen(
                 onPickTarget = { activeKeyboardTarget = it },
                 modifier = contentModifier
             )
-            SettingsRoute.EXTRA_KEYS_SPLIT_PANE -> TermuxSplitPaneSettingsContent(
+            SettingsRoute.SPLIT_PANE -> TermuxSplitPaneSettingsContent(
                 splitPanePrefs = uiState.splitPanePrefs,
                 callbacks = callbacks.splitPane,
                 onPickTarget = { activeSplitPaneTarget = it },
@@ -299,6 +299,16 @@ private fun SettingsPickerDialogs(
                     onDismissAppearanceTarget()
                 }
             )
+            AppearancePickerTarget.LINE_SPACING -> SettingsOptionPickerDialog(
+                title = stringResource(R.string.settings_line_spacing),
+                options = lineSpacingOptions(),
+                selectedValue = corePrefs.lineSpacingPercent,
+                onDismiss = onDismissAppearanceTarget,
+                onSelect = {
+                    callbacks.core.onSelectLineSpacingPercent(it)
+                    onDismissAppearanceTarget()
+                }
+            )
         }
     }
 
@@ -440,7 +450,6 @@ fun TermuxExpressiveSettingsScreen(
     onOpenExtraKeysEditor: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onOpenAbout: () -> Unit,
-    onOpenDonate: () -> Unit,
     onOpenReport: () -> Unit,
     modifier: Modifier = Modifier,
     corePrefs: TermuxCorePreferencesState = TermuxCorePreferencesState(),
@@ -565,7 +574,6 @@ fun TermuxExpressiveSettingsScreen(
                 onOpenExtraKeysEditor = onOpenExtraKeysEditor,
                 onOpenHelp = onOpenHelp,
                 onOpenAbout = onOpenAbout,
-                onOpenDonate = onOpenDonate,
                 onOpenReport = onOpenReport
             )
         ),

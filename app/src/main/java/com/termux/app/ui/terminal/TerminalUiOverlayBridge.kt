@@ -91,6 +91,13 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
 
     private var activeDialog by mutableStateOf<OverlayDialog?>(null)
 
+    private var searchVisible by mutableStateOf(false)
+    private var searchQuery by mutableStateOf("")
+    private var searchCaseSensitive by mutableStateOf(false)
+    private var searchRegex by mutableStateOf(false)
+    private var searchMatches by mutableStateOf(IntArray(0))
+    private var activeMatchIndex by mutableStateOf(-1)
+
     private fun openUrlSafely(target: String) {
         if (target.startsWith("file://", ignoreCase = true)) {
             ShareUtils.copyTextToClipboard(activity, target, activity.getString(R.string.terminal_link_file_copied))
@@ -116,6 +123,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         return selectionPillState.visible
             || linkPillState != null
             || showContextSheet
+            || searchVisible
             || activeDialog != null
             || TermuxToastBus.currentToast.value != null
     }
@@ -163,6 +171,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     SelectionPillHost()
                     LinkPillHost()
+                    SearchBarHost()
                     ContextSheetHost()
                     ExpressiveToastHost()
                 }
@@ -282,7 +291,39 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                 if (sheetSession != null) {
                     showKillProcessDialog(sheetSession)
                 }
+            },
+            onFindInTerminal = {
+                closeContextSheet()
+                showSearchBar()
             }
+        )
+    }
+
+    @Composable
+    private fun SearchBarHost() {
+        val matchCount = searchMatches.size / 3
+        TerminalSearchBar(
+            visible = searchVisible,
+            query = searchQuery,
+            matchCount = matchCount,
+            activeMatchIndex = activeMatchIndex,
+            caseSensitive = searchCaseSensitive,
+            useRegex = searchRegex,
+            onQueryChange = { q ->
+                searchQuery = q
+                executeSearch()
+            },
+            onToggleCaseSensitive = {
+                searchCaseSensitive = !searchCaseSensitive
+                executeSearch()
+            },
+            onToggleRegex = {
+                searchRegex = !searchRegex
+                executeSearch()
+            },
+            onPrevMatch = { stepSearchMatch(-1) },
+            onNextMatch = { stepSearchMatch(1) },
+            onDismiss = { dismissSearchBar() }
         )
     }
 
@@ -652,12 +693,69 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         }
     }
 
+    fun showSearchBar() {
+        runOnMain {
+            dismissLinkTargetPillInternal()
+            searchVisible = true
+            if (searchQuery.isNotEmpty()) {
+                executeSearch()
+            }
+            syncOverlayVisibility()
+        }
+    }
+
+    fun dismissSearchBar() {
+        runOnMain {
+            if (!searchVisible && searchMatches.isEmpty()) return@runOnMain
+            searchVisible = false
+            searchMatches = IntArray(0)
+            activeMatchIndex = -1
+            activity.terminalView?.apply {
+                setSearchMatches(null, -1)
+                requestFocus()
+            }
+            syncOverlayVisibility()
+        }
+    }
+
+    private fun executeSearch() {
+        val tv = activity.terminalView ?: return
+        val emulator = tv.mEmulator ?: return
+        if (searchQuery.isEmpty()) {
+            searchMatches = IntArray(0)
+            activeMatchIndex = -1
+            tv.setSearchMatches(null, -1)
+            return
+        }
+        val matches = emulator.searchTranscript(searchQuery, searchCaseSensitive, searchRegex, 2000)
+        searchMatches = matches
+        val count = matches.size / 3
+        activeMatchIndex = if (count > 0) count - 1 else -1
+        tv.setSearchMatches(matches, activeMatchIndex)
+        if (activeMatchIndex >= 0) {
+            tv.scrollToRow(matches[activeMatchIndex * 3])
+        }
+    }
+
+    private fun stepSearchMatch(delta: Int) {
+        val count = searchMatches.size / 3
+        if (count <= 0) return
+        val next = ((activeMatchIndex + delta) % count + count) % count
+        activeMatchIndex = next
+        val tv = activity.terminalView ?: return
+        tv.setSearchMatches(searchMatches, next)
+        tv.scrollToRow(searchMatches[next * 3])
+    }
+
     fun dismissTransientPopups() {
         runOnMain {
             selectionPillState = selectionPillState.copy(visible = false, hiddenForDrag = false)
             dismissLinkTargetPillInternal()
             if (showContextSheet) {
                 closeContextSheet()
+            }
+            if (searchVisible) {
+                dismissSearchBar()
             }
             val currentDialog = activeDialog
             if (currentDialog !is OverlayDialog.BootstrapProgress && currentDialog !is OverlayDialog.BootstrapError) {
@@ -680,6 +778,9 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             dismissLinkTargetPillInternal()
             selectionPillState = SelectionPillUiState()
             showContextSheet = false
+            searchVisible = false
+            searchMatches = IntArray(0)
+            activeMatchIndex = -1
             capturedSelectedTextForSheet = null
             capturedSessionForSheet = null
             activeDialog = null

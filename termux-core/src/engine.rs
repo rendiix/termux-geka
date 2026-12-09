@@ -43,7 +43,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 pub const FLAG_BLINK: Flags = Flags::from_bits_retain(0x8000);
 /// Sentinel underline color value marking rapid blink (SGR 6).
 /// `vte` SGR 58 only ever parses `Color::Spec` or `Color::Indexed`, never `NamedColor::Cursor`.
-const RAPID_BLINK_SENTINEL: Color = Color::Named(ansi::NamedColor::Cursor);
+pub(crate) const RAPID_BLINK_SENTINEL: Color = Color::Named(ansi::NamedColor::Cursor);
 
 #[inline]
 pub fn is_cell_rapid_blink(cell: &alacritty_terminal::term::cell::Cell) -> bool {
@@ -133,6 +133,9 @@ pub struct EngineState {
     foreground: bool,
     pub(crate) combining_meta: Vec<(u32, u32, u32)>,
     pub(crate) combining_cps: Vec<u32>,
+    pub(crate) underline_colors: Vec<(u32, u32)>,
+    pub prompt_markers: std::collections::VecDeque<i64>,
+    pub bold_as_bright: bool,
     pub visible_placements_scratch: Vec<i32>,
     pub graphics: GraphicsStore,
 }
@@ -175,6 +178,7 @@ impl TerminalEngine {
         let config = Config {
             scrolling_history: transcript_rows,
             osc52: Osc52::OnlyCopy,
+            kitty_keyboard: true,
             default_cursor_style: CursorStyle {
                 shape: default_cursor_shape,
                 blinking: false,
@@ -221,6 +225,9 @@ impl TerminalEngine {
                 foreground: true,
                 combining_meta: Vec::new(),
                 combining_cps: Vec::new(),
+                underline_colors: Vec::new(),
+                prompt_markers: std::collections::VecDeque::new(),
+                bold_as_bright: true,
                 visible_placements_scratch: Vec::new(),
                 graphics: GraphicsStore::new(),
             },
@@ -366,6 +373,30 @@ impl TerminalEngine {
                     .events
                     .lock()
                     .push_pty_write(reply.as_bytes());
+            }
+            StreamAction::Osc7Cwd(data) => {
+                if let Some(path) = parse_osc7_cwd_path(&data) {
+                    state.event_proxy.set_osc7_cwd(path);
+                }
+            }
+            StreamAction::Osc9ProgressOrNotify(data) => {
+                handle_osc9_payload(&state.event_proxy, &data);
+            }
+            StreamAction::Osc133Marker(data) => {
+                if data.first() == Some(&b'A') && !state.term.mode().contains(TermMode::ALT_SCREEN) {
+                    let abs_row = state
+                        .primary_scroll_total
+                        .saturating_add(state.term.grid().cursor.point.line.0 as i64);
+                    if state.prompt_markers.back().copied() != Some(abs_row) {
+                        if state.prompt_markers.len() >= 512 {
+                            state.prompt_markers.pop_front();
+                        }
+                        state.prompt_markers.push_back(abs_row);
+                    }
+                }
+            }
+            StreamAction::Osc777Notify(data) => {
+                handle_osc777_payload(&state.event_proxy, &data);
             }
         });
         changed
@@ -828,14 +859,30 @@ impl EngineState {
         self.update_shared_sync_active(parser_sync_pending);
         self.scroll_counter = 0;
         self.primary_scroll_total = 0;
+        self.prompt_markers.clear();
         self.graphics.clear_all();
         self.scroll_region_top = 0;
         self.scroll_region_bottom = self.rows;
         {
             let mut ev = self.event_proxy.events.lock();
+            let mut meta_changed = false;
             if !ev.current_title.is_empty() {
                 ev.current_title.clear();
                 ev.title = Some(String::new());
+                meta_changed = true;
+            }
+            if !ev.current_osc7_cwd.is_empty() {
+                ev.current_osc7_cwd.clear();
+                ev.osc7_cwd = Some(String::new());
+                meta_changed = true;
+            }
+            if ev.progress_state != 0 || ev.progress_value != 0 {
+                ev.progress_state = 0;
+                ev.progress_value = 0;
+                meta_changed = true;
+            }
+            ev.notification = None;
+            if meta_changed {
                 self.event_proxy
                     .flags
                     .metadata_dirty
@@ -861,6 +908,8 @@ impl EngineState {
             self.visible_placements_scratch.shrink_to(0);
             self.combining_cps.clear();
             self.combining_cps.shrink_to(0);
+            self.underline_colors.clear();
+            self.underline_colors.shrink_to(0);
             if self.sync_buffer.is_empty() && self.sync_buffer.capacity() > 0 {
                 self.sync_buffer.shrink_to(0);
             }
@@ -955,6 +1004,65 @@ impl EngineState {
 
     pub fn is_bracketed_paste(&self) -> bool {
         self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    pub fn is_focus_reporting(&self) -> bool {
+        self.term.mode().contains(TermMode::FOCUS_IN_OUT)
+    }
+
+    pub fn kitty_keyboard_flags(&self) -> u32 {
+        let m = self.term.mode();
+        let mut bits = 0u32;
+        if m.contains(TermMode::DISAMBIGUATE_ESC_CODES) {
+            bits |= 1 << 0;
+        }
+        if m.contains(TermMode::REPORT_EVENT_TYPES) {
+            bits |= 1 << 1;
+        }
+        if m.contains(TermMode::REPORT_ALTERNATE_KEYS) {
+            bits |= 1 << 2;
+        }
+        if m.contains(TermMode::REPORT_ALL_KEYS_AS_ESC) {
+            bits |= 1 << 3;
+        }
+        if m.contains(TermMode::REPORT_ASSOCIATED_TEXT) {
+            bits |= 1 << 4;
+        }
+        bits
+    }
+
+    pub fn set_bold_as_bright(&mut self, enabled: bool) {
+        if self.bold_as_bright != enabled {
+            self.bold_as_bright = enabled;
+            self.bump_snapshot_version();
+        }
+    }
+
+    pub fn jump_to_prompt(&self, current_top_row: i32, direction: i32) -> Option<i32> {
+        if self.is_alt_screen() || direction == 0 || self.prompt_markers.is_empty() {
+            return None;
+        }
+        let max_hist = self.term.grid().history_size() as i64;
+        let min_valid_abs = self.primary_scroll_total.saturating_sub(max_hist);
+        let max_valid_abs = self
+            .primary_scroll_total
+            .saturating_add(self.rows.saturating_sub(1) as i64);
+        let current_abs = self.primary_scroll_total.saturating_add(current_top_row.min(0) as i64);
+
+        let target_abs = if direction < 0 {
+            self.prompt_markers
+                .iter()
+                .copied()
+                .rfind(|&row| row >= min_valid_abs && row < current_abs)
+        } else {
+            self.prompt_markers
+                .iter()
+                .copied()
+                .find(|&row| row > current_abs && row <= max_valid_abs)
+        }?;
+
+        let rel = (target_abs - self.primary_scroll_total).clamp(-max_hist, 0) as i32;
+        Some(rel)
     }
 
     pub fn sync_update_remaining_ms(&self) -> Option<u32> {
@@ -1526,7 +1634,9 @@ impl<'a> Handler for TermHandler<'a> {
             Attr::BlinkFast => {
                 let template = &mut self.engine.term.grid_mut().cursor.template;
                 template.flags.insert(FLAG_BLINK);
-                template.set_underline_color(Some(RAPID_BLINK_SENTINEL));
+                if template.underline_color().is_none() {
+                    template.set_underline_color(Some(RAPID_BLINK_SENTINEL));
+                }
             },
             Attr::CancelBlink => {
                 let template = &mut self.engine.term.grid_mut().cursor.template;
@@ -1707,6 +1817,78 @@ impl<'a> Handler for TermHandler<'a> {
     fn text_area_size_chars(&mut self) {
         self.engine.term.text_area_size_chars();
     }
+}
+
+fn decode_percent_bytes(raw: &[u8]) -> Option<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            let h1 = (raw[i + 1] as char).to_digit(16);
+            let h2 = (raw[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push(((a << 4) | b) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(raw[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn parse_osc7_cwd_path(data: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(data).ok()?.trim();
+    let after_scheme = s.strip_prefix("file://").or_else(|| s.strip_prefix("FILE://"))?;
+    let slash_idx = after_scheme.find('/')?;
+    let raw_path = &after_scheme[slash_idx..];
+    let decoded = decode_percent_bytes(raw_path.as_bytes())?;
+    if decoded.starts_with('/') && !decoded.contains('\0') {
+        Some(decoded)
+    } else {
+        None
+    }
+}
+
+fn handle_osc9_payload(proxy: &TermuxEventProxy, data: &[u8]) {
+    if let Some(rest) = data.strip_prefix(b"4;") {
+        let Ok(s) = std::str::from_utf8(rest) else {
+            return;
+        };
+        let mut parts = s.split(';');
+        let Some(state_str) = parts.next() else {
+            return;
+        };
+        let Ok(state) = state_str.trim().parse::<u8>() else {
+            return;
+        };
+        let value = parts
+            .next()
+            .and_then(|v| v.trim().parse::<u8>().ok())
+            .unwrap_or(0);
+        proxy.set_progress(state, value);
+    } else if !data.is_empty() {
+        if let Ok(msg) = std::str::from_utf8(data) {
+            let trimmed = msg.trim();
+            if !trimmed.is_empty() {
+                proxy.push_notification(String::new(), trimmed.to_string());
+            }
+        }
+    }
+}
+
+fn handle_osc777_payload(proxy: &TermuxEventProxy, data: &[u8]) {
+    let Ok(s) = std::str::from_utf8(data) else {
+        return;
+    };
+    let Some(rest) = s.strip_prefix("notify;") else {
+        return;
+    };
+    let mut parts = rest.splitn(2, ';');
+    let title = parts.next().unwrap_or("").trim().to_string();
+    let body = parts.next().unwrap_or("").trim().to_string();
+    proxy.push_notification(title, body);
 }
 
 #[cfg(test)]
@@ -2199,5 +2381,105 @@ pub(crate) mod tests {
         let payload = b"\x1b[\x1b_Ga=t,f=32,s=1,v=1,i=1;AAAA\x1b\\Hello\x1b]9;msg\x1b_Ga=t,f=32,s=1,v=1,i=2;BBBB\x1b\\World";
         engine.process_bytes(payload);
         assert_eq!(get_screen_line_text(&engine, 0), "HelloWorld");
+    }
+
+    #[test]
+    fn test_focus_reporting_and_kitty_keyboard_modes() {
+        let mut engine = make_test_engine(40, 5);
+        assert!(!engine.is_focus_reporting());
+        assert_eq!(engine.kitty_keyboard_flags(), 0);
+
+        engine.process_bytes(b"\x1b[?1004h");
+        assert!(engine.is_focus_reporting());
+        engine.process_bytes(b"\x1b[?1004l");
+        assert!(!engine.is_focus_reporting());
+
+        engine.process_bytes(b"\x1b[>1u");
+        assert_eq!(engine.kitty_keyboard_flags() & 1, 1);
+        engine.process_bytes(b"\x1b[<u");
+        assert_eq!(engine.kitty_keyboard_flags(), 0);
+    }
+
+    #[test]
+    fn test_osc7_cwd_percent_decode() {
+        let mut engine = make_test_engine(40, 5);
+        engine.process_bytes(b"\x1b]7;file://localhost/data/my%20dir/sub%2B1\x07");
+        assert_eq!(
+            engine.event_proxy.events.lock().osc7_cwd.as_deref(),
+            Some("/data/my dir/sub+1")
+        );
+
+        // Identical OSC 7 sequence is deduplicated
+        let _ = engine.event_proxy.events.lock().osc7_cwd.take();
+        engine.process_bytes(b"\x1b]7;file://localhost/data/my%20dir/sub%2B1\x1b\\");
+        assert!(engine.event_proxy.events.lock().osc7_cwd.is_none());
+    }
+
+    #[test]
+    fn test_osc9_4_progress_and_notifications() {
+        let mut engine = make_test_engine(40, 5);
+        engine.process_bytes(b"\x1b]9;4;1;65\x07");
+        {
+            let ev = engine.event_proxy.events.lock();
+            assert_eq!(ev.progress_state, 1);
+            assert_eq!(ev.progress_value, 65);
+        }
+
+        engine.process_bytes(b"\x1b]9;4;0\x1b\\");
+        {
+            let ev = engine.event_proxy.events.lock();
+            assert_eq!(ev.progress_state, 0);
+            assert_eq!(ev.progress_value, 0);
+        }
+
+        engine.process_bytes(b"\x1b]9;Build finished\x07");
+        assert_eq!(
+            engine.event_proxy.events.lock().notification.take(),
+            Some((String::new(), "Build finished".to_string()))
+        );
+
+        engine.process_bytes(b"\x1b]777;notify;Cargo;Compiled ok\x1b\\");
+        assert_eq!(
+            engine.event_proxy.events.lock().notification.take(),
+            Some(("Cargo".to_string(), "Compiled ok".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_osc133_prompt_markers_and_jump() {
+        let mut engine = make_test_engine(20, 4);
+        engine.process_bytes(b"\x1b]133;A\x07$ cmd1\r\n");
+        for _ in 0..8 {
+            engine.process_bytes(b"output line\r\n");
+        }
+        engine.process_bytes(b"\x1b]133;A\x07$ cmd2\r\n");
+        for _ in 0..8 {
+            engine.process_bytes(b"more output\r\n");
+        }
+        engine.process_bytes(b"\x1b]133;A\x07$ cmd3");
+
+        let up1 = engine.jump_to_prompt(0, -1).expect("up1");
+        assert!(up1 < 0);
+        let up2 = engine.jump_to_prompt(up1, -1).expect("up2");
+        assert!(up2 < up1);
+        let down1 = engine.jump_to_prompt(up2, 1).expect("down1");
+        assert_eq!(down1, up1);
+    }
+
+    #[test]
+    fn test_bold_as_bright_toggle() {
+        let mut engine = make_test_engine(10, 2);
+        engine.process_bytes(b"\x1b[1;31mX\x1b[0m");
+        let mut buf = vec![0u8; 4096];
+        let n1 = crate::snapshot::write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert!(n1 >= 76);
+        let fg_bright = u32::from_ne_bytes(buf[(16 + 2) * 4..(16 + 2) * 4 + 4].try_into().unwrap());
+
+        engine.set_bold_as_bright(false);
+        let n2 = crate::snapshot::write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert!(n2 >= 76);
+        let fg_normal = u32::from_ne_bytes(buf[(16 + 2) * 4..(16 + 2) * 4 + 4].try_into().unwrap());
+        assert_eq!(fg_bright, engine.merged_palette[9]);
+        assert_eq!(fg_normal, engine.merged_palette[1]);
     }
 }

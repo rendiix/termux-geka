@@ -680,6 +680,13 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
             return true;
         } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
+            e.isCtrlPressed() && e.isShiftPressed() && !e.isAltPressed() &&
+            (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            TerminalView terminalView = mActivity.getTerminalView();
+            if (terminalView != null && terminalView.jumpToPrompt(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)) {
+                return true;
+            }
+        } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
             e.isCtrlPressed() && e.isAltPressed()) {
             // Get the unmodified code point:
             int unicodeChar = e.getUnicodeChar(0);
@@ -706,6 +713,30 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 showUrlSelection();
             } else if (unicodeChar == 'v') {
                 doPaste();
+            } else if (unicodeChar == 'f' /* find */) {
+                if (bridge != null) bridge.showSearchBar();
+            } else if (unicodeChar == 'z' /* zoom pane */) {
+                mActivity.togglePaneZoom(mActivity.getActiveSplitSlotIndex());
+            } else if (unicodeChar == 'h' /* horizontal split or cycle */) {
+                if (mActivity.isSplitModeActive()) {
+                    mActivity.cycleSplitPane(true);
+                } else if (currentSession != null && currentSession.mHandle != null) {
+                    mActivity.applySplitLayout(currentSession.mHandle, com.termux.app.terminal.split.SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0);
+                }
+            } else if (unicodeChar == 's' /* vertical split or cycle */) {
+                if (mActivity.isSplitModeActive()) {
+                    mActivity.cycleSplitPane(true);
+                } else if (currentSession != null && currentSession.mHandle != null) {
+                    mActivity.applySplitLayout(currentSession.mHandle, com.termux.app.terminal.split.SplitLayoutPreset.SPLIT_2_VERTICAL, 0);
+                }
+            } else if (unicodeChar == 'w' /* close active split pane */) {
+                if (mActivity.isSplitModeActive()) {
+                    mActivity.closeSplitPane(mActivity.getActiveSplitSlotIndex());
+                }
+            } else if (unicodeChar == ']' || keyCode == KeyEvent.KEYCODE_TAB) {
+                mActivity.cycleSplitPane(true);
+            } else if (unicodeChar == '[') {
+                mActivity.cycleSplitPane(false);
             } else if (unicodeChar == '+' || e.getUnicodeChar(KeyEvent.META_SHIFT_ON) == '+') {
                 // We also check for the shifted char here since shift may be required to produce '+',
                 // see https://github.com/termux/termux-api/issues/2
@@ -1308,8 +1339,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
-        if (text != null)
+        if (text != null) {
             session.getEmulator().paste(text);
+        } else {
+            TermuxClipboardImageHelper.pasteClipboardImageAsync(mActivity, session.getEmulator());
+        }
     }
 
 }

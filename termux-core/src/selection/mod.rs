@@ -6,10 +6,12 @@ use crate::engine::TerminalEngine;
 
 mod gutter;
 mod links;
+mod search;
 
 use gutter::{classify_gutter_row, detect_editor_gutter, GutterCandidate, GutterInfo, GutterRowKind};
 use links::is_broken_url_continuation;
 pub use links::{expand_selection, find_link_or_path_at, get_hyperlink_at};
+pub use search::search_transcript;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectedTarget {

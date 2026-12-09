@@ -14,6 +14,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.DragEvent
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -74,6 +75,9 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private var paletteFgColor: Int = Color.WHITE
     private var paletteAccentColor: Int = Color.CYAN
     private var hasAppliedPalette: Boolean = false
+    private var isZoomedSingle: Boolean = false
+    private var unzoomPill: TextView? = null
+    private val unzoomPillDrawable = GradientDrawable()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val showInterpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
@@ -163,6 +167,71 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     }
 
     fun getCurrentPreset(): SplitLayoutPreset = currentPreset
+
+    fun setPaneZoomed(zoomed: Boolean) {
+        if (isZoomedSingle == zoomed) return
+        isZoomedSingle = zoomed
+        val pill = unzoomPill
+        if (currentPreset == SplitLayoutPreset.SINGLE) {
+            if (zoomed) {
+                val targetPill = ensureUnzoomPill()
+                if (targetPill.parent !== this) {
+                    (targetPill.parent as? ViewGroup)?.removeView(targetPill)
+                    addView(
+                        targetPill,
+                        LayoutParams(
+                            LayoutParams.WRAP_CONTENT,
+                            LayoutParams.WRAP_CONTENT,
+                            Gravity.TOP or Gravity.END
+                        ).apply {
+                            val margin = (10f * density).toInt()
+                            setMargins(margin, margin, margin, margin)
+                        }
+                    )
+                }
+                targetPill.visibility = View.VISIBLE
+                applyUnzoomPillPalette()
+            } else {
+                pill?.visibility = View.GONE
+            }
+        } else {
+            pill?.visibility = View.GONE
+        }
+    }
+
+    private fun ensureUnzoomPill(): TextView {
+        unzoomPill?.let { return it }
+        return TextView(context).apply {
+            text = context.getString(R.string.terminal_pane_unzoom)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = unzoomPillDrawable
+            elevation = 6f * density
+            setPadding(
+                (10f * density).toInt(),
+                (5f * density).toInt(),
+                (10f * density).toInt(),
+                (5f * density).toInt()
+            )
+            setOnClickListener {
+                listener?.onPaneMaximizeRequested(0)
+            }
+        }.also {
+            unzoomPill = it
+            applyUnzoomPillPalette()
+        }
+    }
+
+    private fun applyUnzoomPillPalette() {
+        val pill = unzoomPill ?: return
+        unzoomPillDrawable.apply {
+            cornerRadius = 14f * density
+            setColor(ColorUtils.setAlphaComponent(paletteBgColor, 228))
+            setStroke(maxOf(1, (1.2f * density).toInt()), paletteAccentColor)
+        }
+        pill.setTextColor(paletteFgColor)
+    }
 
     fun getActiveSlotIndex(): Int = activeSlotIndex
 
@@ -404,6 +473,23 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 singleView,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             )
+            if (isZoomedSingle) {
+                val pill = ensureUnzoomPill()
+                (pill.parent as? ViewGroup)?.removeView(pill)
+                addView(
+                    pill,
+                    LayoutParams(
+                        LayoutParams.WRAP_CONTENT,
+                        LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP or Gravity.END
+                    ).apply {
+                        val margin = (10f * density).toInt()
+                        setMargins(margin, margin, margin, margin)
+                    }
+                )
+                pill.visibility = View.VISIBLE
+                applyUnzoomPillPalette()
+            }
             return
         }
 
@@ -432,6 +518,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private fun applyPaletteToPanes() {
         val dividerColor = ColorUtils.setAlphaComponent(paletteFgColor, 42)
         splitGridLayout?.setDividerColor(dividerColor) ?: updateDividersRecursive(this, dividerColor)
+        applyUnzoomPillPalette()
         for (host in paneHosts) {
             host.applyPalette(paletteBgColor, paletteFgColor, paletteAccentColor)
         }
@@ -444,19 +531,65 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
         private var gridPreset: SplitLayoutPreset = SplitLayoutPreset.SINGLE
         private var paneCount: Int = 0
+        private var primaryRatio: Float = 0.5f
+        private var secondaryRatio: Float = 0.5f
+        private var normalDividerColor: Int = ColorUtils.setAlphaComponent(paletteFgColor, 36)
+        private var pendingDividerIdx: Int = -1
+        private var draggingDividerIdx: Int = -1
+        private var dragDownX: Float = 0f
+        private var dragDownY: Float = 0f
+        private var dragMoved: Boolean = false
+        private var lastDividerTapIdx: Int = -1
+        private var lastDividerTapUptimeMs: Long = 0L
+        private val dividerHitRadiusPx = (14f * density).toInt()
         private val dividers = Array(3) {
             View(context).apply {
                 tag = TAG_DIVIDER
-                setBackgroundColor(ColorUtils.setAlphaComponent(paletteFgColor, 36))
+                setBackgroundColor(normalDividerColor)
             }
         }
         private val paneRects = Array(MAX_PANES) { Rect() }
         private val divRects = Array(3) { Rect() }
         private var dividerCount: Int = 0
 
+        private fun resetRatiosForPreset(preset: SplitLayoutPreset) {
+            when (preset) {
+                SplitLayoutPreset.SPLIT_2_TOP_BIG,
+                SplitLayoutPreset.SPLIT_2_LEFT_BIG -> {
+                    primaryRatio = 0.65f
+                    secondaryRatio = 0.5f
+                }
+                SplitLayoutPreset.SPLIT_3_TOP_WIDE,
+                SplitLayoutPreset.SPLIT_3_LEFT_WIDE -> {
+                    primaryRatio = 0.55f
+                    secondaryRatio = 0.5f
+                }
+                SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE,
+                SplitLayoutPreset.SPLIT_3_RIGHT_WIDE -> {
+                    primaryRatio = 0.45f
+                    secondaryRatio = 0.5f
+                }
+                SplitLayoutPreset.SPLIT_3_ROWS,
+                SplitLayoutPreset.SPLIT_3_COLS -> {
+                    primaryRatio = 1f / 3f
+                    secondaryRatio = 2f / 3f
+                }
+                else -> {
+                    primaryRatio = 0.5f
+                    secondaryRatio = 0.5f
+                }
+            }
+        }
+
         fun configure(preset: SplitLayoutPreset, hosts: List<PaneHostView>) {
+            val presetChanged = (preset != gridPreset)
             removeAllViews()
             gridPreset = preset
+            if (presetChanged) {
+                resetRatiosForPreset(preset)
+            }
+            pendingDividerIdx = -1
+            draggingDividerIdx = -1
             paneCount = hosts.size
             for (i in 0 until paneCount) {
                 addView(hosts[i])
@@ -476,53 +609,175 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 SplitLayoutPreset.SPLIT_4_GRID -> 3
             }
             for (i in 0 until dividerCount) {
+                dividers[i].setBackgroundColor(normalDividerColor)
                 addView(dividers[i])
             }
         }
 
         fun setDividerColor(color: Int) {
-            for (d in dividers) {
-                d.setBackgroundColor(color)
+            normalDividerColor = color
+            for (i in dividers.indices) {
+                dividers[i].setBackgroundColor(if (i == draggingDividerIdx) paletteAccentColor else color)
+            }
+        }
+
+        private fun findDividerAt(x: Float, y: Float): Int {
+            val xi = x.toInt()
+            val yi = y.toInt()
+            var bestIdx = -1
+            var bestDist = Int.MAX_VALUE
+            for (i in 0 until dividerCount) {
+                val r = divRects[i]
+                if (xi >= r.left - dividerHitRadiusPx && xi <= r.right + dividerHitRadiusPx &&
+                    yi >= r.top - dividerHitRadiusPx && yi <= r.bottom + dividerHitRadiusPx
+                ) {
+                    val dist = if (r.width() >= r.height()) {
+                        abs(yi - r.centerY())
+                    } else {
+                        abs(xi - r.centerX())
+                    }
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestIdx = i
+                    }
+                }
+            }
+            return bestIdx
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pendingDividerIdx = findDividerAt(ev.x, ev.y)
+                    dragDownX = ev.x
+                    dragDownY = ev.y
+                    dragMoved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pendingDividerIdx >= 0) {
+                        val dx = abs(ev.x - dragDownX)
+                        val dy = abs(ev.y - dragDownY)
+                        if (dx > touchSlop || dy > touchSlop) {
+                            dragMoved = true
+                            draggingDividerIdx = pendingDividerIdx
+                            dividers.getOrNull(draggingDividerIdx)?.setBackgroundColor(paletteAccentColor)
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (pendingDividerIdx >= 0 && !dragMoved) {
+                        val now = ev.eventTime
+                        if (lastDividerTapIdx == pendingDividerIdx && (now - lastDividerTapUptimeMs) <= 320L) {
+                            resetRatiosForPreset(gridPreset)
+                            lastDividerTapIdx = -1
+                            lastDividerTapUptimeMs = 0L
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            requestLayout()
+                        } else {
+                            lastDividerTapIdx = pendingDividerIdx
+                            lastDividerTapUptimeMs = now
+                        }
+                    }
+                    pendingDividerIdx = -1
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    pendingDividerIdx = -1
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val divIdx = draggingDividerIdx
+            if (divIdx < 0) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    updateRatioFromDrag(divIdx, event.x, event.y)
+                    requestLayout()
+                    return true
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    dividers.getOrNull(divIdx)?.setBackgroundColor(normalDividerColor)
+                    draggingDividerIdx = -1
+                    pendingDividerIdx = -1
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return true
+        }
+
+        private fun updateRatioFromDrag(divIdx: Int, x: Float, y: Float) {
+            val w = maxOf(1, width).toFloat()
+            val h = maxOf(1, height).toFloat()
+            val rx = (x / w).coerceIn(0.18f, 0.82f)
+            val ry = (y / h).coerceIn(0.18f, 0.82f)
+            when (gridPreset) {
+                SplitLayoutPreset.SPLIT_2_VERTICAL,
+                SplitLayoutPreset.SPLIT_2_TOP_BIG -> primaryRatio = ry
+                SplitLayoutPreset.SPLIT_2_HORIZONTAL,
+                SplitLayoutPreset.SPLIT_2_LEFT_BIG -> primaryRatio = rx
+                SplitLayoutPreset.SPLIT_3_TOP_WIDE -> {
+                    if (divIdx == 0) primaryRatio = ry else secondaryRatio = rx
+                }
+                SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE -> {
+                    if (divIdx == 1) primaryRatio = ry else secondaryRatio = rx
+                }
+                SplitLayoutPreset.SPLIT_3_LEFT_WIDE -> {
+                    if (divIdx == 0) primaryRatio = rx else secondaryRatio = ry
+                }
+                SplitLayoutPreset.SPLIT_3_RIGHT_WIDE -> {
+                    if (divIdx == 1) primaryRatio = rx else secondaryRatio = ry
+                }
+                SplitLayoutPreset.SPLIT_3_ROWS -> {
+                    if (divIdx == 0) {
+                        primaryRatio = ry.coerceIn(0.18f, (secondaryRatio - 0.18f).coerceAtLeast(0.18f))
+                    } else {
+                        secondaryRatio = ry.coerceIn((primaryRatio + 0.18f).coerceAtMost(0.82f), 0.82f)
+                    }
+                }
+                SplitLayoutPreset.SPLIT_3_COLS -> {
+                    if (divIdx == 0) {
+                        primaryRatio = rx.coerceIn(0.18f, (secondaryRatio - 0.18f).coerceAtLeast(0.18f))
+                    } else {
+                        secondaryRatio = rx.coerceIn((primaryRatio + 0.18f).coerceAtMost(0.82f), 0.82f)
+                    }
+                }
+                SplitLayoutPreset.SPLIT_4_GRID -> {
+                    if (divIdx == 1) secondaryRatio = ry else primaryRatio = rx
+                }
+                SplitLayoutPreset.SINGLE -> Unit
             }
         }
 
         private fun computeGeometry(w: Int, h: Int) {
             val d = dividerSize
             when (gridPreset) {
-                SplitLayoutPreset.SPLIT_2_VERTICAL -> {
-                    val availH = maxOf(0, h - d)
-                    val topH = availH / 2
-                    paneRects[0].set(0, 0, w, topH)
-                    divRects[0].set(0, topH, w, topH + d)
-                    paneRects[1].set(0, topH + d, w, h)
-                }
-                SplitLayoutPreset.SPLIT_2_HORIZONTAL -> {
-                    val availW = maxOf(0, w - d)
-                    val leftW = availW / 2
-                    paneRects[0].set(0, 0, leftW, h)
-                    divRects[0].set(leftW, 0, leftW + d, h)
-                    paneRects[1].set(leftW + d, 0, w, h)
-                }
+                SplitLayoutPreset.SPLIT_2_VERTICAL,
                 SplitLayoutPreset.SPLIT_2_TOP_BIG -> {
                     val availH = maxOf(0, h - d)
-                    val topH = (availH * 65f / 100f).toInt()
+                    val topH = (availH * primaryRatio).toInt()
                     paneRects[0].set(0, 0, w, topH)
                     divRects[0].set(0, topH, w, topH + d)
                     paneRects[1].set(0, topH + d, w, h)
                 }
+                SplitLayoutPreset.SPLIT_2_HORIZONTAL,
                 SplitLayoutPreset.SPLIT_2_LEFT_BIG -> {
                     val availW = maxOf(0, w - d)
-                    val leftW = (availW * 65f / 100f).toInt()
+                    val leftW = (availW * primaryRatio).toInt()
                     paneRects[0].set(0, 0, leftW, h)
                     divRects[0].set(leftW, 0, leftW + d, h)
                     paneRects[1].set(leftW + d, 0, w, h)
                 }
                 SplitLayoutPreset.SPLIT_3_TOP_WIDE -> {
                     val availH = maxOf(0, h - d)
-                    val topH = (availH * 55f / 100f).toInt()
+                    val topH = (availH * primaryRatio).toInt()
                     val botTop = topH + d
                     val availW = maxOf(0, w - d)
-                    val leftW = availW / 2
+                    val leftW = (availW * secondaryRatio).toInt()
                     paneRects[0].set(0, 0, w, topH)
                     divRects[0].set(0, topH, w, botTop)
                     paneRects[1].set(0, botTop, leftW, h)
@@ -531,10 +786,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_3_BOTTOM_WIDE -> {
                     val availH = maxOf(0, h - d)
-                    val topH = (availH * 45f / 100f).toInt()
+                    val topH = (availH * primaryRatio).toInt()
                     val botTop = topH + d
                     val availW = maxOf(0, w - d)
-                    val leftW = availW / 2
+                    val leftW = (availW * secondaryRatio).toInt()
                     paneRects[0].set(0, 0, leftW, topH)
                     divRects[0].set(leftW, 0, leftW + d, topH)
                     paneRects[1].set(leftW + d, 0, w, topH)
@@ -543,10 +798,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_3_LEFT_WIDE -> {
                     val availW = maxOf(0, w - d)
-                    val leftW = (availW * 55f / 100f).toInt()
+                    val leftW = (availW * primaryRatio).toInt()
                     val rightLeft = leftW + d
                     val availH = maxOf(0, h - d)
-                    val topH = availH / 2
+                    val topH = (availH * secondaryRatio).toInt()
                     paneRects[0].set(0, 0, leftW, h)
                     divRects[0].set(leftW, 0, rightLeft, h)
                     paneRects[1].set(rightLeft, 0, w, topH)
@@ -555,10 +810,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_3_RIGHT_WIDE -> {
                     val availW = maxOf(0, w - d)
-                    val leftW = (availW * 45f / 100f).toInt()
+                    val leftW = (availW * primaryRatio).toInt()
                     val rightLeft = leftW + d
                     val availH = maxOf(0, h - d)
-                    val topH = availH / 2
+                    val topH = (availH * secondaryRatio).toInt()
                     paneRects[0].set(0, 0, leftW, topH)
                     divRects[0].set(0, topH, leftW, topH + d)
                     paneRects[1].set(0, topH + d, leftW, h)
@@ -567,8 +822,9 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_3_ROWS -> {
                     val availH = maxOf(0, h - 2 * d)
-                    val r0H = availH / 3
-                    val r1H = (availH - r0H) / 2
+                    val r0H = (availH * primaryRatio).toInt()
+                    val r1End = (availH * secondaryRatio).toInt().coerceAtLeast(r0H)
+                    val r1H = r1End - r0H
                     val y1 = r0H + d
                     val y2 = y1 + r1H
                     val y3 = y2 + d
@@ -580,8 +836,9 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_3_COLS -> {
                     val availW = maxOf(0, w - 2 * d)
-                    val c0W = availW / 3
-                    val c1W = (availW - c0W) / 2
+                    val c0W = (availW * primaryRatio).toInt()
+                    val c1End = (availW * secondaryRatio).toInt().coerceAtLeast(c0W)
+                    val c1W = c1End - c0W
                     val x1 = c0W + d
                     val x2 = x1 + c1W
                     val x3 = x2 + d
@@ -593,10 +850,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
                 SplitLayoutPreset.SPLIT_4_GRID -> {
                     val availH = maxOf(0, h - d)
-                    val topH = availH / 2
+                    val topH = (availH * secondaryRatio).toInt()
                     val botTop = topH + d
                     val availW = maxOf(0, w - d)
-                    val leftW = availW / 2
+                    val leftW = (availW * primaryRatio).toInt()
                     val rightLeft = leftW + d
                     paneRects[0].set(0, 0, leftW, topH)
                     paneRects[1].set(rightLeft, 0, w, topH)

@@ -25,9 +25,7 @@ import com.termux.app.terminal.TermuxActivityRootView
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.termux.settings.properties.TermuxSharedProperties
 import com.termux.shared.activities.ReportActivity
-import com.termux.shared.activities.TextIOActivity
 import com.termux.shared.models.ReportInfo
-import com.termux.shared.models.TextIOInfo
 import com.termux.app.terminal.split.SplitLayoutPreset
 import com.termux.shared.shell.command.ExecutionCommand
 import com.termux.shared.termux.shell.TermuxShellManager
@@ -481,22 +479,13 @@ class TermuxActivityLifecycleAndSessionTest {
     }
 
     @Test
-    fun reportAndTextIOActivity_missingBundle_handleSaveStateAndMenuSafely() {
+    fun reportActivity_missingBundle_handleSaveStateAndMenuSafely() {
         val reportController = Robolectric.buildActivity(ReportActivity::class.java).setup()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
         val reportActivity = reportController.get()
         assertTrue(reportActivity.isFinishing)
         reportController.saveInstanceState(Bundle())
         reportController.pause().stop().destroy()
-
-        val textIoController = Robolectric.buildActivity(TextIOActivity::class.java)
-        textIoController.get().setTheme(com.termux.shared.R.style.Theme_BaseActivity_DayNight_NoActionBar)
-        textIoController.setup()
-        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        val textIoActivity = textIoController.get()
-        assertTrue(textIoActivity.isFinishing)
-        textIoController.saveInstanceState(Bundle())
-        textIoController.pause().stop().destroy()
     }
 
     @Test
@@ -513,29 +502,6 @@ class TermuxActivityLifecycleAndSessionTest {
         activity.onBackPressedDispatcher.onBackPressed()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
         assertTrue(activity.isFinishing)
-
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun textIOActivity_backPress_confirmsWithResultOk() {
-        val info = TextIOInfo("test_action", "test_sender").apply {
-            setTitle("Test IO")
-            setText("initial")
-        }
-        val intent = TextIOActivity.newInstance(app, info)
-        val controller = Robolectric.buildActivity(TextIOActivity::class.java, intent)
-        controller.get().setTheme(com.termux.shared.R.style.Theme_BaseActivity_DayNight_NoActionBar)
-        controller.setup()
-        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        val activity = controller.get()
-
-        assertFalse(activity.isFinishing)
-        activity.onBackPressedDispatcher.onBackPressed()
-        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-
-        assertTrue(activity.isFinishing)
-        assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
 
         controller.pause().stop().destroy()
     }

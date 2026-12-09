@@ -1,6 +1,7 @@
 use super::MAX_SEQUENCE_BYTES;
 
 const MAX_PASSTHROUGH_BYTES: usize = 2 * 1024 * 1024;
+const MAX_OSC_CONTROL_BYTES: usize = 8192;
 
 #[inline]
 fn find_esc_can_sub(haystack: &[u8]) -> Option<usize> {
@@ -24,8 +25,32 @@ pub enum StreamAction<'a> {
     KittyApcSlice(&'a [u8]),
     SixelDcs { params: Vec<u8>, data: Vec<u8> },
     ITermOsc(Vec<u8>),
+    Osc7Cwd(Vec<u8>),
+    Osc9ProgressOrNotify(Vec<u8>),
+    Osc133Marker(Vec<u8>),
+    Osc777Notify(Vec<u8>),
     QueryCellSize,
     QuerySixelGraphics { item: i32, action: i32, value: i32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OscCaptureKind {
+    Osc7,
+    Osc9,
+    Osc133,
+    Osc777,
+}
+
+impl OscCaptureKind {
+    #[inline]
+    fn into_action<'a>(self, data: Vec<u8>) -> StreamAction<'a> {
+        match self {
+            OscCaptureKind::Osc7 => StreamAction::Osc7Cwd(data),
+            OscCaptureKind::Osc9 => StreamAction::Osc9ProgressOrNotify(data),
+            OscCaptureKind::Osc133 => StreamAction::Osc133Marker(data),
+            OscCaptureKind::Osc777 => StreamAction::Osc777Notify(data),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +66,7 @@ enum InterceptorState {
     ApcPassThrough { esc_seen: bool, len: usize, aborted: bool },
     OscPrefix,
     OscITerm { data: Vec<u8>, esc_seen: bool, overflowed: bool },
+    OscCaptured { kind: OscCaptureKind, data: Vec<u8>, esc_seen: bool, overflowed: bool },
     OscPassThrough { esc_seen: bool, len: usize, aborted: bool },
 }
 
@@ -536,20 +562,133 @@ impl StreamInterceptor {
                             esc_seen: false,
                             overflowed: false,
                         };
-                    } else if !b"1337;".starts_with(suffix) || b == 0x07 || b == 0x18 || b == 0x1A {
-                        let ended = b == 0x07 || b == 0x18 || b == 0x1A;
-                        let len = self.scratch_len;
+                    } else if suffix == b"7;" {
                         self.scratch_len = 0;
-                        self.state = if ended {
-                            InterceptorState::Normal
-                        } else {
-                            InterceptorState::OscPassThrough {
-                                esc_seen: false,
-                                len,
-                                aborted: false,
-                            }
+                        self.state = InterceptorState::OscCaptured {
+                            kind: OscCaptureKind::Osc7,
+                            data: Vec::with_capacity(256),
+                            esc_seen: false,
+                            overflowed: false,
                         };
-                        emit(StreamAction::PassThrough(&self.scratch[..len]));
+                    } else if suffix == b"9;" {
+                        self.scratch_len = 0;
+                        self.state = InterceptorState::OscCaptured {
+                            kind: OscCaptureKind::Osc9,
+                            data: Vec::with_capacity(128),
+                            esc_seen: false,
+                            overflowed: false,
+                        };
+                    } else if suffix == b"133;" {
+                        self.scratch_len = 0;
+                        self.state = InterceptorState::OscCaptured {
+                            kind: OscCaptureKind::Osc133,
+                            data: Vec::with_capacity(32),
+                            esc_seen: false,
+                            overflowed: false,
+                        };
+                    } else if suffix == b"777;" {
+                        self.scratch_len = 0;
+                        self.state = InterceptorState::OscCaptured {
+                            kind: OscCaptureKind::Osc777,
+                            data: Vec::with_capacity(256),
+                            esc_seen: false,
+                            overflowed: false,
+                        };
+                    } else {
+                        let any_prefix = b"1337;".starts_with(suffix)
+                            || b"7;".starts_with(suffix)
+                            || b"9;".starts_with(suffix)
+                            || b"133;".starts_with(suffix)
+                            || b"777;".starts_with(suffix);
+                        if !any_prefix || b == 0x07 || b == 0x18 || b == 0x1A {
+                            let ended = b == 0x07 || b == 0x18 || b == 0x1A;
+                            let len = self.scratch_len;
+                            self.scratch_len = 0;
+                            self.state = if ended {
+                                InterceptorState::Normal
+                            } else {
+                                InterceptorState::OscPassThrough {
+                                    esc_seen: false,
+                                    len,
+                                    aborted: false,
+                                }
+                            };
+                            emit(StreamAction::PassThrough(&self.scratch[..len]));
+                        }
+                    }
+                }
+                InterceptorState::OscCaptured { kind, data, esc_seen, overflowed } => {
+                    let cap_kind = *kind;
+                    while i < bytes.len() {
+                        if *esc_seen {
+                            let b = bytes[i];
+                            i += 1;
+                            if b == b'\\' {
+                                *esc_seen = false;
+                                let d = std::mem::take(data);
+                                let was_overflow = *overflowed;
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                if !was_overflow {
+                                    emit(cap_kind.into_action(d));
+                                }
+                                break;
+                            } else if b == 0x1B {
+                                continue;
+                            } else if b == 0x18 || b == 0x1A {
+                                data.clear();
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                break;
+                            } else {
+                                // Aborted OSC interrupted by another ESC sequence (e.g. APC/CSI).
+                                data.clear();
+                                *overflowed = false;
+                                i -= 1;
+                                self.state = InterceptorState::Esc;
+                                break;
+                            }
+                        } else if let Some(rel) = find_osc_term(&bytes[i..]) {
+                            let chunk = &bytes[i..i + rel];
+                            if !*overflowed {
+                                if data.len().saturating_add(chunk.len()) <= MAX_OSC_CONTROL_BYTES {
+                                    data.extend_from_slice(chunk);
+                                } else {
+                                    data.clear();
+                                    *overflowed = true;
+                                }
+                            }
+                            let term = bytes[i + rel];
+                            i += rel + 1;
+                            if term == 0x07 {
+                                let d = std::mem::take(data);
+                                let was_overflow = *overflowed;
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                if !was_overflow {
+                                    emit(cap_kind.into_action(d));
+                                }
+                                break;
+                            } else if term == 0x1B {
+                                *esc_seen = true;
+                            } else {
+                                data.clear();
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                break;
+                            }
+                        } else {
+                            let chunk = &bytes[i..];
+                            if !*overflowed {
+                                if data.len().saturating_add(chunk.len()) <= MAX_OSC_CONTROL_BYTES {
+                                    data.extend_from_slice(chunk);
+                                } else {
+                                    data.clear();
+                                    *overflowed = true;
+                                }
+                            }
+                            i = bytes.len();
+                        }
                     }
                 }
                 InterceptorState::OscITerm { data, esc_seen, overflowed } => {

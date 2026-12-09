@@ -1,6 +1,7 @@
 package com.termux.app.ui.styling
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.AndroidViewModel
@@ -425,6 +426,79 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
         if (_uiState.value.isLoading) return
         resetColorsToDefault()
         resetFontToDefault()
+    }
+
+    fun importCustomColorScheme(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingColor = true) }
+            val result = repository.importCustomColorScheme(uri)
+            val app = getApplication<Application>()
+            result.fold(
+                onSuccess = { palette ->
+                    val label = app.getString(R.string.styling_custom_color_file)
+                    persistedColorId = STYLING_CUSTOM_ID
+                    persistedPalette = palette
+                    persistedColorLabel = label
+                    _uiState.update { state ->
+                        state.copy(
+                            activeColorId = STYLING_CUSTOM_ID,
+                            previewPalette = palette,
+                            previewColorLabel = label,
+                            isApplyingColor = false,
+                            statusMessage = app.getString(R.string.styling_import_color_success)
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isApplyingColor = false,
+                            statusMessage = app.getString(
+                                R.string.styling_error_apply_color,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun importCustomFont(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingFont = true) }
+            val result = repository.importCustomFont(uri)
+            val app = getApplication<Application>()
+            result.fold(
+                onSuccess = { typeface ->
+                    val fontFamily = FontFamily(typeface)
+                    val label = app.getString(R.string.styling_custom_font_file)
+                    persistedFontId = STYLING_CUSTOM_ID
+                    persistedFontLabel = label
+                    persistedFontFamily = fontFamily
+                    _uiState.update { state ->
+                        state.copy(
+                            activeFontId = STYLING_CUSTOM_ID,
+                            previewFontFamily = fontFamily,
+                            previewFontLabel = label,
+                            isApplyingFont = false,
+                            statusMessage = app.getString(R.string.styling_import_font_success)
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isApplyingFont = false,
+                            statusMessage = app.getString(
+                                R.string.styling_error_apply_font,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun openColorLicense(item: ColorThemeItem) {

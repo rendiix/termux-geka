@@ -2,7 +2,6 @@
 #include <ctime>
 #include <cerrno>
 #include <jni.h>
-#include <sstream>
 #include <string>
 #include <unistd.h>
 
@@ -33,32 +32,26 @@ string jstring_to_stdstr(JNIEnv *env, jstring jString) {
 
 /* Get characters before first occurrence of the delim in a std:string. */
 string get_string_till_first_delim(string str, char delim) {
-    if (!str.empty()) {
-        stringstream cmdline_args(str);
-        string tmp;
-        if (getline(cmdline_args, tmp, delim))
-            return tmp;
-    }
-    return "";
+    if (str.empty()) return "";
+    size_t pos = str.find(delim);
+    return pos == string::npos ? str : str.substr(0, pos);
 }
 
 /* Replace `\0` values with spaces in a std:string. */
 string replace_null_with_space(string str) {
-    if (str.empty())
-        return "";
-
-    stringstream tokens(str);
-    string tmp;
+    if (str.empty()) return "";
     string str_spaced;
-    while (getline(tokens, tmp, '\0')){
-        str_spaced.append(" " + tmp);
+    str_spaced.reserve(str.size());
+    bool first = true;
+    size_t start = 0;
+    while (start < str.size()) {
+        size_t end = str.find('\0', start);
+        if (end == string::npos) end = str.size();
+        if (!first) str_spaced.push_back(' ');
+        first = false;
+        str_spaced.append(str, start, end - start);
+        start = end + 1;
     }
-
-    if (!str_spaced.empty()) {
-        if (str_spaced.front() == ' ')
-            str_spaced.erase(0, 1);
-    }
-
     return str_spaced;
 }
 

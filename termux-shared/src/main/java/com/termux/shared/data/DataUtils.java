@@ -5,8 +5,6 @@ import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.common.base.Strings;
-
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
@@ -207,8 +205,12 @@ public class DataUtils {
     public static String getIndentedString(String string, @NonNull String indent, int count) {
         if (string == null || string.isEmpty())
             return string;
-        else
-            return LINE_START_PATTERN.matcher(string).replaceAll(Strings.repeat(indent, Math.max(count, 1)));
+        int repeatCount = Math.max(count, 1);
+        StringBuilder indentBuilder = new StringBuilder(indent.length() * repeatCount);
+        for (int i = 0; i < repeatCount; i++) {
+            indentBuilder.append(indent);
+        }
+        return LINE_START_PATTERN.matcher(string).replaceAll(indentBuilder.toString());
     }
 
 

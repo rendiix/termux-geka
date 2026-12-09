@@ -33,8 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -636,7 +636,7 @@ private fun ReportScreen(
                 actions = {
                     IconButton(onClick = onCopyAll) {
                         Icon(
-                            imageVector = Icons.Default.ContentCopy,
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_shared_content_copy),
                             contentDescription = stringResource(R.string.action_copy)
                         )
                     }
@@ -649,7 +649,7 @@ private fun ReportScreen(
                     if (canSaveToFile) {
                         IconButton(onClick = onSaveToFile) {
                             Icon(
-                                imageVector = Icons.Default.Save,
+                                imageVector = ImageVector.vectorResource(R.drawable.ic_shared_save),
                                 contentDescription = stringResource(R.string.action_save_to_file)
                             )
                         }
@@ -715,7 +715,7 @@ private fun ReportScreen(
                                             modifier = Modifier.size(28.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.ContentCopy,
+                                                imageVector = ImageVector.vectorResource(R.drawable.ic_shared_content_copy),
                                                 contentDescription = stringResource(R.string.action_copy),
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(15.dp)

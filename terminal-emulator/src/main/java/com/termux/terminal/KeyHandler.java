@@ -154,8 +154,18 @@ public final class KeyHandler {
     }
 
     public static String getCode(int keyCode, int keyMode, boolean cursorApp, boolean keypadApplication) {
+        return getCode(keyCode, keyMode, cursorApp, keypadApplication, 0);
+    }
+
+    public static String getCode(int keyCode, int keyMode, boolean cursorApp, boolean keypadApplication, int kittyFlags) {
         boolean numLockOn = (keyMode & KEYMOD_NUM_LOCK) != 0;
         keyMode &= ~KEYMOD_NUM_LOCK;
+        if ((kittyFlags & (TerminalEmulator.KITTY_FLAG_DISAMBIGUATE | TerminalEmulator.KITTY_FLAG_REPORT_ALL_KEYS)) != 0) {
+            String kittyCode = getKittySpecialKeyCode(keyCode, keyMode, kittyFlags);
+            if (kittyCode != null) {
+                return kittyCode;
+            }
+        }
         switch (keyCode) {
             case KEYCODE_DPAD_CENTER:
                 return "\015";
@@ -369,5 +379,63 @@ public final class KeyHandler {
                 return start + lastChar;
         }
         return start + (";" + modifier) + lastChar;
+    }
+
+    private static int toKittyModifierParam(boolean shiftDown, boolean altDown, boolean ctrlDown) {
+        return 1 + (shiftDown ? 1 : 0) + (altDown ? 2 : 0) + (ctrlDown ? 4 : 0);
+    }
+
+    private static int keyModeToKittyModifierParam(int keyMode) {
+        return toKittyModifierParam(
+            (keyMode & KEYMOD_SHIFT) != 0,
+            (keyMode & KEYMOD_ALT) != 0,
+            (keyMode & KEYMOD_CTRL) != 0
+        );
+    }
+
+    private static String getKittySpecialKeyCode(int keyCode, int keyMode, int kittyFlags) {
+        int mod = keyModeToKittyModifierParam(keyMode);
+        boolean reportAll = (kittyFlags & TerminalEmulator.KITTY_FLAG_REPORT_ALL_KEYS) != 0;
+        switch (keyCode) {
+            case KEYCODE_ENTER:
+            case KEYCODE_NUMPAD_ENTER:
+                if (mod > 1 || reportAll) {
+                    return "\033[13" + (mod > 1 ? ";" + mod : "") + "u";
+                }
+                return null;
+            case KEYCODE_TAB:
+                if (mod > 1 || reportAll) {
+                    return "\033[9" + (mod > 1 ? ";" + mod : "") + "u";
+                }
+                return null;
+            case KEYCODE_ESCAPE:
+            case KEYCODE_BACK:
+                return mod > 1 ? "\033[27;" + mod + "u" : "\033[27u";
+            case KEYCODE_DEL:
+                if (mod > 1 || reportAll) {
+                    return "\033[127" + (mod > 1 ? ";" + mod : "") + "u";
+                }
+                return null;
+            default:
+                return null;
+        }
+    }
+
+    public static String getKittyCodePoint(int codePoint, boolean ctrlDown, boolean altDown, boolean shiftDown, int kittyFlags) {
+        if (kittyFlags == 0) {
+            return null;
+        }
+        int mod = toKittyModifierParam(shiftDown, altDown, ctrlDown);
+        if ((codePoint == '\r' || codePoint == '\n') && (shiftDown || ctrlDown || altDown)) {
+            return "\033[13;" + mod + "u";
+        }
+        if ((kittyFlags & TerminalEmulator.KITTY_FLAG_DISAMBIGUATE) != 0 && (ctrlDown || altDown) && codePoint > 0) {
+            int baseCp = codePoint;
+            if (shiftDown && baseCp >= 'A' && baseCp <= 'Z') {
+                baseCp = baseCp - 'A' + 'a';
+            }
+            return "\033[" + baseCp + ";" + mod + "u";
+        }
+        return null;
     }
 }

@@ -18,10 +18,12 @@ pub const CELL_FLAG_HAS_COMBINING: u32 = 1 << 18;
 pub const CELL_FLAG_FG_DEFAULT: u32 = 1 << 19;
 pub const CELL_FLAG_BG_DEFAULT: u32 = 1 << 20;
 pub const CELL_FLAG_BLINK_RAPID: u32 = 1 << 21;
+pub const CELL_FLAG_HAS_UNDERLINE_COLOR: u32 = 1 << 22;
 
 pub const EXTRA_FLAG_SYNC_ACTIVE: u32 = 1 << 0;
 pub const EXTRA_FLAG_AUTO_SCROLL_DISABLED: u32 = 1 << 1;
 pub const EXTRA_FLAG_HAS_GRAPHICS: u32 = 1 << 2;
+pub const EXTRA_FLAG_HAS_UNDERLINE_COLORS: u32 = 1 << 3;
 
 // Snapshot header mode_flags (word offset 36):
 pub const SNAPSHOT_MODE_FLAG_CURSOR_VISIBLE: u32 = 1 << 0;
@@ -104,7 +106,7 @@ fn write_viewport_snapshot_with_sync(
         let extra_flags: u32 =
             EXTRA_FLAG_SYNC_ACTIVE
             | (if engine.auto_scroll_disabled { EXTRA_FLAG_AUTO_SCROLL_DISABLED } else { 0 })
-            | (prev_extra & EXTRA_FLAG_HAS_GRAPHICS);
+            | (prev_extra & (EXTRA_FLAG_HAS_GRAPHICS | EXTRA_FLAG_HAS_UNDERLINE_COLORS));
         write_i32_le(dst, 56, engine.scroll_counter);
         write_u32_le(dst, 60, extra_flags);
         return Ok(len);
@@ -148,8 +150,10 @@ fn write_live_viewport_snapshot_state_with_sync(
 
     let mut combining_meta = std::mem::take(&mut engine.combining_meta);
     let mut combining_cps = std::mem::take(&mut engine.combining_cps);
+    let mut underline_colors = std::mem::take(&mut engine.underline_colors);
     combining_meta.clear();
     combining_cps.clear();
+    underline_colors.clear();
 
     {
         let cells_dst = &mut dst[HEADER_BYTES..base_bytes];
@@ -222,20 +226,21 @@ fn write_live_viewport_snapshot_state_with_sync(
                 }
 
                 let is_bold = flags.contains(Flags::BOLD);
+                let bright_bold = engine.bold_as_bright && is_bold;
                 let fg_argb = match cell.fg {
                     Color::Named(named) => {
                         if matches!(named, NamedColor::Foreground) {
                             packed_flags |= CELL_FLAG_FG_DEFAULT;
                         }
                         let idx = named as usize;
-                        if is_bold && idx < 8 {
+                        if bright_bold && idx < 8 {
                             engine.merged_palette[idx + 8]
                         } else {
                             engine.merged_palette[idx.min(258)]
                         }
                     },
                     Color::Indexed(idx) => {
-                        let eff = if is_bold && idx < 8 { idx + 8 } else { idx };
+                        let eff = if bright_bold && idx < 8 { idx + 8 } else { idx };
                         engine.merged_palette[eff as usize]
                     },
                     Color::Spec(rgb) => {
@@ -256,6 +261,23 @@ fn write_live_viewport_snapshot_state_with_sync(
                     },
                 };
 
+                if let Some(ucolor) = cell.underline_color() {
+                    if ucolor != crate::engine::RAPID_BLINK_SENTINEL {
+                        let u_argb = match ucolor {
+                            Color::Named(named) => engine.merged_palette[(named as usize).min(258)],
+                            Color::Indexed(idx) => engine.merged_palette[idx as usize],
+                            Color::Spec(rgb) => {
+                                0xFF000000
+                                    | ((rgb.r as u32) << 16)
+                                    | ((rgb.g as u32) << 8)
+                                    | (rgb.b as u32)
+                            }
+                        };
+                        packed_flags |= CELL_FLAG_HAS_UNDERLINE_COLOR;
+                        underline_colors.push(((r * cols + c) as u32, u_argb));
+                    }
+                }
+
                 cell_dst[0..4].copy_from_slice(&(cell.c as u32).to_le_bytes());
                 cell_dst[4..8].copy_from_slice(&packed_flags.to_le_bytes());
                 cell_dst[8..12].copy_from_slice(&fg_argb.to_le_bytes());
@@ -266,17 +288,34 @@ fn write_live_viewport_snapshot_state_with_sync(
 
     let mut offset = base_bytes;
     let combining_count = combining_meta.len();
-    if combining_count > 0 {
-        let combining_bytes = combining_count
+    let combining_bytes = if combining_count > 0 {
+        combining_count
             .checked_mul(8)
             .and_then(|b| b.checked_add(combining_cps.len().checked_mul(4)?))
-            .ok_or(usize::MAX)?;
-        let total_needed = base_bytes.checked_add(combining_bytes).ok_or(usize::MAX)?;
-        if dst.len() < total_needed {
-            engine.combining_meta = combining_meta;
-            engine.combining_cps = combining_cps;
-            return Err(total_needed);
-        }
+            .ok_or(usize::MAX)?
+    } else {
+        0
+    };
+    let underline_count = underline_colors.len();
+    let underline_bytes = if underline_count > 0 {
+        underline_count
+            .checked_mul(8)
+            .and_then(|b| b.checked_add(4))
+            .ok_or(usize::MAX)?
+    } else {
+        0
+    };
+    let total_needed = base_bytes
+        .checked_add(combining_bytes)
+        .and_then(|b| b.checked_add(underline_bytes))
+        .ok_or(usize::MAX)?;
+    if dst.len() < total_needed {
+        engine.combining_meta = combining_meta;
+        engine.combining_cps = combining_cps;
+        engine.underline_colors = underline_colors;
+        return Err(total_needed);
+    }
+    if combining_count > 0 {
         for &(cell_idx, start, len) in &combining_meta {
             write_u32_le(dst, offset, cell_idx);
             write_u32_le(dst, offset + 4, len);
@@ -289,8 +328,18 @@ fn write_live_viewport_snapshot_state_with_sync(
             }
         }
     }
+    if underline_count > 0 {
+        write_u32_le(dst, offset, underline_count as u32);
+        offset += 4;
+        for &(cell_idx, argb) in &underline_colors {
+            write_u32_le(dst, offset, cell_idx);
+            write_u32_le(dst, offset + 4, argb);
+            offset += 8;
+        }
+    }
     engine.combining_meta = combining_meta;
     engine.combining_cps = combining_cps;
+    engine.underline_colors = underline_colors;
 
     let mode_flags: u32 =
         (if engine.should_cursor_be_visible() { SNAPSHOT_MODE_FLAG_CURSOR_VISIBLE } else { 0 })
@@ -305,7 +354,8 @@ fn write_live_viewport_snapshot_state_with_sync(
     let extra_flags: u32 =
         (if sync_active { EXTRA_FLAG_SYNC_ACTIVE } else { 0 })
         | (if engine.auto_scroll_disabled { EXTRA_FLAG_AUTO_SCROLL_DISABLED } else { 0 })
-        | (if engine.has_visible_graphics() { EXTRA_FLAG_HAS_GRAPHICS } else { 0 });
+        | (if engine.has_visible_graphics() { EXTRA_FLAG_HAS_GRAPHICS } else { 0 })
+        | (if underline_count > 0 { EXTRA_FLAG_HAS_UNDERLINE_COLORS } else { 0 });
 
     write_u32_le(dst, 0, SNAPSHOT_MAGIC);
     write_u32_le(dst, 4, SNAPSHOT_VERSION);
@@ -551,5 +601,36 @@ mod tests {
             .expect("reset mutation");
         assert_ne!(v7, v6);
         assert_eq!(write_viewport_snapshot_if_changed(&mut engine, &mut buf, v7).unwrap(), None);
+    }
+
+    #[test]
+    fn test_sgr_58_underline_color_sparse_table() {
+        let mut engine = make_test_engine(6, 2);
+        engine.process_bytes(b"\x1b[4:3;58:2::255:0:0mX\x1b[0mY");
+        let base_bytes = HEADER_BYTES + 6 * 2 * CELL_BYTES;
+
+        // Under-sized buffer asks for exact size with underline table (4 + 8 bytes)
+        let mut small = vec![0u8; base_bytes];
+        let needed = write_viewport_snapshot(&mut engine, &mut small).unwrap_err();
+        assert_eq!(needed, base_bytes + 12);
+
+        let mut buf = vec![0u8; needed];
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert_eq!(written, needed);
+
+        let extra_flags = u32::from_le_bytes(buf[60..64].try_into().unwrap());
+        assert_ne!(extra_flags & EXTRA_FLAG_HAS_UNDERLINE_COLORS, 0);
+
+        let cell0_flags = u32::from_le_bytes(buf[HEADER_BYTES + 4..HEADER_BYTES + 8].try_into().unwrap());
+        let cell1_flags = u32::from_le_bytes(buf[HEADER_BYTES + CELL_BYTES + 4..HEADER_BYTES + CELL_BYTES + 8].try_into().unwrap());
+        assert_ne!(cell0_flags & CELL_FLAG_HAS_UNDERLINE_COLOR, 0);
+        assert_eq!(cell1_flags & CELL_FLAG_HAS_UNDERLINE_COLOR, 0);
+
+        let count = u32::from_le_bytes(buf[base_bytes..base_bytes + 4].try_into().unwrap());
+        let cell_idx = u32::from_le_bytes(buf[base_bytes + 4..base_bytes + 8].try_into().unwrap());
+        let argb = u32::from_le_bytes(buf[base_bytes + 8..base_bytes + 12].try_into().unwrap());
+        assert_eq!(count, 1);
+        assert_eq!(cell_idx, 0);
+        assert_eq!(argb, 0xFFFF0000);
     }
 }

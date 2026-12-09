@@ -1,5 +1,7 @@
 package com.termux.app.ui.styling
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +66,18 @@ fun TermuxExpressiveStylingScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showResetDialog by remember { mutableStateOf(false) }
 
+    val colorImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importCustomColorScheme(uri)
+    }
+
+    val fontImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importCustomFont(uri)
+    }
+
     LaunchedEffect(state.statusMessage) {
         val message = state.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -95,6 +110,25 @@ fun TermuxExpressiveStylingScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (state.selectedTab == StylingTab.COLORS) {
+                                colorImportLauncher.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+                            } else {
+                                fontImportLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"))
+                            }
+                        },
+                        enabled = !state.isLoading && !state.isApplying
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.UploadFile,
+                            contentDescription = if (state.selectedTab == StylingTab.COLORS) {
+                                stringResource(R.string.styling_import_color_cd)
+                            } else {
+                                stringResource(R.string.styling_import_font_cd)
+                            }
+                        )
+                    }
                     IconButton(
                         onClick = { showResetDialog = true },
                         enabled = !state.isLoading
@@ -159,17 +193,20 @@ fun TermuxExpressiveStylingScreen(
                     onSelectTab = viewModel::selectTab
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                val showSearchField = state.selectedTab == StylingTab.COLORS || state.allFonts.size > 2
+                if (showSearchField) {
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                StylingSearchField(
-                    query = state.searchQuery,
-                    placeholder = if (state.selectedTab == StylingTab.COLORS) {
-                        stringResource(R.string.styling_search_colors_placeholder)
-                    } else {
-                        stringResource(R.string.styling_search_fonts_placeholder)
-                    },
-                    onQueryChange = viewModel::updateSearch
-                )
+                    StylingSearchField(
+                        query = state.searchQuery,
+                        placeholder = if (state.selectedTab == StylingTab.COLORS) {
+                            stringResource(R.string.styling_search_colors_placeholder)
+                        } else {
+                            stringResource(R.string.styling_search_fonts_placeholder)
+                        },
+                        onQueryChange = viewModel::updateSearch
+                    )
+                }
 
                 if (state.selectedTab == StylingTab.COLORS) {
                     Spacer(modifier = Modifier.height(8.dp))

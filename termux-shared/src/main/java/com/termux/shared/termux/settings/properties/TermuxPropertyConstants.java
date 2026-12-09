@@ -1,6 +1,5 @@
 package com.termux.shared.termux.settings.properties;
 
-import com.google.common.collect.ImmutableBiMap;
 import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.theme.NightMode;
 import com.termux.shared.file.FileUtils;
@@ -13,8 +12,11 @@ import com.termux.view.TerminalView;
 
 import java.io.File;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /*
@@ -181,12 +183,14 @@ public final class TermuxPropertyConstants {
     public static final int DEFAULT_IVALUE_BELL_BEHAVIOUR = IVALUE_BELL_BEHAVIOUR_VIBRATE;
 
     /** Defines the bidirectional map for bell behaviour values and their internal values */
-    public static final ImmutableBiMap<String, Integer> MAP_BELL_BEHAVIOUR =
-        new ImmutableBiMap.Builder<String, Integer>()
-            .put(VALUE_BELL_BEHAVIOUR_VIBRATE, IVALUE_BELL_BEHAVIOUR_VIBRATE)
-            .put(VALUE_BELL_BEHAVIOUR_BEEP, IVALUE_BELL_BEHAVIOUR_BEEP)
-            .put(VALUE_BELL_BEHAVIOUR_IGNORE, IVALUE_BELL_BEHAVIOUR_IGNORE)
-            .build();
+    public static final Map<String, Integer> MAP_BELL_BEHAVIOUR;
+    static {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        map.put(VALUE_BELL_BEHAVIOUR_VIBRATE, IVALUE_BELL_BEHAVIOUR_VIBRATE);
+        map.put(VALUE_BELL_BEHAVIOUR_BEEP, IVALUE_BELL_BEHAVIOUR_BEEP);
+        map.put(VALUE_BELL_BEHAVIOUR_IGNORE, IVALUE_BELL_BEHAVIOUR_IGNORE);
+        MAP_BELL_BEHAVIOUR = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -211,12 +215,14 @@ public final class TermuxPropertyConstants {
     public static final int DEFAULT_IVALUE_TERMINAL_CURSOR_STYLE = IVALUE_TERMINAL_CURSOR_STYLE_BAR;
 
     /** Defines the bidirectional map for terminal cursor styles and their internal values */
-    public static final ImmutableBiMap<String, Integer> MAP_TERMINAL_CURSOR_STYLE =
-        new ImmutableBiMap.Builder<String, Integer>()
-            .put(VALUE_TERMINAL_CURSOR_STYLE_BLOCK, IVALUE_TERMINAL_CURSOR_STYLE_BLOCK)
-            .put(VALUE_TERMINAL_CURSOR_STYLE_UNDERLINE, IVALUE_TERMINAL_CURSOR_STYLE_UNDERLINE)
-            .put(VALUE_TERMINAL_CURSOR_STYLE_BAR, IVALUE_TERMINAL_CURSOR_STYLE_BAR)
-            .build();
+    public static final Map<String, Integer> MAP_TERMINAL_CURSOR_STYLE;
+    static {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        map.put(VALUE_TERMINAL_CURSOR_STYLE_BLOCK, IVALUE_TERMINAL_CURSOR_STYLE_BLOCK);
+        map.put(VALUE_TERMINAL_CURSOR_STYLE_UNDERLINE, IVALUE_TERMINAL_CURSOR_STYLE_UNDERLINE);
+        map.put(VALUE_TERMINAL_CURSOR_STYLE_BAR, IVALUE_TERMINAL_CURSOR_STYLE_BAR);
+        MAP_TERMINAL_CURSOR_STYLE = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -286,13 +292,15 @@ public final class TermuxPropertyConstants {
     public static final int ACTION_SHORTCUT_RENAME_SESSION = 4;
 
     /** Defines the bidirectional map for session shortcut values and their internal actions */
-    public static final ImmutableBiMap<String, Integer> MAP_SESSION_SHORTCUTS =
-        new ImmutableBiMap.Builder<String, Integer>()
-            .put(KEY_SHORTCUT_CREATE_SESSION, ACTION_SHORTCUT_CREATE_SESSION)
-            .put(KEY_SHORTCUT_NEXT_SESSION, ACTION_SHORTCUT_NEXT_SESSION)
-            .put(KEY_SHORTCUT_PREVIOUS_SESSION, ACTION_SHORTCUT_PREVIOUS_SESSION)
-            .put(KEY_SHORTCUT_RENAME_SESSION, ACTION_SHORTCUT_RENAME_SESSION)
-            .build();
+    public static final Map<String, Integer> MAP_SESSION_SHORTCUTS;
+    static {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        map.put(KEY_SHORTCUT_CREATE_SESSION, ACTION_SHORTCUT_CREATE_SESSION);
+        map.put(KEY_SHORTCUT_NEXT_SESSION, ACTION_SHORTCUT_NEXT_SESSION);
+        map.put(KEY_SHORTCUT_PREVIOUS_SESSION, ACTION_SHORTCUT_PREVIOUS_SESSION);
+        map.put(KEY_SHORTCUT_RENAME_SESSION, ACTION_SHORTCUT_RENAME_SESSION);
+        MAP_SESSION_SHORTCUTS = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -308,11 +316,13 @@ public final class TermuxPropertyConstants {
     public static final String DEFAULT_IVALUE_BACK_KEY_BEHAVIOUR = IVALUE_BACK_KEY_BEHAVIOUR_BACK;
 
     /** Defines the bidirectional map for back key behaviour values and their internal values */
-    public static final ImmutableBiMap<String, String> MAP_BACK_KEY_BEHAVIOUR =
-        new ImmutableBiMap.Builder<String, String>()
-            .put(IVALUE_BACK_KEY_BEHAVIOUR_BACK, IVALUE_BACK_KEY_BEHAVIOUR_BACK)
-            .put(IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE, IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE)
-            .build();
+    public static final Map<String, String> MAP_BACK_KEY_BEHAVIOUR;
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put(IVALUE_BACK_KEY_BEHAVIOUR_BACK, IVALUE_BACK_KEY_BEHAVIOUR_BACK);
+        map.put(IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE, IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE);
+        MAP_BACK_KEY_BEHAVIOUR = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -343,12 +353,14 @@ public final class TermuxPropertyConstants {
     public static final String DEFAULT_IVALUE_NIGHT_MODE = IVALUE_NIGHT_MODE_SYSTEM;
 
     /** Defines the bidirectional map for {@link NightMode} values and their internal values */
-    public static final ImmutableBiMap<String, String> MAP_NIGHT_MODE =
-        new ImmutableBiMap.Builder<String, String>()
-            .put(IVALUE_NIGHT_MODE_TRUE, IVALUE_NIGHT_MODE_TRUE)
-            .put(IVALUE_NIGHT_MODE_FALSE, IVALUE_NIGHT_MODE_FALSE)
-            .put(IVALUE_NIGHT_MODE_SYSTEM, IVALUE_NIGHT_MODE_SYSTEM)
-            .build();
+    public static final Map<String, String> MAP_NIGHT_MODE;
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put(IVALUE_NIGHT_MODE_TRUE, IVALUE_NIGHT_MODE_TRUE);
+        map.put(IVALUE_NIGHT_MODE_FALSE, IVALUE_NIGHT_MODE_FALSE);
+        map.put(IVALUE_NIGHT_MODE_SYSTEM, IVALUE_NIGHT_MODE_SYSTEM);
+        MAP_NIGHT_MODE = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -360,11 +372,13 @@ public final class TermuxPropertyConstants {
     public static final String DEFAULT_IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR = IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE;
 
     /** Defines the bidirectional map for toggle soft keyboard behaviour values and their internal values */
-    public static final ImmutableBiMap<String, String> MAP_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR =
-        new ImmutableBiMap.Builder<String, String>()
-            .put(IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE, IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE)
-            .put(IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE, IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE)
-            .build();
+    public static final Map<String, String> MAP_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR;
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put(IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE, IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_SHOW_HIDE);
+        map.put(IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE, IVALUE_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR_ENABLE_DISABLE);
+        MAP_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR = Collections.unmodifiableMap(map);
+    }
 
 
 
@@ -376,11 +390,13 @@ public final class TermuxPropertyConstants {
     public static final String DEFAULT_IVALUE_VOLUME_KEYS_BEHAVIOUR = IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL;
 
     /** Defines the bidirectional map for volume keys behaviour values and their internal values */
-    public static final ImmutableBiMap<String, String> MAP_VOLUME_KEYS_BEHAVIOUR =
-        new ImmutableBiMap.Builder<String, String>()
-            .put(IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL, IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL)
-            .put(IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME, IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME)
-            .build();
+    public static final Map<String, String> MAP_VOLUME_KEYS_BEHAVIOUR;
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put(IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL, IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL);
+        map.put(IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME, IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME);
+        MAP_VOLUME_KEYS_BEHAVIOUR = Collections.unmodifiableMap(map);
+    }
 
 
 
