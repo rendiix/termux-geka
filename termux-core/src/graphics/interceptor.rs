@@ -2,6 +2,7 @@ use super::MAX_SEQUENCE_BYTES;
 
 const MAX_PASSTHROUGH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OSC_CONTROL_BYTES: usize = 8192;
+const MAX_XTGETTCAP_BYTES: usize = 4096;
 
 #[inline]
 fn find_esc_can_sub(haystack: &[u8]) -> Option<usize> {
@@ -29,8 +30,12 @@ pub enum StreamAction<'a> {
     Osc9ProgressOrNotify(Vec<u8>),
     Osc133Marker(Vec<u8>),
     Osc777Notify(Vec<u8>),
+    Osc99Notify(Vec<u8>),
     QueryCellSize,
     QuerySixelGraphics { item: i32, action: i32, value: i32 },
+    QueryXtVersion,
+    QueryTermcap(Vec<u8>),
+    QueryColorScheme,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +44,7 @@ enum OscCaptureKind {
     Osc9,
     Osc133,
     Osc777,
+    Osc99,
 }
 
 impl OscCaptureKind {
@@ -49,6 +55,7 @@ impl OscCaptureKind {
             OscCaptureKind::Osc9 => StreamAction::Osc9ProgressOrNotify(data),
             OscCaptureKind::Osc133 => StreamAction::Osc133Marker(data),
             OscCaptureKind::Osc777 => StreamAction::Osc777Notify(data),
+            OscCaptureKind::Osc99 => StreamAction::Osc99Notify(data),
         }
     }
 }
@@ -60,6 +67,7 @@ enum InterceptorState {
     Csi,
     DcsParams,
     DcsSixelData { params: Vec<u8>, data: Vec<u8>, esc_seen: bool, overflowed: bool },
+    DcsXtgettcap { data: Vec<u8>, esc_seen: bool, overflowed: bool },
     DcsPassThrough { esc_seen: bool, len: usize, aborted: bool },
     ApcStart,
     ApcKitty { data: Vec<u8>, esc_seen: bool, overflowed: bool },
@@ -225,20 +233,6 @@ impl StreamInterceptor {
         }
     }
 
-    #[inline]
-    fn push_bounded(data: &mut Vec<u8>, overflowed: &mut bool, byte: u8) {
-        if *overflowed {
-            return;
-        }
-        if data.len() >= MAX_SEQUENCE_BYTES {
-            *overflowed = true;
-            data.clear();
-            data.shrink_to(0);
-        } else {
-            data.push(byte);
-        }
-    }
-
     pub fn feed<F>(&mut self, bytes: &[u8], mut emit: F)
     where
         F: for<'x> FnMut(StreamAction<'x>),
@@ -258,6 +252,7 @@ impl StreamInterceptor {
                         if rem >= 3 && bytes[i + 1] == b'[' {
                             let b2 = bytes[i + 2];
                             if b2 != b'?'
+                                && b2 != b'>'
                                 && b2 != 0x1B
                                 && (b2 != b'1' || (rem >= 4 && bytes[i + 3] != b'6'))
                             {
@@ -342,6 +337,10 @@ impl StreamInterceptor {
                         let seq = &self.scratch[..len];
                         if seq == b"\x1b[16t" {
                             emit(StreamAction::QueryCellSize);
+                        } else if seq == b"\x1b[>q" || seq == b"\x1b[>0q" {
+                            emit(StreamAction::QueryXtVersion);
+                        } else if seq == b"\x1b[?996n" {
+                            emit(StreamAction::QueryColorScheme);
                         } else if let Some(q) = parse_xtsmgraphics(seq) {
                             emit(q);
                         } else {
@@ -357,15 +356,26 @@ impl StreamInterceptor {
                     let b = bytes[i];
                     i += 1;
                     if b == b'q' {
-                        let params = self.scratch[2..self.scratch_len].to_vec();
-                        self.scratch_len = 0;
-                        self.state = InterceptorState::DcsSixelData {
-                            params,
-                            data: Vec::with_capacity(4096),
-                            esc_seen: false,
-                            overflowed: false,
-                        };
-                    } else if (0x30..=0x3F).contains(&b) && self.scratch_len < 64 {
+                        if &self.scratch[2..self.scratch_len] == b"+" {
+                            self.scratch_len = 0;
+                            self.state = InterceptorState::DcsXtgettcap {
+                                data: Vec::with_capacity(64),
+                                esc_seen: false,
+                                overflowed: false,
+                            };
+                        } else {
+                            let params = self.scratch[2..self.scratch_len].to_vec();
+                            self.scratch_len = 0;
+                            self.state = InterceptorState::DcsSixelData {
+                                params,
+                                data: Vec::with_capacity(4096),
+                                esc_seen: false,
+                                overflowed: false,
+                            };
+                        }
+                    } else if (b == b'+' && self.scratch_len == 2)
+                        || ((0x30..=0x3F).contains(&b) && self.scratch_len < 64)
+                    {
                         self.scratch_push(b);
                     } else if b == 0x18 || b == 0x1A {
                         self.scratch_push(b);
@@ -406,7 +416,7 @@ impl StreamInterceptor {
                                 }
                                 break;
                             } else if b == 0x1B {
-                                Self::push_bounded(data, overflowed, 0x1B);
+                                continue;
                             } else {
                                 *esc_seen = false;
                                 if b == 0x18 || b == 0x1A {
@@ -416,8 +426,13 @@ impl StreamInterceptor {
                                     self.state = InterceptorState::Normal;
                                     break;
                                 }
-                                Self::push_bounded(data, overflowed, 0x1B);
-                                Self::push_bounded(data, overflowed, b);
+                                // Aborted Sixel DCS interrupted by another ESC sequence.
+                                params.clear();
+                                data.clear();
+                                *overflowed = false;
+                                i -= 1;
+                                self.state = InterceptorState::Esc;
+                                break;
                             }
                         } else if let Some(rel) = find_esc_can_sub(&bytes[i..]) {
                             let chunk = &bytes[i..i + rel];
@@ -435,6 +450,69 @@ impl StreamInterceptor {
                             }
                         } else {
                             Self::append_bounded(data, overflowed, &bytes[i..]);
+                            i = bytes.len();
+                        }
+                    }
+                }
+                InterceptorState::DcsXtgettcap { data, esc_seen, overflowed } => {
+                    while i < bytes.len() {
+                        if *esc_seen {
+                            let b = bytes[i];
+                            i += 1;
+                            if b == b'\\' {
+                                *esc_seen = false;
+                                let d = std::mem::take(data);
+                                let was_overflow = *overflowed;
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                if !was_overflow {
+                                    emit(StreamAction::QueryTermcap(d));
+                                }
+                                break;
+                            } else if b == 0x1B {
+                                continue;
+                            } else {
+                                *esc_seen = false;
+                                data.clear();
+                                *overflowed = false;
+                                if b == 0x18 || b == 0x1A {
+                                    self.state = InterceptorState::Normal;
+                                    break;
+                                }
+                                i -= 1;
+                                self.state = InterceptorState::Esc;
+                                break;
+                            }
+                        } else if let Some(rel) = find_esc_can_sub(&bytes[i..]) {
+                            let chunk = &bytes[i..i + rel];
+                            if !*overflowed {
+                                if data.len().saturating_add(chunk.len()) <= MAX_XTGETTCAP_BYTES {
+                                    data.extend_from_slice(chunk);
+                                } else {
+                                    data.clear();
+                                    *overflowed = true;
+                                }
+                            }
+                            let term = bytes[i + rel];
+                            i += rel + 1;
+                            if term == 0x1B {
+                                *esc_seen = true;
+                            } else {
+                                data.clear();
+                                *overflowed = false;
+                                self.state = InterceptorState::Normal;
+                                break;
+                            }
+                        } else {
+                            let chunk = &bytes[i..];
+                            if !*overflowed {
+                                if data.len().saturating_add(chunk.len()) <= MAX_XTGETTCAP_BYTES {
+                                    data.extend_from_slice(chunk);
+                                } else {
+                                    data.clear();
+                                    *overflowed = true;
+                                }
+                            }
                             i = bytes.len();
                         }
                     }
@@ -509,7 +587,7 @@ impl StreamInterceptor {
                                 }
                                 break;
                             } else if b == 0x1B {
-                                Self::push_bounded(data, overflowed, 0x1B);
+                                continue;
                             } else {
                                 *esc_seen = false;
                                 if b == 0x18 || b == 0x1A {
@@ -518,8 +596,12 @@ impl StreamInterceptor {
                                     self.state = InterceptorState::Normal;
                                     break;
                                 }
-                                Self::push_bounded(data, overflowed, 0x1B);
-                                Self::push_bounded(data, overflowed, b);
+                                // Aborted Kitty APC interrupted by another ESC sequence.
+                                data.clear();
+                                *overflowed = false;
+                                i -= 1;
+                                self.state = InterceptorState::Esc;
+                                break;
                             }
                         } else if let Some(rel) = find_esc_can_sub(&bytes[i..]) {
                             let chunk = &bytes[i..i + rel];
@@ -594,12 +676,21 @@ impl StreamInterceptor {
                             esc_seen: false,
                             overflowed: false,
                         };
+                    } else if suffix == b"99;" {
+                        self.scratch_len = 0;
+                        self.state = InterceptorState::OscCaptured {
+                            kind: OscCaptureKind::Osc99,
+                            data: Vec::with_capacity(256),
+                            esc_seen: false,
+                            overflowed: false,
+                        };
                     } else {
                         let any_prefix = b"1337;".starts_with(suffix)
                             || b"7;".starts_with(suffix)
                             || b"9;".starts_with(suffix)
                             || b"133;".starts_with(suffix)
-                            || b"777;".starts_with(suffix);
+                            || b"777;".starts_with(suffix)
+                            || b"99;".starts_with(suffix);
                         if !any_prefix || b == 0x07 || b == 0x18 || b == 0x1A {
                             let ended = b == 0x07 || b == 0x18 || b == 0x1A;
                             let len = self.scratch_len;
@@ -707,7 +798,7 @@ impl StreamInterceptor {
                                 }
                                 break;
                             } else if b == 0x1B {
-                                Self::push_bounded(data, overflowed, 0x1B);
+                                continue;
                             } else {
                                 *esc_seen = false;
                                 if b == 0x18 || b == 0x1A {
@@ -716,8 +807,12 @@ impl StreamInterceptor {
                                     self.state = InterceptorState::Normal;
                                     break;
                                 }
-                                Self::push_bounded(data, overflowed, 0x1B);
-                                Self::push_bounded(data, overflowed, b);
+                                // Aborted iTerm OSC interrupted by another ESC sequence.
+                                data.clear();
+                                *overflowed = false;
+                                i -= 1;
+                                self.state = InterceptorState::Esc;
+                                break;
                             }
                         } else if let Some(rel) = find_osc_term(&bytes[i..]) {
                             let chunk = &bytes[i..i + rel];
@@ -776,4 +871,37 @@ fn parse_xtsmgraphics<'a>(csi: &[u8]) -> Option<StreamAction<'a>> {
         action,
         value,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_esc_aborts_incomplete_control_strings_per_ecma48() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"\x1b_Ga=T,f=32;AAAA\x1b[31mhi", "kitty_apc"),
+            (b"\x1bPq#0;2;0;0;0#0!\x1b[31mhi", "sixel_dcs"),
+            (b"\x1b]1337;File=inline=1:AAAA\x1b[31mhi", "iterm_osc"),
+        ];
+
+        for &(input, label) in cases {
+            let mut interceptor = StreamInterceptor::new();
+            let mut passthrough = Vec::new();
+            let mut got_graphics = false;
+            interceptor.feed(input, |action| match action {
+                StreamAction::PassThrough(bytes) => passthrough.extend_from_slice(bytes),
+                StreamAction::KittyApc(_)
+                | StreamAction::KittyApcSlice(_)
+                | StreamAction::SixelDcs { .. }
+                | StreamAction::ITermOsc(_) => got_graphics = true,
+                _ => {}
+            });
+            assert!(!got_graphics, "{label} must abort without emitting graphics");
+            assert_eq!(
+                passthrough, b"\x1b[31mhi",
+                "{label} must recover to Esc and pass through interrupting CSI"
+            );
+        }
+    }
 }

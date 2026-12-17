@@ -59,6 +59,8 @@ public final class TerminalEmulator {
     public static final int PLACEMENT_FLAG_ENCODED = 1 << 2;
     public static final int IMAGE_FORMAT_RGBA8888 = 0;
     public static final int IMAGE_FORMAT_ENCODED = 1;
+    public static final int COPY_TO_BITMAP_UNSUPPORTED = -2;
+    public static final int COPY_TO_BITMAP_DIM_MISMATCH = -3;
 
     public static final class LinkTarget {
         public static final int KIND_URL = 0;
@@ -653,6 +655,11 @@ public final class TerminalEmulator {
         return (h == 0 || directBuf == null) ? 0 : NativeTerminal.copyImagePixels(h, imageId, directBuf, outMeta4);
     }
 
+    public int copyImagePixelsToBitmap(int imageId, Object bitmap, int[] outMeta4) {
+        long h = mNativeHandle;
+        return (h == 0 || bitmap == null) ? 0 : NativeTerminal.copyImagePixelsToBitmap(h, imageId, bitmap, outMeta4);
+    }
+
     public int[] searchTranscript(String query, boolean caseSensitive, boolean useRegex, int maxMatches) {
         long h = mNativeHandle;
         if (h == 0 || query == null || query.isEmpty() || maxMatches <= 0) {
@@ -677,6 +684,12 @@ public final class TerminalEmulator {
     public int jumpToPrompt(int currentTopRow, int direction) {
         long h = mNativeHandle;
         return h == 0 ? Integer.MIN_VALUE : NativeTerminal.jumpToPrompt(h, currentTopRow, direction);
+    }
+
+    @androidx.annotation.Nullable
+    public String getLastCommandOutput() {
+        long h = mNativeHandle;
+        return h == 0 ? null : NativeTerminal.getLastCommandOutput(h);
     }
 
     public void setBoldAsBright(boolean enabled) {

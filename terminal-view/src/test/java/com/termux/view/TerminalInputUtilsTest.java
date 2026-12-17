@@ -135,8 +135,8 @@ public class TerminalInputUtilsTest {
         Assert.assertTrue(TerminalRenderer.isGeometricChar('╚'));
         Assert.assertTrue(TerminalRenderer.isGeometricChar('╝'));
         Assert.assertTrue(TerminalRenderer.isGeometricChar('╬'));
-        // Dashed box lines are not drawn geometrically so they cleanly fall back to font glyphs.
-        Assert.assertFalse(TerminalRenderer.isGeometricChar('┄'));
+        // Dashed box lines are also drawn geometrically as crisp vectors.
+        Assert.assertTrue(TerminalRenderer.isGeometricChar('┄'));
     }
 
     @Test

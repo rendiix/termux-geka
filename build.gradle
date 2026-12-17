@@ -29,10 +29,58 @@ buildscript {
             } catch (Exception ignored) {}
             return detected.isEmpty() ? ["arm64-v8a"] : detected
         }()
+        termuxNdkVersion = {
+            def override = System.getenv("JITPACK_NDK_VERSION")?.trim()
+            if (override) {
+                return override
+            }
+            def configured = project.findProperty("ndkVersion")?.toString()?.trim()
+            def sdkDirPath = null
+            def localPropsFile = project.file("local.properties")
+            if (localPropsFile.isFile()) {
+                def localProps = new Properties()
+                localPropsFile.withInputStream { localProps.load(it) }
+                sdkDirPath = localProps.getProperty("sdk.dir")?.trim()
+            }
+            if (!sdkDirPath) {
+                sdkDirPath = System.getenv("ANDROID_HOME")?.trim() ?: System.getenv("ANDROID_SDK_ROOT")?.trim()
+            }
+            if (sdkDirPath) {
+                def ndkBaseDir = new File(sdkDirPath, "ndk")
+                if (configured && new File(new File(ndkBaseDir, configured), "source.properties").isFile()) {
+                    return configured
+                }
+                if (ndkBaseDir.isDirectory()) {
+                    def validNdks = (ndkBaseDir.listFiles() ?: ([] as File[])).findAll { dir ->
+                        dir.isDirectory() && new File(dir, "source.properties").isFile()
+                    }
+                    if (!validNdks.isEmpty()) {
+                        def parseParts = { String name ->
+                            name.tokenize('.').collect { seg ->
+                                seg.isInteger() ? seg.toInteger() : 0
+                            }
+                        }
+                        def best = validNdks.sort(false, { a, b ->
+                            def pa = parseParts(a.name)
+                            def pb = parseParts(b.name)
+                            def len = Math.max(pa.size(), pb.size())
+                            for (int i = 0; i < len; i++) {
+                                def va = i < pa.size() ? pa[i] : 0
+                                def vb = i < pb.size() ? pb[i] : 0
+                                if (va != vb) return va <=> vb
+                            }
+                            return a.name <=> b.name
+                        } as Comparator).last()
+                        return best.name
+                    }
+                }
+            }
+            return configured
+        }()
     }
     repositories {
         google()
-        maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2" }
         mavenCentral()
     }
     dependencies {
@@ -46,8 +94,8 @@ buildscript {
 allprojects {
     repositories {
         google()
-        maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2" }
         mavenCentral()
-        maven { url "https://jitpack.io" }
+        maven { url = "https://jitpack.io" }
     }
 }

@@ -1,15 +1,17 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
-android {
-    namespace "com.termux.emulator"
+def rustJniOutputBaseDir = layout.buildDirectory.dir("generated/rustJniLibs").get().asFile
 
-    compileSdkVersion project.properties.compileSdkVersion.toInteger()
-    ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
+android {
+    namespace = "com.termux.emulator"
+
+    compileSdk = project.properties.compileSdkVersion.toInteger()
+    ndkVersion = rootProject.ext.termuxNdkVersion
 
     defaultConfig {
-        minSdkVersion project.properties.minSdkVersion.toInteger()
-        targetSdkVersion project.properties.targetSdkVersion.toInteger()
+        minSdk = project.properties.minSdkVersion.toInteger()
+        targetSdk = project.properties.targetSdkVersion.toInteger()
         consumerProguardFiles 'consumer-rules.pro'
 
         ndk {
@@ -19,20 +21,20 @@ android {
 
     sourceSets {
         main {
-            jniLibs.srcDirs += "$buildDir/generated/rustJniLibs"
+            jniLibs.srcDirs += rustJniOutputBaseDir
         }
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled = false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     testOptions {
@@ -49,7 +51,6 @@ android {
 }
 
 def rustProjectDir = file("../termux-core")
-def rustJniOutputBaseDir = file("$buildDir/generated/rustJniLibs")
 def cargoExe = new File(System.getProperty("user.home"), ".cargo/bin/cargo")
 def cargoCommand = cargoExe.exists() ? cargoExe.absolutePath : "cargo"
 
@@ -135,7 +136,7 @@ afterEvaluate {
     }
 }
 
-tasks.withType(Test) {
+tasks.withType(Test).configureEach {
     dependsOn(tasks.named("buildRustHost"))
     systemProperty "java.library.path", new File(rustProjectDir, "target/debug").absolutePath
     testLogging {
@@ -148,7 +149,7 @@ dependencies {
     testImplementation "junit:junit:4.13.2"
 }
 
-task sourceJar(type: Jar) {
+def sourceJar = tasks.register("sourceJar", Jar) {
     from android.sourceSets.main.java.srcDirs
     archiveClassifier = "sources"
 }

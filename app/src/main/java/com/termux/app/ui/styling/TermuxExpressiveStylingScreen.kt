@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,7 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -54,6 +52,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.termux.R
 import com.termux.app.styling.STYLING_CUSTOM_ID
 import com.termux.app.styling.StylingTab
+import com.termux.app.ui.components.ExpressiveDialogSurface
+import com.termux.app.ui.components.ObsidianDialogTitle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -251,32 +251,29 @@ fun TermuxExpressiveStylingScreen(
     val licenseTitle = state.licenseDialogTitle
     val licenseContent = state.licenseDialogContent
     if (licenseTitle != null && licenseContent != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissLicense,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Text(
-                    text = licenseTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+        ExpressiveDialogSurface(onDismiss = viewModel::dismissLicense) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+            ) {
+                ObsidianDialogTitle(
+                    title = licenseTitle,
+                    onClose = viewModel::dismissLicense,
+                    closeContentDescription = stringResource(R.string.common_close)
                 )
-            },
-            text = {
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = licenseContent,
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState())
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::dismissLicense) {
-                    Text(stringResource(R.string.common_close))
-                }
             }
-        )
+        }
     }
 }
 

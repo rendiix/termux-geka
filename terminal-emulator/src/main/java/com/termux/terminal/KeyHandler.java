@@ -416,12 +416,27 @@ public final class KeyHandler {
                     return "\033[127" + (mod > 1 ? ";" + mod : "") + "u";
                 }
                 return null;
+            case KEYCODE_SPACE:
+                if (((kittyFlags & TerminalEmulator.KITTY_FLAG_DISAMBIGUATE) != 0
+                        && (keyMode & (KEYMOD_CTRL | KEYMOD_ALT)) != 0) || reportAll) {
+                    return "\033[32" + (mod > 1 ? ";" + mod : "") + "u";
+                }
+                return null;
+            case KEYCODE_F3:
+                if ((kittyFlags & TerminalEmulator.KITTY_FLAG_DISAMBIGUATE) != 0 || reportAll) {
+                    return mod > 1 ? "\033[13;" + mod + "~" : "\033[13~";
+                }
+                return null;
             default:
                 return null;
         }
     }
 
     public static String getKittyCodePoint(int codePoint, boolean ctrlDown, boolean altDown, boolean shiftDown, int kittyFlags) {
+        return getKittyCodePoint(codePoint, 0, ctrlDown, altDown, shiftDown, kittyFlags);
+    }
+
+    public static String getKittyCodePoint(int codePoint, int baseCodePoint, boolean ctrlDown, boolean altDown, boolean shiftDown, int kittyFlags) {
         if (kittyFlags == 0) {
             return null;
         }
@@ -431,8 +446,15 @@ public final class KeyHandler {
         }
         if ((kittyFlags & TerminalEmulator.KITTY_FLAG_DISAMBIGUATE) != 0 && (ctrlDown || altDown) && codePoint > 0) {
             int baseCp = codePoint;
-            if (shiftDown && baseCp >= 'A' && baseCp <= 'Z') {
-                baseCp = baseCp - 'A' + 'a';
+            if (shiftDown) {
+                if (baseCodePoint > 0 && baseCodePoint != codePoint) {
+                    baseCp = baseCodePoint;
+                } else if (baseCp >= 'A' && baseCp <= 'Z') {
+                    baseCp = baseCp - 'A' + 'a';
+                }
+                if ((kittyFlags & TerminalEmulator.KITTY_FLAG_REPORT_ALTERNATE) != 0 && baseCp != codePoint) {
+                    return "\033[" + baseCp + ":" + codePoint + ";" + mod + "u";
+                }
             }
             return "\033[" + baseCp + ";" + mod + "u";
         }

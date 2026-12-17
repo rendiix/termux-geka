@@ -70,7 +70,9 @@ public final class NativeTerminal {
     public static native String[] pollEvents(long handle, int[] outStats);
     public static native int getVisiblePlacements(long handle, int[] outInts);
     public static native int copyImagePixels(long handle, int imageId, ByteBuffer directBuf, int[] outMeta4);
+    public static native int copyImagePixelsToBitmap(long handle, int imageId, Object bitmap, int[] outMeta4);
     public static native int[] searchTranscript(long handle, String query, boolean caseSensitive, boolean useRegex, int maxMatches);
     public static native int jumpToPrompt(long handle, int currentTopRow, int direction);
+    public static native String getLastCommandOutput(long handle);
     public static native void setBoldAsBright(long handle, boolean enabled);
 }

@@ -5,8 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -46,7 +47,7 @@ class LocalizationAndConciseUiTest {
 
         composeRule.onNodeWithText("Rename Session").assertIsDisplayed()
         composeRule.onNodeWithText("Close Session").assertIsDisplayed()
-        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         composeRule.onAllNodesWithText("Beri nama kustom untuk sesi ini").assertCountEquals(0)
         composeRule.onAllNodesWithText("Hentikan proses & tutup sesi").assertCountEquals(0)
     }

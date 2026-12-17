@@ -235,6 +235,10 @@
     <string name="split_action_single">1 Layar</string>
     <string name="split_action_cycle">Pindah Panel</string>
     <string name="split_action_close_pane">Tutup Panel</string>
+    <string name="dialog_close_pane_title">Tutup Panel</string>
+    <string name="dialog_close_pane_only_title">Tutup Saja</string>
+    <string name="dialog_close_pane_kill_title">Hentikan Sesi</string>
+    <string name="dialog_close_pane_remove_title">Hapus Sesi</string>
     <string name="split_action_customize_layouts">Atur Tata Letak (Maks. %1$d)</string>
     <string name="split_zone_cd">Zona %1$s %2$d</string>
     <string name="split_pane_maximize_cd">Perbesar panel</string>

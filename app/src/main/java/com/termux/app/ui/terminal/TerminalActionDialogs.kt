@@ -4,15 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,19 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,7 +34,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,9 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,8 +49,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.R
-import com.termux.app.ui.components.ExpressiveDialogHeader
+import com.termux.app.ui.components.CompactActionMenuDialog
+import com.termux.app.ui.components.CompactMenuAction
 import com.termux.app.ui.components.ExpressiveDialogSurface
+import com.termux.app.ui.components.ObsidianDialogTitle
+import com.termux.app.ui.components.ObsidianPrimaryButton
+import com.termux.app.ui.components.ObsidianSecondaryButton
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -81,24 +69,23 @@ fun UrlSelectionDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp)
+                .padding(20.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = Icons.Default.Link,
-                iconTint = MaterialTheme.colorScheme.primary,
-                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+            ObsidianDialogTitle(
                 title = stringResource(R.string.dialog_urls_title),
                 subtitle = if (urls.isEmpty()) null else stringResource(R.string.dialog_urls_subtitle_hint),
-                badgeText = if (urls.isNotEmpty()) "${urls.size}" else null
+                badgeText = if (urls.isNotEmpty()) "${urls.size}" else null,
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_close)
             )
 
             Spacer(modifier = Modifier.height(14.dp))
 
             if (urls.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -110,9 +97,9 @@ fun UrlSelectionDialog(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp)
@@ -121,7 +108,7 @@ fun UrlSelectionDialog(
                         itemsIndexed(urls) { index, url ->
                             if (index > 0) {
                                 HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
                                     thickness = 0.6.dp,
                                     modifier = Modifier.padding(horizontal = 12.dp)
                                 )
@@ -139,7 +126,7 @@ fun UrlSelectionDialog(
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -160,7 +147,7 @@ fun UrlSelectionDialog(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = stringResource(R.string.dialog_urls_open_cd),
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -180,17 +167,6 @@ fun UrlSelectionDialog(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = stringResource(R.string.common_close), fontWeight = FontWeight.Medium)
-                }
-            }
         }
     }
 }
@@ -207,17 +183,16 @@ fun KillProcessConfirmDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(24.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = Icons.Default.Warning,
-                iconTint = MaterialTheme.colorScheme.error,
-                iconContainer = MaterialTheme.colorScheme.errorContainer,
+            ObsidianDialogTitle(
                 title = stringResource(R.string.dialog_kill_process_title),
-                subtitle = if (pid > 0) stringResource(R.string.dialog_kill_process_subtitle_pid, sessionTitle, pid) else sessionTitle
+                subtitle = if (pid > 0) stringResource(R.string.dialog_kill_process_subtitle_pid, sessionTitle, pid) else sessionTitle,
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_cancel)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = stringResource(R.string.dialog_kill_process_body),
@@ -225,29 +200,26 @@ fun KillProcessConfirmDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Row(
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                TextButton(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = stringResource(R.string.common_cancel))
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
+                ObsidianSecondaryButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                ObsidianPrimaryButton(
+                    text = stringResource(R.string.dialog_kill_process_confirm),
+                    destructive = true,
                     onClick = {
                         onConfirm()
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(text = stringResource(R.string.dialog_kill_process_confirm), fontWeight = FontWeight.SemiBold)
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -266,13 +238,12 @@ fun CreateNamedSessionDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(24.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = Icons.Default.AddCircleOutline,
-                iconTint = MaterialTheme.colorScheme.primary,
-                iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                title = stringResource(R.string.dialog_create_session_title)
+            ObsidianDialogTitle(
+                title = stringResource(R.string.dialog_create_session_title),
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_cancel)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -290,11 +261,11 @@ fun CreateNamedSessionDialog(
                         onDismiss()
                     }
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedBorderColor = MaterialTheme.colorScheme.outline,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                 ),
                 trailingIcon = {
@@ -311,42 +282,30 @@ fun CreateNamedSessionDialog(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Text(text = stringResource(R.string.common_cancel))
-                }
-                FilledTonalButton(
+                ObsidianSecondaryButton(
+                    text = stringResource(R.string.dialog_create_session_failsafe),
                     onClick = {
                         val cleaned = text.trim().ifEmpty { null }
                         onConfirmFailsafe(cleaned)
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(text = stringResource(R.string.dialog_create_session_failsafe), fontWeight = FontWeight.Medium)
-                }
-                Button(
+                    modifier = Modifier.weight(1f)
+                )
+                ObsidianPrimaryButton(
+                    text = stringResource(R.string.common_create),
                     onClick = {
                         val cleaned = text.trim().ifEmpty { null }
                         onConfirmNormal(cleaned)
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(text = stringResource(R.string.common_create), fontWeight = FontWeight.SemiBold)
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -362,16 +321,15 @@ fun ReportIssueConfirmDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(24.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = Icons.Default.BugReport,
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
-                title = stringResource(R.string.dialog_report_issue_title)
+            ObsidianDialogTitle(
+                title = stringResource(R.string.dialog_report_issue_title),
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_cancel)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = stringResource(R.string.dialog_report_issue_body),
@@ -379,37 +337,28 @@ fun ReportIssueConfirmDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(text = stringResource(R.string.common_cancel))
-                }
-                FilledTonalButton(
+                ObsidianSecondaryButton(
+                    text = stringResource(R.string.dialog_report_without_debug),
                     onClick = {
                         onIncludeDebugInfo(false)
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(text = stringResource(R.string.dialog_report_without_debug))
-                }
-                Button(
+                    modifier = Modifier.weight(1f)
+                )
+                ObsidianPrimaryButton(
+                    text = stringResource(R.string.dialog_report_include_debug),
                     onClick = {
                         onIncludeDebugInfo(true)
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(text = stringResource(R.string.dialog_report_include_debug), fontWeight = FontWeight.SemiBold)
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -425,17 +374,16 @@ fun MaxSessionsReachedDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(24.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = Icons.Default.Warning,
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                iconContainer = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+            ObsidianDialogTitle(
                 title = stringResource(R.string.dialog_max_sessions_title),
-                subtitle = stringResource(R.string.dialog_max_sessions_subtitle, maxSessions)
+                subtitle = stringResource(R.string.dialog_max_sessions_subtitle, maxSessions),
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_close)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = stringResource(R.string.dialog_max_sessions_body),
@@ -443,16 +391,13 @@ fun MaxSessionsReachedDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            Row(
-                horizontalArrangement = Arrangement.End,
+            ObsidianPrimaryButton(
+                text = stringResource(R.string.common_ok_got_it),
+                onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Button(onClick = onDismiss, shape = RoundedCornerShape(10.dp)) {
-                    Text(text = stringResource(R.string.common_ok_got_it), fontWeight = FontWeight.SemiBold)
-                }
-            }
+            )
         }
     }
 }
@@ -470,7 +415,7 @@ fun BootstrapProgressDialog(message: String) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 20.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             CircularProgressIndicator(
                 strokeWidth = 3.dp,
@@ -484,7 +429,6 @@ fun BootstrapProgressDialog(message: String) {
                 Text(
                     text = stringResource(R.string.application_name),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
@@ -514,16 +458,15 @@ fun BootstrapErrorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(24.dp)
         ) {
-            ExpressiveDialogHeader(
-                icon = if (canRetry) Icons.Default.Download else Icons.Default.ErrorOutline,
-                iconTint = MaterialTheme.colorScheme.error,
-                iconContainer = MaterialTheme.colorScheme.errorContainer,
-                title = title
+            ObsidianDialogTitle(
+                title = title,
+                onClose = if (!canRetry) onDismissOrAbort else null,
+                closeContentDescription = stringResource(R.string.common_close)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = message,
@@ -531,41 +474,71 @@ fun BootstrapErrorDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (canRetry && onRetry != null) {
-                    TextButton(
+            if (canRetry && onRetry != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ObsidianSecondaryButton(
+                        text = stringResource(R.string.bootstrap_error_abort),
                         onClick = onDismissOrAbort,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(text = stringResource(R.string.bootstrap_error_abort))
-                    }
-                    Button(
+                        modifier = Modifier.weight(1f)
+                    )
+                    ObsidianPrimaryButton(
+                        text = stringResource(R.string.bootstrap_error_try_again),
                         onClick = onRetry,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.bootstrap_error_try_again),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onDismissOrAbort,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = stringResource(android.R.string.ok),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
+            } else {
+                ObsidianPrimaryButton(
+                    text = stringResource(android.R.string.ok),
+                    onClick = onDismissOrAbort,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
+}
+
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun ClosePaneOptionsDialog(
+    sessionIndex: Int,
+    sessionTitle: String,
+    isRunning: Boolean,
+    onClosePaneOnly: () -> Unit,
+    onCloseAndKillSession: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    CompactActionMenuDialog(
+        title = stringResource(R.string.dialog_close_pane_title),
+        actions = listOf(
+            CompactMenuAction(
+                label = stringResource(R.string.dialog_close_pane_only_title),
+                onClick = {
+                    onClosePaneOnly()
+                    onDismiss()
+                }
+            ),
+            CompactMenuAction(
+                label = stringResource(
+                    if (isRunning) {
+                        R.string.dialog_close_pane_kill_title
+                    } else {
+                        R.string.dialog_close_pane_remove_title
+                    }
+                ),
+                destructive = true,
+                onClick = {
+                    onCloseAndKillSession()
+                    onDismiss()
+                }
+            )
+        ),
+        dismissLabel = stringResource(R.string.common_cancel),
+        onDismiss = onDismiss
+    )
 }

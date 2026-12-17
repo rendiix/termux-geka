@@ -1066,7 +1066,7 @@ public final class TerminalView extends View {
     }
 
     private boolean canSendTerminalInput() {
-        return mInputEnabled && (mTermSession == null || (mTermSession.isInputEnabled() && !mTermSession.isViewerMode()));
+        return mInputEnabled && (mTermSession == null || (mTermSession.isInputEnabled() && !mTermSession.isHeadlessMode()));
     }
 
     /** Send a simulated mouse press + release click at view-local pixel coordinates. */
@@ -1715,7 +1715,7 @@ public final class TerminalView extends View {
             if (chars != null && !chars.isEmpty() && mTermSession != null) {
                 if (mClient != null) mClient.dismissLinkActionMode();
                 scrollToBottomIfScrolled();
-                mTermSession.write(chars);
+                writeToSessionAndMirror(chars);
             }
             return true;
         } else if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH) {
@@ -1789,7 +1789,14 @@ public final class TerminalView extends View {
                     inputCodePoint(event.getDeviceId(), pendingAccent, controlDown, leftAltDown);
                 }
             }
-            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown, shiftDown);
+            int baseResult = 0;
+            if (shiftDown && (controlDown || leftAltDown)) {
+                baseResult = event.getUnicodeChar(effectiveMetaState & ~KeyEvent.META_SHIFT_MASK);
+                if ((baseResult & KeyCharacterMap.COMBINING_ACCENT) != 0) {
+                    baseResult = 0;
+                }
+            }
+            inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown, shiftDown, baseResult);
         }
 
         if (mCombiningAccent != oldCombiningAccent) invalidate();
@@ -1798,10 +1805,14 @@ public final class TerminalView extends View {
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
-        inputCodePoint(eventSource, codePoint, controlDownFromEvent, leftAltDownFromEvent, false);
+        inputCodePoint(eventSource, codePoint, controlDownFromEvent, leftAltDownFromEvent, false, 0);
     }
 
     public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent, boolean shiftDownFromEvent) {
+        inputCodePoint(eventSource, codePoint, controlDownFromEvent, leftAltDownFromEvent, shiftDownFromEvent, 0);
+    }
+
+    public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent, boolean shiftDownFromEvent, int baseCodePoint) {
         if (!mInputEnabled) return;
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null) {
             mClient.logInfo(LOG_TAG, "inputCodePoint(eventSource=" + eventSource + ", codePoint=" + codePoint + ", controlDownFromEvent=" + controlDownFromEvent + ", leftAltDownFromEvent="
@@ -1827,9 +1838,9 @@ public final class TerminalView extends View {
         if (mEmulator != null) {
             int kittyFlags = mEmulator.getKittyKeyboardFlags();
             if (kittyFlags != 0) {
-                String kittySeq = KeyHandler.getKittyCodePoint(codePoint, controlDown, altDown, shiftDown, kittyFlags);
+                String kittySeq = KeyHandler.getKittyCodePoint(codePoint, baseCodePoint, controlDown, altDown, shiftDown, kittyFlags);
                 if (kittySeq != null) {
-                    mTermSession.write(kittySeq);
+                    writeToSessionAndMirror(kittySeq);
                     return;
                 }
             }
@@ -1879,7 +1890,34 @@ public final class TerminalView extends View {
             }
 
             // If left alt, send escape before the code point to make e.g. Alt+B and Alt+F work in readline:
-            mTermSession.writeCodePoint(altDown, codePoint);
+            writeCodePointToSessionAndMirror(altDown, codePoint);
+        }
+    }
+
+    public interface InputMirror {
+        void onMirrorWrite(TerminalSession source, String data);
+        void onMirrorCodePoint(TerminalSession source, boolean altDown, int codePoint);
+    }
+
+    private InputMirror mInputMirror;
+
+    public void setInputMirror(InputMirror mirror) {
+        mInputMirror = mirror;
+    }
+
+    private void writeToSessionAndMirror(String data) {
+        mTermSession.write(data);
+        InputMirror mirror = mInputMirror;
+        if (mirror != null && data != null) {
+            mirror.onMirrorWrite(mTermSession, data);
+        }
+    }
+
+    private void writeCodePointToSessionAndMirror(boolean altDown, int codePoint) {
+        mTermSession.writeCodePoint(altDown, codePoint);
+        InputMirror mirror = mInputMirror;
+        if (mirror != null) {
+            mirror.onMirrorCodePoint(mTermSession, altDown, codePoint);
         }
     }
 
@@ -1897,7 +1935,7 @@ public final class TerminalView extends View {
         if (term == null) return false;
         String code = KeyHandler.getCode(keyCode, keyMod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode(), term.getKittyKeyboardFlags());
         if (code == null) return false;
-        mTermSession.write(code);
+        writeToSessionAndMirror(code);
         return true;
     }
 

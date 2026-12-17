@@ -52,9 +52,14 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         fun onPaneSwapRequested(fromSlot: Int, toSlot: Int)
     }
 
+    fun interface OnDividerRatiosChangedListener {
+        fun onRatiosChanged(primaryRatio: Float, secondaryRatio: Float)
+    }
+
     private data class DragPanePayload(val sourceSlot: Int)
 
     private var listener: Listener? = null
+    private var dividerRatiosListener: OnDividerRatiosChangedListener? = null
     private var primaryTerminalView: TerminalView? = null
     private val viewPool = ArrayList<TerminalView>(MAX_PANES)
     private val activeSlotViews = ArrayList<TerminalView>(MAX_PANES)
@@ -78,6 +83,8 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private var isZoomedSingle: Boolean = false
     private var unzoomPill: TextView? = null
     private val unzoomPillDrawable = GradientDrawable()
+    private var singleMediaPaneView: MediaPaneView? = null
+    private var isMediaLifecyclePaused: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val showInterpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
@@ -113,10 +120,19 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         cancelAllPaneAutoHides()
+        releaseAllMediaPanes()
     }
 
     fun setListener(listener: Listener?) {
         this.listener = listener
+    }
+
+    fun setOnDividerRatiosChangedListener(listener: OnDividerRatiosChangedListener?) {
+        this.dividerRatiosListener = listener
+    }
+
+    fun setDividerRatios(primaryRatio: Float, secondaryRatio: Float) {
+        splitGridLayout?.applyRatios(primaryRatio, secondaryRatio)
     }
 
     fun getPrimaryTerminalView(): TerminalView? = primaryTerminalView
@@ -296,9 +312,10 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 }
             }
         }
+        val singleExpectedChildren = 1 + (if (isZoomedSingle) 1 else 0) + (if (singleMediaPaneView?.parent === this) 1 else 0)
         val needsRebuild = currentPreset != effectivePreset ||
             slotViewsChanged ||
-            (effectivePreset == SplitLayoutPreset.SINGLE && childCount != 1) ||
+            (effectivePreset == SplitLayoutPreset.SINGLE && childCount != singleExpectedChildren) ||
             (effectivePreset != SplitLayoutPreset.SINGLE && paneHosts.size != assignedViews.size)
 
         val previousActiveSlot = activeSlotIndex
@@ -332,7 +349,92 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         if (needsRebuild || previousActiveSlot != clampedActive) {
             revealOnlyPaneToolbarIfAutoHide(clampedActive)
         }
+        syncMediaPanes(sessions)
         return assignedViews
+    }
+
+    fun syncMediaPanes(sessions: List<TerminalSession>) {
+        if (currentPreset == SplitLayoutPreset.SINGLE || paneHosts.isEmpty()) {
+            for (host in hostPool.values) {
+                host.bindMediaSession(null)
+            }
+            val singleSession = sessions.firstOrNull()
+            val singleView = activeSlotViews.firstOrNull() ?: primaryTerminalView
+            if (singleSession != null && singleSession.isMediaMode) {
+                val mp = singleMediaPaneView ?: MediaPaneView(context).also {
+                    if (isMediaLifecyclePaused) {
+                        it.pauseForLifecycle()
+                    }
+                    singleMediaPaneView = it
+                }
+                if (mp.parent !== this) {
+                    (mp.parent as? ViewGroup)?.removeView(mp)
+                    val insertIdx = if (unzoomPill != null && unzoomPill?.parent === this) {
+                        indexOfChild(unzoomPill).coerceAtLeast(0)
+                    } else {
+                        childCount
+                    }
+                    addView(mp, insertIdx, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                }
+                mp.visibility = View.VISIBLE
+                singleView?.visibility = View.GONE
+                mp.bindSource(singleSession.mediaSource)
+            } else {
+                singleMediaPaneView?.let { mp ->
+                    mp.release()
+                    (mp.parent as? ViewGroup)?.removeView(mp)
+                }
+                singleMediaPaneView = null
+                singleView?.visibility = View.VISIBLE
+            }
+            return
+        }
+
+        singleMediaPaneView?.let { mp ->
+            mp.release()
+            (mp.parent as? ViewGroup)?.removeView(mp)
+        }
+        singleMediaPaneView = null
+
+        val activeHosts = IdentityHashMap<PaneHostView, Boolean>(paneHosts.size)
+        for (i in paneHosts.indices) {
+            val host = paneHosts[i]
+            activeHosts[host] = true
+            val session = sessions.getOrNull(i)
+            host.bindMediaSession(if (session != null && session.isMediaMode) session else null)
+        }
+        for (host in hostPool.values) {
+            if (!activeHosts.containsKey(host)) {
+                host.bindMediaSession(null)
+            }
+        }
+    }
+
+    fun pauseAllMediaPanes() {
+        isMediaLifecyclePaused = true
+        singleMediaPaneView?.pauseForLifecycle()
+        for (host in hostPool.values) {
+            host.pauseMediaIfActive()
+        }
+    }
+
+    fun resumeAllMediaPanes() {
+        isMediaLifecyclePaused = false
+        singleMediaPaneView?.resumeFromLifecycle()
+        for (host in hostPool.values) {
+            host.resumeMediaIfActive()
+        }
+    }
+
+    fun releaseAllMediaPanes() {
+        singleMediaPaneView?.let { mp ->
+            mp.release()
+            (mp.parent as? ViewGroup)?.removeView(mp)
+        }
+        singleMediaPaneView = null
+        for (host in hostPool.values) {
+            host.bindMediaSession(null)
+        }
     }
 
     fun setActiveSlot(slotIndex: Int, titles: List<String> = lastTitles) {
@@ -621,6 +723,27 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
         }
 
+        fun applyRatios(primary: Float, secondary: Float) {
+            var updated = false
+            if (primary.isFinite()) {
+                val clamped = primary.coerceIn(0.18f, 0.82f)
+                if (clamped != primaryRatio) {
+                    primaryRatio = clamped
+                    updated = true
+                }
+            }
+            if (secondary.isFinite()) {
+                val clamped = secondary.coerceIn(0.18f, 0.82f)
+                if (clamped != secondaryRatio) {
+                    secondaryRatio = clamped
+                    updated = true
+                }
+            }
+            if (updated) {
+                requestLayout()
+            }
+        }
+
         private fun findDividerAt(x: Float, y: Float): Int {
             val xi = x.toInt()
             val yi = y.toInt()
@@ -675,6 +798,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                             lastDividerTapUptimeMs = 0L
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             requestLayout()
+                            dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
                         } else {
                             lastDividerTapIdx = pendingDividerIdx
                             lastDividerTapUptimeMs = now
@@ -704,6 +828,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                     draggingDividerIdx = -1
                     pendingDividerIdx = -1
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
                     return true
                 }
             }
@@ -929,6 +1054,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         private val closeButton: TextView
         private val dropOverlay: FrameLayout
         private val dropLabel: TextView
+        private var mediaPaneView: MediaPaneView? = null
         private val headerBgDrawable = GradientDrawable()
         private val borderDrawable = GradientDrawable()
         private val dropPillDrawable = GradientDrawable()
@@ -1214,6 +1340,43 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 terminalView,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             )
+        }
+
+        fun bindMediaSession(session: TerminalSession?) {
+            if (session != null && session.isMediaMode) {
+                val mp = mediaPaneView ?: MediaPaneView(context).also {
+                    if (isMediaLifecyclePaused) {
+                        it.pauseForLifecycle()
+                    }
+                    mediaPaneView = it
+                }
+                if (mp.parent !== contentColumn) {
+                    (mp.parent as? ViewGroup)?.removeView(mp)
+                    contentColumn.addView(
+                        mp,
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                    )
+                }
+                terminalView.visibility = View.GONE
+                mp.visibility = View.VISIBLE
+                mp.bindSource(session.mediaSource)
+            } else {
+                mediaPaneView?.let { mp ->
+                    mp.release()
+                    mp.visibility = View.GONE
+                    (mp.parent as? ViewGroup)?.removeView(mp)
+                }
+                mediaPaneView = null
+                terminalView.visibility = View.VISIBLE
+            }
+        }
+
+        fun pauseMediaIfActive() {
+            mediaPaneView?.pauseForLifecycle()
+        }
+
+        fun resumeMediaIfActive() {
+            mediaPaneView?.resumeFromLifecycle()
         }
 
         fun applyToolbarConfiguration(visibilityMode: String, styleMode: String, dragEnabled: Boolean) {

@@ -57,6 +57,13 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             val activeSlotIndex: Int,
             val enabledPresets: List<SplitLayoutPreset>
         ) : OverlayDialog
+        data class ClosePaneOptions(
+            val slotIndex: Int,
+            val sessionHandle: String,
+            val sessionIndex: Int,
+            val sessionTitle: String,
+            val isRunning: Boolean
+        ) : OverlayDialog
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -98,6 +105,11 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
     private var searchMatches by mutableStateOf(IntArray(0))
     private var activeMatchIndex by mutableStateOf(-1)
 
+    private var commandPaletteVisible by mutableStateOf(false)
+    private var broadcastInputActive by mutableStateOf(false)
+    private var broadcastPaneCount by mutableStateOf(0)
+    private var snippets by mutableStateOf<List<TerminalSnippet>>(emptyList())
+
     private fun openUrlSafely(target: String) {
         if (target.startsWith("file://", ignoreCase = true)) {
             ShareUtils.copyTextToClipboard(activity, target, activity.getString(R.string.terminal_link_file_copied))
@@ -124,6 +136,8 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             || linkPillState != null
             || showContextSheet
             || searchVisible
+            || commandPaletteVisible
+            || broadcastInputActive
             || activeDialog != null
             || TermuxToastBus.currentToast.value != null
     }
@@ -171,8 +185,10 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     SelectionPillHost()
                     LinkPillHost()
+                    BroadcastBannerHost()
                     SearchBarHost()
                     ContextSheetHost()
+                    CommandPaletteHost()
                     ExpressiveToastHost()
                 }
                 DialogHost()
@@ -295,8 +311,225 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             onFindInTerminal = {
                 closeContextSheet()
                 showSearchBar()
+            },
+            onCopyLastOutput = {
+                val targetSession = sheetSession ?: activity.currentSession
+                closeContextSheet()
+                val output = targetSession?.emulator?.lastCommandOutput
+                if (!output.isNullOrEmpty()) {
+                    ShareUtils.copyTextToClipboard(
+                        activity,
+                        output,
+                        activity.getString(R.string.msg_last_output_copied)
+                    )
+                } else {
+                    TermuxToastBus.show(
+                        activity.getString(R.string.msg_no_last_output),
+                        false,
+                        com.termux.shared.ui.ToastTone.INFO
+                    )
+                }
+            },
+            onOpenCommandPalette = {
+                closeContextSheet()
+                showCommandPalette()
             }
         )
+    }
+
+    @Composable
+    private fun BroadcastBannerHost() {
+        BroadcastInputBanner(
+            visible = broadcastInputActive,
+            paneCount = broadcastPaneCount,
+            onDisable = { activity.setBroadcastInputEnabled(false) }
+        )
+    }
+
+    @Composable
+    private fun CommandPaletteHost() {
+        val items = if (commandPaletteVisible) buildPaletteItems() else emptyList()
+        TerminalCommandPalette(
+            visible = commandPaletteVisible,
+            items = items,
+            onDismiss = { dismissCommandPalette() },
+            onAddSnippet = { title, command, openInNewSession ->
+                val file = TerminalSnippetsRepository.defaultFile(activity)
+                snippets = TerminalSnippetsRepository.add(file, title, command, openInNewSession)
+            }
+        )
+    }
+
+    private fun buildPaletteItems(): List<PaletteItem> {
+        val out = ArrayList<PaletteItem>()
+        val currentSession = activity.currentSession
+        val currentHandle = currentSession?.mHandle
+
+        out.add(PaletteItem(
+            id = "act-find",
+            title = activity.getString(R.string.terminal_context_find),
+            subtitle = "Ctrl+Alt+F",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = { showSearchBar() }
+        ))
+        out.add(PaletteItem(
+            id = "act-copy-last-output",
+            title = activity.getString(R.string.action_copy_last_output),
+            subtitle = "",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = {
+                val output = currentSession?.emulator?.lastCommandOutput
+                if (!output.isNullOrEmpty()) {
+                    ShareUtils.copyTextToClipboard(
+                        activity,
+                        output,
+                        activity.getString(R.string.msg_last_output_copied)
+                    )
+                } else {
+                    TermuxToastBus.show(
+                        activity.getString(R.string.msg_no_last_output),
+                        false,
+                        com.termux.shared.ui.ToastTone.INFO
+                    )
+                }
+            }
+        ))
+        if (activity.isSplitModeActive) {
+            out.add(PaletteItem(
+                id = "act-broadcast",
+                title = activity.getString(R.string.action_broadcast_input),
+                subtitle = "Ctrl+Alt+B",
+                category = PaletteCategory.ACTION,
+                badge = if (activity.isBroadcastInputEnabled) "ON" else null,
+                onExecute = { activity.toggleBroadcastInput() }
+            ))
+            out.add(PaletteItem(
+                id = "act-split-close-pane",
+                title = activity.getString(R.string.split_action_close_pane),
+                subtitle = "Ctrl+Alt+W",
+                category = PaletteCategory.ACTION,
+                badge = null,
+                onExecute = { activity.requestCloseSplitPane(activity.activeSplitSlotIndex) }
+            ))
+            out.add(PaletteItem(
+                id = "act-split-exit",
+                title = "Exit Split Mode",
+                subtitle = "",
+                category = PaletteCategory.ACTION,
+                badge = null,
+                onExecute = { activity.exitSplitMode() }
+            ))
+        } else if (currentHandle != null) {
+            out.add(PaletteItem(
+                id = "act-split-2v",
+                title = "Split Top / Bottom",
+                subtitle = "Ctrl+Alt+H",
+                category = PaletteCategory.ACTION,
+                badge = null,
+                onExecute = { activity.applySplitLayout(currentHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 0) }
+            ))
+            out.add(PaletteItem(
+                id = "act-split-2h",
+                title = "Split Left / Right",
+                subtitle = "Ctrl+Alt+S",
+                category = PaletteCategory.ACTION,
+                badge = null,
+                onExecute = { activity.applySplitLayout(currentHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0) }
+            ))
+            out.add(PaletteItem(
+                id = "act-split-4",
+                title = "Split 4-Pane Grid",
+                subtitle = "",
+                category = PaletteCategory.ACTION,
+                badge = null,
+                onExecute = { activity.applySplitLayout(currentHandle, SplitLayoutPreset.SPLIT_4_GRID, 0) }
+            ))
+        }
+        out.add(PaletteItem(
+            id = "act-new-session",
+            title = "New Session",
+            subtitle = "Ctrl+Alt+C",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = { activity.termuxTerminalSessionClient?.addNewSession(false, null) }
+        ))
+        out.add(PaletteItem(
+            id = "act-select-url",
+            title = activity.getString(R.string.terminal_context_select_url),
+            subtitle = "Ctrl+Alt+U",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = { activity.termuxTerminalViewClient?.showUrlSelection() }
+        ))
+        out.add(PaletteItem(
+            id = "act-reset",
+            title = activity.getString(R.string.terminal_context_reset),
+            subtitle = "",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = { activity.resetTerminalSession(currentSession) }
+        ))
+        out.add(PaletteItem(
+            id = "act-settings",
+            title = activity.getString(R.string.action_open_settings),
+            subtitle = "",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = { activity.startActivity(android.content.Intent(activity, SettingsActivity::class.java)) }
+        ))
+
+        val service = activity.termuxService
+        if (service != null) {
+            for (tsWrapper in service.termuxSessions) {
+                val ts = tsWrapper.terminalSession ?: continue
+                val title = ts.title?.takeIf { it.isNotBlank() }
+                    ?: ts.mSessionName?.takeIf { it.isNotBlank() }
+                    ?: "Session"
+                val cwd = ts.cwd ?: ""
+                out.add(PaletteItem(
+                    id = "sess-${ts.mHandle}",
+                    title = title,
+                    subtitle = cwd,
+                    category = PaletteCategory.SESSION,
+                    badge = if (ts === currentSession) "Active" else null,
+                    onExecute = { activity.termuxTerminalSessionClient?.setCurrentSession(ts) }
+                ))
+            }
+        }
+
+        for (snip in snippets) {
+            out.add(PaletteItem(
+                id = "snip-${snip.id}",
+                title = snip.title,
+                subtitle = snip.command,
+                category = PaletteCategory.SNIPPET,
+                badge = if (snip.openInNewSession) "New" else null,
+                canDelete = true,
+                onExecute = { executeSnippet(snip) },
+                onDelete = {
+                    val file = TerminalSnippetsRepository.defaultFile(activity)
+                    snippets = TerminalSnippetsRepository.delete(file, snip.id)
+                }
+            ))
+        }
+        return out
+    }
+
+    private fun executeSnippet(snippet: TerminalSnippet) {
+        if (snippet.openInNewSession) {
+            activity.termuxTerminalSessionClient?.addNewSession(false, snippet.title)
+            val created = activity.currentSession
+            if (created != null && created.isRunning) {
+                created.write(snippet.command + "\r")
+            }
+        } else {
+            val active = activity.currentSession
+            if (active != null && active.isRunning) {
+                active.write(snippet.command + "\r")
+            }
+        }
     }
 
     @Composable
@@ -430,7 +663,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                     },
                     enabledPresets = dialog.enabledPresets,
                     onCloseActivePane = if (dialog.currentPreset != SplitLayoutPreset.SINGLE) {
-                        { activity.closeSplitPane(dialog.activeSlotIndex) }
+                        { activity.requestCloseSplitPane(dialog.activeSlotIndex) }
                     } else null,
                     onCyclePane = if (dialog.currentPreset != SplitLayoutPreset.SINGLE) {
                         { activity.cycleSplitPane(true) }
@@ -443,6 +676,16 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
                             activity.startActivity(SettingsActivity.newIntentForSplitPane(activity))
                         }
                     },
+                    onDismiss = { if (activeDialog === dialog) setDialog(null) }
+                )
+            }
+            is OverlayDialog.ClosePaneOptions -> {
+                ClosePaneOptionsDialog(
+                    sessionIndex = dialog.sessionIndex,
+                    sessionTitle = dialog.sessionTitle,
+                    isRunning = dialog.isRunning,
+                    onClosePaneOnly = { activity.closeSplitPaneByHandle(dialog.sessionHandle, dialog.slotIndex) },
+                    onCloseAndKillSession = { activity.closeSplitPaneAndKillSession(dialog.sessionHandle, dialog.slotIndex) },
                     onDismiss = { if (activeDialog === dialog) setDialog(null) }
                 )
             }
@@ -693,6 +936,51 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         }
     }
 
+    fun showClosePaneOptions(
+        slotIndex: Int,
+        sessionHandle: String,
+        sessionIndex: Int,
+        sessionTitle: String,
+        isRunning: Boolean
+    ) {
+        runOnMain {
+            setDialog(OverlayDialog.ClosePaneOptions(
+                slotIndex = slotIndex,
+                sessionHandle = sessionHandle,
+                sessionIndex = sessionIndex,
+                sessionTitle = sessionTitle,
+                isRunning = isRunning
+            ))
+        }
+    }
+
+    fun showCommandPalette() {
+        runOnMain {
+            dismissLinkTargetPillInternal()
+            if (showContextSheet) showContextSheet = false
+            snippets = TerminalSnippetsRepository.load(TerminalSnippetsRepository.defaultFile(activity))
+            commandPaletteVisible = true
+            syncOverlayVisibility()
+        }
+    }
+
+    fun dismissCommandPalette() {
+        runOnMain {
+            if (!commandPaletteVisible) return@runOnMain
+            commandPaletteVisible = false
+            syncOverlayVisibility()
+            activity.terminalView?.requestFocus()
+        }
+    }
+
+    fun setBroadcastInputActive(active: Boolean, paneCount: Int) {
+        runOnMain {
+            broadcastInputActive = active
+            broadcastPaneCount = paneCount
+            syncOverlayVisibility()
+        }
+    }
+
     fun showSearchBar() {
         runOnMain {
             dismissLinkTargetPillInternal()
@@ -754,6 +1042,9 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             if (showContextSheet) {
                 closeContextSheet()
             }
+            if (commandPaletteVisible) {
+                dismissCommandPalette()
+            }
             if (searchVisible) {
                 dismissSearchBar()
             }
@@ -778,6 +1069,9 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             dismissLinkTargetPillInternal()
             selectionPillState = SelectionPillUiState()
             showContextSheet = false
+            commandPaletteVisible = false
+            broadcastInputActive = false
+            broadcastPaneCount = 0
             searchVisible = false
             searchMatches = IntArray(0)
             activeMatchIndex = -1

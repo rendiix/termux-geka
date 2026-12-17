@@ -120,7 +120,7 @@ Usage: termux-pane <command> [args...]
 
 Commands:
   list [--json]                       List active panes and sessions
-  ensure --name NAME [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec] [--no-focus] [--no-input] [--title TITLE]
+  ensure --name NAME [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec|media] [--url URL_OR_PATH] [--no-focus] [--no-input] [--title TITLE]
                                       Idempotently create or reuse named pane without stealing focus
   write <target> [--clear] [--title TITLE] [--scroll bottom|top|keep] [<text...> | -]
                                       Write UTF-8/ANSI directly to viewer/pane screen (stdin if - or omitted)
@@ -134,7 +134,7 @@ Commands:
   split <1|2v|2h|3t|3l|4|auto> [target] [slot|auto] [--no-focus]
                                       Apply Windows 11-style split layout
   focus <target>                      Focus target pane/session
-  new [--name NAME] [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec] [--no-focus] [--no-input] [--title TITLE]
+  new [--name NAME] [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec|media] [--url URL_OR_PATH] [--no-focus] [--no-input] [--title TITLE]
                                       Create new session (optionally split)
   help                                Show this help
 
@@ -320,6 +320,7 @@ case "${'$'}cmd" in
         title=""
         remain_flag=""
         exec_cmd=""
+        media_url=""
         while [ "${'$'}#" -gt 0 ]; do
             case "${'$'}1" in
                 --name) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; name="${'$'}2"; shift 2 ;;
@@ -328,6 +329,7 @@ case "${'$'}cmd" in
                 --mode) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; mode="${'$'}2"; shift 2 ;;
                 --title) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; title="${'$'}2"; shift 2 ;;
                 --cmd) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; exec_cmd="${'$'}2"; shift 2 ;;
+                --url) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; media_url="${'$'}2"; shift 2 ;;
                 --no-focus) focus_flag="0"; shift ;;
                 --focus) focus_flag="1"; shift ;;
                 --no-input) input_flag="0"; shift ;;
@@ -346,8 +348,34 @@ case "${'$'}cmd" in
             esac
         done
         if [ "${'$'}cmd" = "ensure" ] && [ -z "${'$'}name" ]; then
-            echo "Usage: termux-pane ensure --name <NAME> [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec] [--no-focus] [--no-input] [--title TITLE]" >&2
+            echo "Usage: termux-pane ensure --name <NAME> [--split PRESET|auto] [--slot 1..4|auto] [--mode shell|viewer|exec|media] [--url URL_OR_PATH] [--no-focus] [--no-input] [--title TITLE]" >&2
             exit 2
+        fi
+        if [ -n "${'$'}media_url" ]; then
+            case "${'$'}media_url" in
+                http://youtube.com/*|https://youtube.com/*|http://www.youtube.com/*|https://www.youtube.com/*|http://m.youtube.com/*|https://m.youtube.com/*|http://music.youtube.com/*|https://music.youtube.com/*|http://youtu.be/*|https://youtu.be/*)
+                    if command -v yt-dlp >/dev/null 2>&1; then
+                        resolved_url="${'$'}(yt-dlp --no-playlist -f 'best[ext=mp4][height<=720]/best[height<=720]/best' -g "${'$'}media_url" 2>/dev/null | head -n1)"
+                        if [ -n "${'$'}resolved_url" ]; then
+                            media_url="${'$'}resolved_url"
+                        fi
+                    fi
+                    ;;
+                *://*|/*)
+                    ;;
+                *)
+                    if command -v realpath >/dev/null 2>&1; then
+                        resolved_path="${'$'}(realpath -m "${'$'}media_url" 2>/dev/null)"
+                        if [ -n "${'$'}resolved_path" ]; then
+                            media_url="${'$'}resolved_path"
+                        else
+                            media_url="${'$'}PWD/${'$'}media_url"
+                        fi
+                    else
+                        media_url="${'$'}PWD/${'$'}media_url"
+                    fi
+                    ;;
+            esac
         fi
         q="name=${'$'}(urlencode "${'$'}name")&split=${'$'}(urlencode "${'$'}split")"
         if [ -n "${'$'}slot" ]; then q="${'$'}q&slot=${'$'}(urlencode "${'$'}slot")"; fi
@@ -357,6 +385,7 @@ case "${'$'}cmd" in
         if [ -n "${'$'}title" ]; then q="${'$'}q&title=${'$'}(urlencode "${'$'}title")"; fi
         if [ -n "${'$'}remain_flag" ]; then q="${'$'}q&remain_on_exit=${'$'}remain_flag"; fi
         if [ -n "${'$'}exec_cmd" ]; then q="${'$'}q&cmd=${'$'}(urlencode "${'$'}exec_cmd")"; fi
+        if [ -n "${'$'}media_url" ]; then q="${'$'}q&url=${'$'}(urlencode "${'$'}media_url")"; fi
         exec curl -sS --fail-with-body -X POST \
             -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
             "${'$'}BASE_URL${'$'}endpoint?${'$'}q"

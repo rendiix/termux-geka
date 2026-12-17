@@ -129,7 +129,7 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     @Override
     public boolean sendText(@NonNull String handle, @NonNull String text) {
         TerminalSession ts = mService.getTerminalSessionForHandle(handle);
-        if (ts == null || !ts.isRunning() || !ts.isInputEnabled() || ts.isViewerMode()) return false;
+        if (ts == null || !ts.isRunning() || !ts.isInputEnabled() || ts.isHeadlessMode()) return false;
         ts.write(text);
         return true;
     }
@@ -281,6 +281,10 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
             if (existing != null) {
                 if (request.getTitle() != null && !request.getTitle().trim().isEmpty()) {
                     existing.setExplicitTitle(request.getTitle().trim());
+                }
+                if (existing.isMediaMode() && request.getExecCommand() != null && !request.getExecCommand().trim().isEmpty()) {
+                    existing.setMediaSource(request.getExecCommand().trim());
+                    activity.refreshMediaPanes();
                 }
                 if (request.getSplitPreset() != null || request.getAutoSplit()
                     || request.getSlotIndex() != null || !activity.isSessionVisibleInAnyPane(existing)) {

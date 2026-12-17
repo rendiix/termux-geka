@@ -567,8 +567,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
 
         val rawMode = query["mode"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val mode = if (rawMode.isEmpty()) "shell" else rawMode
-        if (mode != "shell" && mode != "viewer" && mode != "exec") {
-            PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid mode: $rawMode (expected shell, viewer, or exec)\n")
+        if (mode != "shell" && mode != "viewer" && mode != "exec" && mode != "media") {
+            PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid mode: $rawMode (expected shell, viewer, exec, or media)\n")
             return null
         }
 
@@ -595,7 +595,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             parsed - 1
         }
 
-        val defaultInput = (mode != "viewer")
+        val defaultInput = (mode != "viewer" && mode != "media")
         val inputEnabled = parseOptionalBoolean(query["input"], defaultInput) ?: run {
             PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid input value\n")
             return null
@@ -609,7 +609,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             return null
         }
         val title = query["title"]?.trim()?.takeIf { it.isNotEmpty() }
-        val execCommand = query["cmd"]?.trim()?.takeIf { it.isNotEmpty() }
+        val execCommand = query["url"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: query["cmd"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: body.trim().takeIf { it.isNotEmpty() }
 
         return PaneIpcBridge.CreateOrEnsureRequest(

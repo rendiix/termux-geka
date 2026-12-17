@@ -101,6 +101,7 @@ class ExtraKeysRepository(
             context?.let { ctx ->
                 val reloadIntent = Intent(TERMUX_ACTIVITY.ACTION_RELOAD_STYLE).apply {
                     `package` = ctx.packageName
+                    @Suppress("DEPRECATION")
                     putExtra(TERMUX_ACTIVITY.EXTRA_RELOAD_STYLE, TermuxStylingManager.STYLE_TARGET_EXTRA_KEYS)
                     putExtra(TERMUX_ACTIVITY.EXTRA_RECREATE_ACTIVITY, false)
                 }

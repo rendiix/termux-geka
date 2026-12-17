@@ -703,13 +703,11 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getVisiblePlaceme
         let mut ints = {
             let _wait = UiWaitGuard::new(s);
             let mut eng = s.engine.lock();
+            if eng.graphics.has_running_animations() {
+                eng.advance_animations();
+            }
             let mut v = std::mem::take(&mut eng.visible_placements_scratch);
-            eng.graphics.collect_visible_placements(
-                eng.is_alt_screen(),
-                eng.viewport_abs_top(),
-                eng.rows as i32,
-                &mut v,
-            );
+            eng.collect_visible_placements(&mut v);
             v
         };
         let len = ints.len();
@@ -789,6 +787,336 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_copyImagePixels(
             }
         }
         len as jint
+    })
+}
+
+const COPY_TO_BITMAP_UNSUPPORTED: jint = -2;
+const COPY_TO_BITMAP_DIM_MISMATCH: jint = -3;
+
+#[repr(C)]
+#[derive(Default)]
+struct AndroidBitmapInfo {
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: i32,
+    flags: u32,
+}
+
+const ANDROID_BITMAP_RESULT_SUCCESS: libc::c_int = 0;
+const ANDROID_BITMAP_FORMAT_RGBA_8888: i32 = 1;
+const ANDROID_BITMAP_FLAGS_ALPHA_MASK: u32 = 0x3;
+const ANDROID_BITMAP_FLAGS_ALPHA_UNPREMUL: u32 = 0x2;
+
+#[inline]
+fn rgba_slice_all_opaque(src: &[u8]) -> bool {
+    let (chunks, rem) = src.as_chunks::<16>();
+    for c in chunks {
+        let a = c[3] & c[7] & c[11] & c[15];
+        if a != 0xFF {
+            return false;
+        }
+    }
+    let (px_chunks, _) = rem.as_chunks::<4>();
+    for px in px_chunks {
+        if px[3] != 0xFF {
+            return false;
+        }
+    }
+    true
+}
+
+/// Copies `h` rows of straight RGBA8888 pixels (`row_bytes = w * 4`) into a locked Android
+/// `ARGB_8888` bitmap pixel buffer with byte `stride`, premultiplying RGB by alpha when
+/// `premultiply` is true and any pixel is non-opaque.
+///
+/// # Safety
+/// `dst_base` must be valid for writes of at least `(h - 1) * stride + row_bytes` bytes (when `h > 0`)
+/// and must not overlap `src`.
+unsafe fn copy_rgba_to_bitmap_buffer(
+    src: &[u8],
+    dst_base: *mut u8,
+    w: usize,
+    h: usize,
+    stride: usize,
+    premultiply: bool,
+) {
+    let row_bytes = w * 4;
+    let total_bytes = row_bytes * h;
+    if total_bytes == 0 || src.len() < total_bytes || stride < row_bytes {
+        return;
+    }
+    let src_slice = &src[..total_bytes];
+    if !premultiply || rgba_slice_all_opaque(src_slice) {
+        let src_base = src_slice.as_ptr();
+        if stride == row_bytes {
+            std::ptr::copy_nonoverlapping(src_base, dst_base, total_bytes);
+        } else {
+            for y in 0..h {
+                std::ptr::copy_nonoverlapping(
+                    src_base.add(y * row_bytes),
+                    dst_base.add(y * stride),
+                    row_bytes,
+                );
+            }
+        }
+        return;
+    }
+
+    for y in 0..h {
+        let src_row = &src_slice[y * row_bytes..(y + 1) * row_bytes];
+        let dst_row = std::slice::from_raw_parts_mut(dst_base.add(y * stride), row_bytes);
+        let (src_pxs, _) = src_row.as_chunks::<4>();
+        let (dst_pxs, _) = dst_row.as_chunks_mut::<4>();
+        for (sp, dp) in src_pxs.iter().zip(dst_pxs.iter_mut()) {
+            let a = sp[3];
+            if a == 0xFF {
+                *dp = *sp;
+            } else if a == 0 {
+                *dp = [0, 0, 0, 0];
+            } else {
+                let a32 = a as u32;
+                dp[0] = ((sp[0] as u32 * a32 + 127) / 255) as u8;
+                dp[1] = ((sp[1] as u32 * a32 + 127) / 255) as u8;
+                dp[2] = ((sp[2] as u32 * a32 + 127) / 255) as u8;
+                dp[3] = a;
+            }
+        }
+    }
+}
+
+type AndroidBitmapGetInfoFn = unsafe extern "C" fn(
+    *mut jni::sys::JNIEnv,
+    jni::sys::jobject,
+    *mut AndroidBitmapInfo,
+) -> libc::c_int;
+type AndroidBitmapLockPixelsFn = unsafe extern "C" fn(
+    *mut jni::sys::JNIEnv,
+    jni::sys::jobject,
+    *mut *mut libc::c_void,
+) -> libc::c_int;
+type AndroidBitmapUnlockPixelsFn =
+    unsafe extern "C" fn(*mut jni::sys::JNIEnv, jni::sys::jobject) -> libc::c_int;
+
+struct JniGraphicsFns {
+    get_info: AndroidBitmapGetInfoFn,
+    lock_pixels: AndroidBitmapLockPixelsFn,
+    unlock_pixels: AndroidBitmapUnlockPixelsFn,
+}
+
+fn load_jnigraphics() -> Option<&'static JniGraphicsFns> {
+    static FNS: std::sync::OnceLock<Option<JniGraphicsFns>> = std::sync::OnceLock::new();
+    FNS.get_or_init(|| unsafe {
+        let handle = libc::dlopen(
+            c"libjnigraphics.so".as_ptr(),
+            libc::RTLD_LAZY | libc::RTLD_LOCAL,
+        );
+        if handle.is_null() {
+            return None;
+        }
+        let p_info = libc::dlsym(handle, c"AndroidBitmap_getInfo".as_ptr());
+        let p_lock = libc::dlsym(handle, c"AndroidBitmap_lockPixels".as_ptr());
+        let p_unlock = libc::dlsym(handle, c"AndroidBitmap_unlockPixels".as_ptr());
+        if p_info.is_null() || p_lock.is_null() || p_unlock.is_null() {
+            libc::dlclose(handle);
+            return None;
+        }
+        Some(JniGraphicsFns {
+            get_info: std::mem::transmute::<*mut libc::c_void, AndroidBitmapGetInfoFn>(p_info),
+            lock_pixels: std::mem::transmute::<*mut libc::c_void, AndroidBitmapLockPixelsFn>(
+                p_lock,
+            ),
+            unlock_pixels: std::mem::transmute::<*mut libc::c_void, AndroidBitmapUnlockPixelsFn>(
+                p_unlock,
+            ),
+        })
+    })
+    .as_ref()
+}
+
+struct BitmapUnlockGuard {
+    unlock: AndroidBitmapUnlockPixelsFn,
+    raw_env: *mut jni::sys::JNIEnv,
+    raw_bmp: jni::sys::jobject,
+}
+
+impl Drop for BitmapUnlockGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = (self.unlock)(self.raw_env, self.raw_bmp);
+        }
+    }
+}
+
+fn write_image_meta4(env: &JNIEnv, out_meta4: &JIntArray, fmt: i32, w: u32, h: u32, len: usize) {
+    if out_meta4.is_null() {
+        return;
+    }
+    let arr_len = match env.get_array_length(out_meta4) {
+        Ok(l) => l.max(0) as usize,
+        Err(_) => {
+            let _ = env.exception_clear();
+            0
+        }
+    };
+    let meta = [fmt, w as i32, h as i32, len.min(i32::MAX as usize) as i32];
+    let n = arr_len.min(meta.len());
+    if n > 0 && env.set_int_array_region(out_meta4, 0, &meta[..n]).is_err() {
+        let _ = env.exception_clear();
+    }
+}
+
+fn is_android_art_runtime(env: &mut JNIEnv) -> bool {
+    static IS_ART: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_ART.get_or_init(|| match env.find_class("dalvik/system/VMRuntime") {
+        Ok(cls) => {
+            let _ = env.delete_local_ref(cls);
+            true
+        }
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    })
+}
+
+fn android_bitmap_class(env: &mut JNIEnv) -> Option<&'static jni::objects::GlobalRef> {
+    static BITMAP_CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
+    if let Some(cached) = BITMAP_CLASS.get() {
+        return Some(cached);
+    }
+    let cls = match env.find_class("android/graphics/Bitmap") {
+        Ok(cls) => cls,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return None;
+        }
+    };
+    let global_ref = match env.new_global_ref(&cls) {
+        Ok(g) => g,
+        Err(_) => {
+            let _ = env.exception_clear();
+            let _ = env.delete_local_ref(cls);
+            return None;
+        }
+    };
+    let _ = env.delete_local_ref(cls);
+    let _ = BITMAP_CLASS.set(global_ref);
+    BITMAP_CLASS.get()
+}
+
+fn is_android_bitmap_instance(env: &mut JNIEnv, obj: &JObject) -> bool {
+    let Some(global_cls) = android_bitmap_class(env) else {
+        return false;
+    };
+    let cls = <&JClass>::from(global_cls.as_obj());
+    match env.is_instance_of(obj, cls) {
+        Ok(ok) => ok,
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_copyImagePixelsToBitmap(
+    mut env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    image_id: jint,
+    bitmap: JObject,
+    out_meta4: JIntArray,
+) -> jint {
+    with_session(handle, 0, |s| {
+        if bitmap.is_null() {
+            return 0;
+        }
+        if !is_android_art_runtime(&mut env) {
+            return COPY_TO_BITMAP_UNSUPPORTED;
+        }
+        if !is_android_bitmap_instance(&mut env, &bitmap) {
+            return -1;
+        }
+        let Some(fns) = load_jnigraphics() else {
+            return COPY_TO_BITMAP_UNSUPPORTED;
+        };
+        let img_opt = {
+            let _wait = UiWaitGuard::new(s);
+            let mut eng = s.engine.lock();
+            eng.graphics.get_image_bytes_arc(image_id as u32)
+        };
+        let Some((fmt, w, h, arc_bytes)) = img_opt else {
+            return 0;
+        };
+        let len = arc_bytes.len();
+        write_image_meta4(&env, &out_meta4, fmt, w, h, len);
+
+        if fmt != crate::graphics::IMAGE_FORMAT_RGBA8888 || w == 0 || h == 0 {
+            return COPY_TO_BITMAP_DIM_MISMATCH;
+        }
+        let Some(row_bytes) = (w as usize).checked_mul(4) else {
+            return 0;
+        };
+        let Some(total_bytes) = row_bytes.checked_mul(h as usize) else {
+            return 0;
+        };
+        if len < total_bytes || total_bytes > i32::MAX as usize {
+            return 0;
+        }
+
+        let raw_env = env.get_raw();
+        let raw_bmp = bitmap.as_raw();
+        let mut info = AndroidBitmapInfo::default();
+        let info_rc = unsafe { (fns.get_info)(raw_env, raw_bmp, &mut info) };
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return -1;
+        }
+        if info_rc != ANDROID_BITMAP_RESULT_SUCCESS {
+            return -1;
+        }
+        if info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+            || info.width != w
+            || info.height != h
+            || (info.stride as usize) < row_bytes
+        {
+            return COPY_TO_BITMAP_DIM_MISMATCH;
+        }
+
+        let mut locked_ptr: *mut libc::c_void = std::ptr::null_mut();
+        let lock_rc = unsafe { (fns.lock_pixels)(raw_env, raw_bmp, &mut locked_ptr) };
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return -1;
+        }
+        if lock_rc != ANDROID_BITMAP_RESULT_SUCCESS || locked_ptr.is_null() {
+            return -1;
+        }
+        let _unlock_guard = BitmapUnlockGuard {
+            unlock: fns.unlock_pixels,
+            raw_env,
+            raw_bmp,
+        };
+
+        let dst_base = locked_ptr.cast::<u8>();
+        let stride = info.stride as usize;
+        let premultiply = (info.flags & ANDROID_BITMAP_FLAGS_ALPHA_MASK) != ANDROID_BITMAP_FLAGS_ALPHA_UNPREMUL;
+        unsafe {
+            copy_rgba_to_bitmap_buffer(
+                &arc_bytes[..total_bytes],
+                dst_base,
+                w as usize,
+                h as usize,
+                stride,
+                premultiply,
+            );
+        }
+        drop(_unlock_guard);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        total_bytes as jint
     })
 }
 
@@ -1226,6 +1554,23 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_jumpToPrompt(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_NativeTerminal_getLastCommandOutput(
+    env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+) -> jstring {
+    with_engine(handle, std::ptr::null_mut(), false, |eng| {
+        match eng.extract_last_command_output() {
+            Some(text) => env
+                .new_string(&text)
+                .map(|s| s.into_raw())
+                .unwrap_or(std::ptr::null_mut()),
+            None => std::ptr::null_mut(),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setBoldAsBright(
     _env: JNIEnv,
     _cls: JClass,
@@ -1235,4 +1580,50 @@ pub extern "system" fn Java_com_termux_terminal_NativeTerminal_setBoldAsBright(
     with_engine(handle, (), false, |eng| {
         eng.set_bold_as_bright(enabled != 0);
     });
+}
+
+#[cfg(test)]
+mod bitmap_copy_tests {
+    use super::copy_rgba_to_bitmap_buffer;
+
+    #[test]
+    fn copy_rgba_premultiplies_alpha_and_respects_stride() {
+        // 2x2 image: opaque, semi-transparent, fully transparent with non-zero RGB, half gray
+        let src: [u8; 16] = [
+            200, 100, 50, 255,   // opaque
+            255, 128, 0, 128,    // semi-transparent -> (128, 64, 0, 128)
+            255, 255, 255, 0,    // transparent -> must zero RGB for Skia premul invariant
+            100, 200, 50, 51,    // 51/255 = 0.2 -> (20, 40, 10, 51)
+        ];
+        // Stride = 12 bytes per row (4 bytes padding after 8-byte row)
+        let mut dst = [0xAAu8; 24];
+        unsafe {
+            copy_rgba_to_bitmap_buffer(&src, dst.as_mut_ptr(), 2, 2, 12, true);
+        }
+        // Row 0
+        assert_eq!(&dst[0..4], &[200, 100, 50, 255]);
+        assert_eq!(&dst[4..8], &[128, 64, 0, 128]);
+        assert_eq!(&dst[8..12], &[0xAA, 0xAA, 0xAA, 0xAA]); // stride padding untouched
+        // Row 1
+        assert_eq!(&dst[12..16], &[0, 0, 0, 0]);
+        assert_eq!(&dst[16..20], &[20, 40, 10, 51]);
+        assert_eq!(&dst[20..24], &[0xAA, 0xAA, 0xAA, 0xAA]);
+    }
+
+    #[test]
+    fn copy_rgba_opaque_fast_path_and_unpremul_passthrough() {
+        let opaque: [u8; 8] = [10, 20, 30, 255, 40, 50, 60, 255];
+        let mut dst = [0u8; 8];
+        unsafe {
+            copy_rgba_to_bitmap_buffer(&opaque, dst.as_mut_ptr(), 2, 1, 8, true);
+        }
+        assert_eq!(dst, opaque);
+
+        let straight: [u8; 4] = [255, 128, 64, 0];
+        let mut dst2 = [0u8; 4];
+        unsafe {
+            copy_rgba_to_bitmap_buffer(&straight, dst2.as_mut_ptr(), 1, 1, 4, false);
+        }
+        assert_eq!(dst2, straight);
+    }
 }

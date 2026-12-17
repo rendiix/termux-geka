@@ -119,12 +119,12 @@ fun TextSelectionFloatingPill(
             exit = fadeOut(tween(55))
         ) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 12.dp,
                 border = BorderStroke(
                     width = 0.8.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    color = MaterialTheme.colorScheme.outlineVariant
                 )
             ) {
                 Row(
@@ -215,12 +215,12 @@ fun LinkTargetFloatingPill(
         ) {
             if (active != null) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 10.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 12.dp,
                     border = BorderStroke(
                         width = 0.8.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.outlineVariant
                     ),
                     modifier = Modifier.widthIn(min = 210.dp, max = 336.dp)
                 ) {

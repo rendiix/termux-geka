@@ -194,6 +194,36 @@ public class TermuxSession {
     }
 
     /**
+     * Create a headless native media pane {@link TermuxSession} backed by
+     * {@link TerminalSession#createMediaSession} without spawning any shell process or PTY.
+     */
+    @Nullable
+    public static TermuxSession createMediaSession(@NonNull ExecutionCommand executionCommand,
+                                                   @NonNull TerminalSessionClient terminalSessionClient,
+                                                   @Nullable TermuxSessionClient termuxSessionClient,
+                                                   @Nullable String mediaSource) {
+        if (executionCommand.commandLabel == null) {
+            executionCommand.commandLabel = executionCommand.shellName != null
+                ? executionCommand.shellName
+                : "media";
+        }
+        if (!executionCommand.setState(ExecutionCommand.ExecutionState.EXECUTING)) {
+            return null;
+        }
+
+        TerminalSession terminalSession = TerminalSession.createMediaSession(
+            executionCommand.terminalTranscriptRows,
+            mediaSource,
+            terminalSessionClient
+        );
+        if (executionCommand.shellName != null) {
+            terminalSession.mSessionName = executionCommand.shellName;
+        }
+        terminalSession.initializeEmulator(80, 24, 0, 0);
+        return new TermuxSession(terminalSession, executionCommand, termuxSessionClient, false);
+    }
+
+    /**
      * Signal that this {@link TermuxSession} has finished.  This should be called when
      * {@link TerminalSessionClient#onSessionFinished(TerminalSession)} callback is received by the caller.
      *

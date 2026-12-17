@@ -1425,17 +1425,6 @@ public final class TerminalRenderer {
         return reverseVideoHere ? fg : bg;
     }
 
-    @SuppressWarnings("unused")
-    private boolean renderRowFromSnapshot(Canvas canvas, int[] ints, int r, int columns, int cellsStartInt,
-                                          int combStart, int combEnd,
-                                          int defaultFg, int defaultBg, int canvasClearColor,
-                                          boolean reverseVideo, int cursorX, int cursorCol, int cursorColor,
-                                          int cursorShape, int selx1, int selx2, float cellBottom, int visualAttrMask) {
-        return renderRowFromSnapshot(canvas, ints, r, columns, cellsStartInt, combStart, combEnd, 0, 0,
-            defaultFg, defaultBg, canvasClearColor, reverseVideo, cursorX, cursorCol, cursorColor,
-            cursorShape, selx1, selx2, cellBottom, visualAttrMask);
-    }
-
     private boolean renderRowFromSnapshot(Canvas canvas, int[] ints, int r, int columns, int cellsStartInt,
                                           int combStart, int combEnd, int ucolorStart, int ucolorEnd,
                                           int defaultFg, int defaultBg, int canvasClearColor,
@@ -1768,11 +1757,14 @@ public final class TerminalRenderer {
             }
             int count = 0;
             while (mUrlMatcher.find()) {
+                int s = mUrlMatcher.start();
+                int e = TerminalUrlUtils.trimTrailingUrlEnd(mUrlScanSeq, s, mUrlMatcher.end());
+                if (e <= s) continue;
                 if (count + 3 > ranges.length) {
                     ranges = Arrays.copyOf(ranges, ranges.length * 2);
                 }
-                ranges[count++] = mUrlMatcher.start();
-                ranges[count++] = mUrlMatcher.end();
+                ranges[count++] = s;
+                ranges[count++] = e;
             }
             ranges[count] = -1;
             mUrlCacheHash[slot] = hash;

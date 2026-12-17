@@ -320,7 +320,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (!mActivity.isVisible()) return;
 
         TerminalSession target = session != null ? session : mActivity.getCurrentSession();
-        if (target != null && (!target.isInputEnabled() || target.isViewerMode())) {
+        if (target != null && (!target.isInputEnabled() || target.isHeadlessMode())) {
             return;
         }
 
@@ -353,6 +353,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     private static final String SHELL_NOTIFICATION_CHANNEL_ID = "termux_shell_notifications";
+    public static final String EXTRA_NOTIFICATION_SESSION_HANDLE = "com.termux.app.notification_session_handle";
     private final AtomicInteger mShellNotificationId = new AtomicInteger(7000);
     private boolean mShellNotificationChannelCreated = false;
 
@@ -384,11 +385,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             );
             mShellNotificationChannelCreated = true;
         }
+        int notifId = mShellNotificationId.getAndIncrement();
         Intent contentIntent = new Intent(mActivity, TermuxActivity.class)
+            .putExtra(EXTRA_NOTIFICATION_SESSION_HANDLE, session.mHandle)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
             mActivity,
-            0,
+            notifId,
             contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
@@ -399,7 +402,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build();
-        nm.notify(mShellNotificationId.getAndIncrement(), notification);
+        nm.notify(notifId, notification);
     }
 
     @Override
@@ -700,6 +703,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxSession newTermuxSession;
         if (mode == TerminalSession.SessionMode.VIEWER) {
             newTermuxSession = service.createViewerTermuxSession(sessionName, inputEnabled);
+        } else if (mode == TerminalSession.SessionMode.MEDIA) {
+            newTermuxSession = service.createMediaTermuxSession(sessionName, execCommand);
         } else {
             TerminalSession currentSession = mActivity.getCurrentSession();
             String workingDirectory = (currentSession == null)

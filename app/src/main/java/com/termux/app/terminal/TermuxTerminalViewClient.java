@@ -680,10 +680,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
             return true;
         } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
-            e.isCtrlPressed() && e.isShiftPressed() && !e.isAltPressed() &&
-            (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
-            TerminalView terminalView = mActivity.getTerminalView();
-            if (terminalView != null && terminalView.jumpToPrompt(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)) {
+            e.isCtrlPressed() && e.isShiftPressed() && !e.isAltPressed()) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                TerminalView terminalView = mActivity.getTerminalView();
+                if (terminalView != null && terminalView.jumpToPrompt(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)) {
+                    return true;
+                }
+            } else if (keyCode == KeyEvent.KEYCODE_P && bridge != null) {
+                bridge.showCommandPalette();
                 return true;
             }
         } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
@@ -731,8 +735,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 }
             } else if (unicodeChar == 'w' /* close active split pane */) {
                 if (mActivity.isSplitModeActive()) {
-                    mActivity.closeSplitPane(mActivity.getActiveSplitSlotIndex());
+                    mActivity.requestCloseSplitPane(mActivity.getActiveSplitSlotIndex());
                 }
+            } else if (unicodeChar == 'b' /* toggle broadcast input across split panes */) {
+                mActivity.toggleBroadcastInput();
             } else if (unicodeChar == ']' || keyCode == KeyEvent.KEYCODE_TAB) {
                 mActivity.cycleSplitPane(true);
             } else if (unicodeChar == '[') {
@@ -1334,7 +1340,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public void doPaste() {
         TerminalSession session = mActivity.getCurrentSession();
         if (session == null || !session.isRunning() || session.getEmulator() == null
-                || !session.isInputEnabled() || session.isViewerMode()) {
+                || !session.isInputEnabled() || session.isHeadlessMode()) {
             return;
         }
 

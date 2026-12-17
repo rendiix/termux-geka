@@ -13,8 +13,9 @@ use parking_lot::Mutex;
 
 use crate::events::TermuxEventProxy;
 use crate::graphics::{
-    handle_iterm_osc, handle_kitty_apc, handle_sixel_dcs, GraphicsActionResult, GraphicsStore,
-    PlacementEnv, StreamAction, StreamInterceptor,
+    handle_iterm_osc, handle_kitty_apc, handle_sixel_dcs, kitty::kitty_diacritic_index,
+    GraphicsActionResult, GraphicsStore, PlacementEnv, StreamAction, StreamInterceptor,
+    KITTY_PLACEHOLDER_CHAR, PLACEMENT_STRIDE_INTS,
 };
 
 pub const SYNC_UPDATE_TIMEOUT_MS: u128 = 250;
@@ -39,6 +40,47 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     None
 }
+
+#[inline]
+fn contains_decrqm_query(bytes: &[u8]) -> bool {
+    let mut pos = 0;
+    while let Some(rel) = find_subslice(&bytes[pos..], b"$p") {
+        let idx = pos + rel;
+        let lookback_start = idx.saturating_sub(24);
+        let prefix = &bytes[lookback_start..idx];
+        if let Some(csi_rel) = prefix.windows(2).rposition(|w| w == b"\x1b[") {
+            let params = &prefix[csi_rel + 2..];
+            if !params.is_empty()
+                && params
+                    .iter()
+                    .all(|&b| b.is_ascii_digit() || b == b';' || b == b'?')
+            {
+                return true;
+            }
+        }
+        pos = idx + 2;
+    }
+    false
+}
+
+#[inline]
+fn contains_sync_breaking_query(bytes: &[u8]) -> bool {
+    const QUERIES: &[&[u8]] = &[
+        b"\x1b[6n",
+        b"\x1b[?6n",
+        b"\x1b[5n",
+        b"\x1b[c",
+        b"\x1b[0c",
+        b"\x1b[>c",
+        b"\x1b[>0c",
+        b"\x1b[>q",
+        b"\x1b[>0q",
+        b"\x1b[14t",
+        b"\x1b[16t",
+        b"\x1b[18t",
+    ];
+    contains_decrqm_query(bytes) || QUERIES.iter().any(|q| find_subslice(bytes, q).is_some())
+}
 /// Bit 15 in `alacritty_terminal::term::cell::Flags` (u16) is unused by upstream alacritty_terminal.
 pub const FLAG_BLINK: Flags = Flags::from_bits_retain(0x8000);
 /// Sentinel underline color value marking rapid blink (SGR 6).
@@ -48,6 +90,17 @@ pub(crate) const RAPID_BLINK_SENTINEL: Color = Color::Named(ansi::NamedColor::Cu
 #[inline]
 pub fn is_cell_rapid_blink(cell: &alacritty_terminal::term::cell::Cell) -> bool {
     cell.flags.contains(FLAG_BLINK) && cell.underline_color() == Some(RAPID_BLINK_SENTINEL)
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandBlock {
+    #[allow(dead_code)]
+    pub prompt_row: i64,
+    pub output_start_row: Option<i64>,
+    pub output_end_row: Option<i64>,
+    pub exit_code: Option<i32>,
+    pub started_at: Option<Instant>,
+    pub duration_ms: Option<u64>,
 }
 
 pub struct TerminalSize {
@@ -135,6 +188,10 @@ pub struct EngineState {
     pub(crate) combining_cps: Vec<u32>,
     pub(crate) underline_colors: Vec<(u32, u32)>,
     pub prompt_markers: std::collections::VecDeque<i64>,
+    pub command_blocks: std::collections::VecDeque<CommandBlock>,
+    pub grapheme_cluster_mode: bool,
+    pub color_scheme_mode: bool,
+    osc99_pending: Option<(String, String, String)>,
     pub bold_as_bright: bool,
     pub visible_placements_scratch: Vec<i32>,
     pub graphics: GraphicsStore,
@@ -227,6 +284,10 @@ impl TerminalEngine {
                 combining_cps: Vec::new(),
                 underline_colors: Vec::new(),
                 prompt_markers: std::collections::VecDeque::new(),
+                command_blocks: std::collections::VecDeque::new(),
+                grapheme_cluster_mode: false,
+                color_scheme_mode: false,
+                osc99_pending: None,
                 bold_as_bright: true,
                 visible_placements_scratch: Vec::new(),
                 graphics: GraphicsStore::new(),
@@ -297,6 +358,7 @@ impl TerminalEngine {
         self.state.scroll_counter = 0;
     }
 
+    #[cfg(test)]
     #[inline]
     pub fn viewport_abs_top(&self) -> i64 {
         self.state.viewport_abs_top()
@@ -383,20 +445,99 @@ impl TerminalEngine {
                 handle_osc9_payload(&state.event_proxy, &data);
             }
             StreamAction::Osc133Marker(data) => {
-                if data.first() == Some(&b'A') && !state.term.mode().contains(TermMode::ALT_SCREEN) {
+                if !state.term.mode().contains(TermMode::ALT_SCREEN) {
                     let abs_row = state
                         .primary_scroll_total
                         .saturating_add(state.term.grid().cursor.point.line.0 as i64);
-                    if state.prompt_markers.back().copied() != Some(abs_row) {
-                        if state.prompt_markers.len() >= 512 {
-                            state.prompt_markers.pop_front();
+                    match data.first() {
+                        Some(&b'A') => {
+                            if state.prompt_markers.back().copied() != Some(abs_row) {
+                                if state.prompt_markers.len() >= 512 {
+                                    state.prompt_markers.pop_front();
+                                }
+                                state.prompt_markers.push_back(abs_row);
+                            }
+                            if state.command_blocks.len() >= 256 {
+                                state.command_blocks.pop_front();
+                            }
+                            state.command_blocks.push_back(CommandBlock {
+                                prompt_row: abs_row,
+                                output_start_row: None,
+                                output_end_row: None,
+                                exit_code: None,
+                                started_at: None,
+                                duration_ms: None,
+                            });
                         }
-                        state.prompt_markers.push_back(abs_row);
+                        Some(&b'B') => {}
+                        Some(&b'C') => {
+                            let need_new = state
+                                .command_blocks
+                                .back()
+                                .is_none_or(|b| b.output_end_row.is_some());
+                            if need_new {
+                                if state.command_blocks.len() >= 256 {
+                                    state.command_blocks.pop_front();
+                                }
+                                state.command_blocks.push_back(CommandBlock {
+                                    prompt_row: abs_row,
+                                    output_start_row: Some(abs_row),
+                                    output_end_row: None,
+                                    exit_code: None,
+                                    started_at: Some(Instant::now()),
+                                    duration_ms: None,
+                                });
+                            } else if let Some(block) = state.command_blocks.back_mut() {
+                                block.output_start_row = Some(abs_row);
+                                block.started_at = Some(Instant::now());
+                            }
+                        }
+                        Some(&b'D') => {
+                            let exit_code = data
+                                .split(|&b| b == b';')
+                                .nth(1)
+                                .and_then(|s| std::str::from_utf8(s).ok())
+                                .and_then(|s| s.trim().parse::<i32>().ok());
+                            if let Some(block) = state.command_blocks.back_mut() {
+                                block.output_end_row = Some(abs_row);
+                                block.exit_code = exit_code;
+                                let dur = block.started_at.map(|t| t.elapsed().as_millis() as u64);
+                                block.duration_ms = dur;
+                                if !state.foreground && dur.unwrap_or(0) >= 10_000 {
+                                    let secs = dur.unwrap_or(0) / 1000;
+                                    let title = match exit_code {
+                                        Some(0) | None => "Command finished".to_string(),
+                                        Some(code) => format!("Command failed (exit {code})"),
+                                    };
+                                    state
+                                        .event_proxy
+                                        .push_notification(title, format!("Completed in {secs}s"));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
             StreamAction::Osc777Notify(data) => {
                 handle_osc777_payload(&state.event_proxy, &data);
+            }
+            StreamAction::Osc99Notify(data) => {
+                handle_osc99_payload(&mut state.osc99_pending, &state.event_proxy, &data);
+            }
+            StreamAction::QueryXtVersion => {
+                let reply = format!("\x1bP>|termux-geka {}\x1b\\", env!("CARGO_PKG_VERSION"));
+                state
+                    .event_proxy
+                    .events
+                    .lock()
+                    .push_pty_write(reply.as_bytes());
+            }
+            StreamAction::QueryTermcap(data) => {
+                handle_xtgettcap(&state.event_proxy, &data);
+            }
+            StreamAction::QueryColorScheme => {
+                state.push_color_scheme_dsr();
             }
         });
         changed
@@ -559,6 +700,19 @@ impl TerminalEngine {
                 } else if self.state.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
                     self.force_end_sync_update();
                     visible_change = true;
+                } else {
+                    let query_start = prev_len.saturating_sub(26);
+                    if contains_sync_breaking_query(&self.state.sync_buffer[query_start..]) {
+                        if self.state.sync_frozen_len == 0 && self.state.foreground {
+                            self.state.capture_sync_snapshot();
+                        }
+                        let mut flushed = std::mem::take(&mut self.state.sync_buffer);
+                        let _ = self.feed_unsynced(&flushed);
+                        if self.state.sync_buffer.is_empty() && self.state.sync_buffer.capacity() == 0 {
+                            flushed.clear();
+                            self.state.sync_buffer = flushed;
+                        }
+                    }
                 }
             } else if let Some(bsu_pos) = find_subslice(remaining, BSU_SEQ) {
                 if bsu_pos > 0 {
@@ -656,6 +810,7 @@ impl EngineState {
         let config = Config {
             scrolling_history: self.transcript_rows,
             osc52: Osc52::OnlyCopy,
+            kitty_keyboard: true,
             default_cursor_style: CursorStyle {
                 shape: self.default_cursor_shape,
                 blinking: false,
@@ -772,13 +927,325 @@ impl EngineState {
         }
     }
 
+    #[cfg(test)]
+    #[inline]
+    pub fn viewport_has_placeholder(&self) -> bool {
+        if !self.graphics.has_virtual_placements() {
+            return false;
+        }
+        use alacritty_terminal::index::{Column, Line};
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        let top_row = -(grid.display_offset() as i32);
+        for r in 0..rows {
+            let row_slice = &grid[Line(top_row + r as i32)];
+            for cell in &row_slice[..Column(cols)] {
+                if cell.c == KITTY_PLACEHOLDER_CHAR {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[cfg(test)]
     #[inline]
     pub fn has_visible_graphics(&self) -> bool {
         self.graphics.has_visible_placements(
             self.is_alt_screen(),
             self.viewport_abs_top(),
             self.rows as i32,
-        )
+        ) || self.viewport_has_placeholder()
+    }
+
+    pub fn advance_animations_at(&mut self, now: Instant) -> bool {
+        if self.graphics.advance_animations_at(now) {
+            self.bump_snapshot_version();
+            self.event_proxy.mark_screen_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn advance_animations(&mut self) -> bool {
+        self.advance_animations_at(Instant::now())
+    }
+
+    pub fn next_animation_delay_ms(&self) -> Option<u32> {
+        self.graphics.next_animation_delay_ms(Instant::now())
+    }
+
+    pub fn collect_visible_placements(&self, out: &mut Vec<i32>) -> usize {
+        let regular_count = self.graphics.collect_visible_placements(
+            self.is_alt_screen(),
+            self.viewport_abs_top(),
+            self.rows as i32,
+            out,
+        );
+        if !self.graphics.has_virtual_placements() {
+            return regular_count;
+        }
+        let virtual_count = self.collect_virtual_placeholder_placements(out);
+        let total = regular_count + virtual_count;
+        if virtual_count > 0 && total > 1 {
+            // Ensure painter's z_index order across regular + virtual placements.
+            let mut needs_sort = false;
+            let mut prev_z = i32::MIN;
+            for i in 0..total {
+                let z = out[i * PLACEMENT_STRIDE_INTS + 13];
+                if z < prev_z {
+                    needs_sort = true;
+                    break;
+                }
+                prev_z = z;
+            }
+            if needs_sort {
+                let mut order: Vec<(i32, usize)> = (0..total)
+                    .map(|i| (out[i * PLACEMENT_STRIDE_INTS + 13], i))
+                    .collect();
+                order.sort_by_key(|&(z, _)| z);
+                let mut sorted = Vec::with_capacity(out.len());
+                for (_, idx) in order {
+                    let start = idx * PLACEMENT_STRIDE_INTS;
+                    sorted.extend_from_slice(&out[start..start + PLACEMENT_STRIDE_INTS]);
+                }
+                *out = sorted;
+            }
+        }
+        total
+    }
+
+    fn collect_virtual_placeholder_placements(&self, out: &mut Vec<i32>) -> usize {
+        use alacritty_terminal::index::{Column, Line};
+        #[inline]
+        fn color_to_u24(color: Color) -> Option<u32> {
+            match color {
+                Color::Spec(rgb) => {
+                    Some(((rgb.r as u32) << 16) | ((rgb.g as u32) << 8) | (rgb.b as u32))
+                }
+                Color::Indexed(idx) => Some(idx as u32),
+                Color::Named(named) => {
+                    let idx = named as u32;
+                    if idx < 16 { Some(idx) } else { None }
+                }
+            }
+        }
+
+        struct PlaceholderRect {
+            image_id: u32,
+            placement_id: u32,
+            rel_row: i32,
+            col: i32,
+            cols: i32,
+            rows: i32,
+            ph_row: i32,
+            ph_col: i32,
+        }
+
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        let top_row = -(grid.display_offset() as i32);
+
+        let mut rects: Vec<PlaceholderRect> = Vec::new();
+        let mut row_runs: Vec<PlaceholderRect> = Vec::new();
+
+        for r in 0..rows {
+            row_runs.clear();
+            let row_slice = &grid[Line(top_row + r as i32)];
+            let mut prev: Option<(u32, u32, i32, i32)> = None;
+
+            for c in 0..cols {
+                let cell = &row_slice[Column(c)];
+                if cell.c != KITTY_PLACEHOLDER_CHAR {
+                    prev = None;
+                    continue;
+                }
+                let Some(id_low24) = color_to_u24(cell.fg) else {
+                    prev = None;
+                    continue;
+                };
+                let placement_id = cell
+                    .underline_color()
+                    .filter(|&uc| uc != RAPID_BLINK_SENTINEL)
+                    .and_then(color_to_u24)
+                    .unwrap_or(0);
+
+                let mut diac = [None::<u32>; 3];
+                let mut dn = 0usize;
+                if let Some(zw) = cell.zerowidth() {
+                    for &ch in zw {
+                        if let Some(idx) = kitty_diacritic_index(ch) {
+                            diac[dn] = Some(idx);
+                            dn += 1;
+                            if dn == 3 {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                let (image_id, ph_row, ph_col) = match (diac[0], diac[1], diac[2]) {
+                    (Some(dr), Some(dc), Some(msb)) => {
+                        (((msb & 0xFF) << 24) | id_low24, dr as i32, dc as i32)
+                    }
+                    (Some(dr), Some(dc), None) => {
+                        let id = match prev {
+                            Some((pid_img, ppid, _, _))
+                                if (pid_img & 0x00FF_FFFF) == id_low24
+                                    && ppid == placement_id =>
+                            {
+                                pid_img
+                            }
+                            _ => id_low24,
+                        };
+                        (id, dr as i32, dc as i32)
+                    }
+                    (Some(dr), None, _) => match prev {
+                        Some((pid_img, ppid, pr, pc))
+                            if (pid_img & 0x00FF_FFFF) == id_low24
+                                && ppid == placement_id
+                                && pr == dr as i32 =>
+                        {
+                            (pid_img, dr as i32, pc + 1)
+                        }
+                        _ => (id_low24, dr as i32, 0),
+                    },
+                    (None, _, _) => match prev {
+                        Some((pid_img, ppid, pr, pc))
+                            if (pid_img & 0x00FF_FFFF) == id_low24 && ppid == placement_id =>
+                        {
+                            (pid_img, pr, pc + 1)
+                        }
+                        _ => (id_low24, 0, 0),
+                    },
+                };
+
+                let Some(vp) = self.graphics.get_virtual_placement(image_id, placement_id) else {
+                    prev = None;
+                    continue;
+                };
+                if ph_row < 0 || ph_col < 0 || ph_row >= vp.rows || ph_col >= vp.cols {
+                    prev = None;
+                    continue;
+                }
+
+                prev = Some((image_id, placement_id, ph_row, ph_col));
+
+                if let Some(last) = row_runs.last_mut() {
+                    if last.image_id == image_id
+                        && last.placement_id == placement_id
+                        && last.ph_row == ph_row
+                        && last.col + last.cols == c as i32
+                        && last.ph_col + last.cols == ph_col
+                    {
+                        last.cols += 1;
+                        continue;
+                    }
+                }
+                row_runs.push(PlaceholderRect {
+                    image_id,
+                    placement_id,
+                    rel_row: r as i32,
+                    col: c as i32,
+                    cols: 1,
+                    rows: 1,
+                    ph_row,
+                    ph_col,
+                });
+            }
+
+            for run in row_runs.drain(..) {
+                let mut merged = false;
+                for existing in rects.iter_mut().rev() {
+                    if existing.rel_row + existing.rows == run.rel_row
+                        && existing.image_id == run.image_id
+                        && existing.placement_id == run.placement_id
+                        && existing.col == run.col
+                        && existing.cols == run.cols
+                        && existing.ph_col == run.ph_col
+                        && existing.ph_row + existing.rows == run.ph_row
+                    {
+                        existing.rows += 1;
+                        merged = true;
+                        break;
+                    }
+                }
+                if !merged {
+                    rects.push(run);
+                }
+            }
+        }
+
+        if rects.is_empty() {
+            return 0;
+        }
+
+        out.reserve(rects.len() * PLACEMENT_STRIDE_INTS);
+        let mut emitted = 0usize;
+        for rect in rects {
+            let Some(vp) = self
+                .graphics
+                .get_virtual_placement(rect.image_id, rect.placement_id)
+            else {
+                continue;
+            };
+            let img_w = vp.pixel_w.max(1);
+            let img_h = vp.pixel_h.max(1);
+            let base_sx = vp.src_x.max(0);
+            let base_sy = vp.src_y.max(0);
+            let base_sw = if vp.src_w > 0 {
+                vp.src_w
+            } else {
+                (img_w - base_sx).max(1)
+            };
+            let base_sh = if vp.src_h > 0 {
+                vp.src_h
+            } else {
+                (img_h - base_sy).max(1)
+            };
+            let vp_cols = vp.cols.max(1) as i64;
+            let vp_rows = vp.rows.max(1) as i64;
+
+            let (sub_sx, sub_sy, sub_sw, sub_sh) =
+                if rect.ph_col == 0
+                    && rect.ph_row == 0
+                    && rect.cols == vp.cols
+                    && rect.rows == vp.rows
+                {
+                    (vp.src_x, vp.src_y, vp.src_w, vp.src_h)
+                } else {
+                    let sx = base_sx + ((rect.ph_col as i64 * base_sw as i64) / vp_cols) as i32;
+                    let sy = base_sy + ((rect.ph_row as i64 * base_sh as i64) / vp_rows) as i32;
+                    let ex = base_sx
+                        + (((rect.ph_col + rect.cols) as i64 * base_sw as i64) / vp_cols) as i32;
+                    let ey = base_sy
+                        + (((rect.ph_row + rect.rows) as i64 * base_sh as i64) / vp_rows) as i32;
+                    (sx, sy, (ex - sx).max(1), (ey - sy).max(1))
+                };
+
+            out.push(vp.image_id as i32);
+            out.push((vp.generation & 0xFFFF_FFFF) as i32);
+            out.push(((vp.generation >> 32) & 0xFFFF_FFFF) as i32);
+            out.push(rect.rel_row);
+            out.push(rect.col);
+            out.push(rect.cols);
+            out.push(rect.rows);
+            out.push(if rect.ph_col == 0 { vp.x_offset } else { 0 });
+            out.push(if rect.ph_row == 0 { vp.y_offset } else { 0 });
+            out.push(sub_sx);
+            out.push(sub_sy);
+            out.push(sub_sw);
+            out.push(sub_sh);
+            out.push(vp.z_index);
+            out.push(vp.pixel_w);
+            out.push(vp.pixel_h);
+            out.push(vp.flags);
+            emitted += 1;
+        }
+        emitted
     }
 
     fn placement_env(&self) -> PlacementEnv {
@@ -860,6 +1327,10 @@ impl EngineState {
         self.scroll_counter = 0;
         self.primary_scroll_total = 0;
         self.prompt_markers.clear();
+        self.command_blocks.clear();
+        self.grapheme_cluster_mode = false;
+        self.color_scheme_mode = false;
+        self.osc99_pending = None;
         self.graphics.clear_all();
         self.scroll_region_top = 0;
         self.scroll_region_bottom = self.rows;
@@ -917,9 +1388,115 @@ impl EngineState {
     }
 
     pub fn set_base_palette(&mut self, argb: &[u32; 259]) {
+        let was_dark = self.is_dark_theme();
         self.base_palette = *argb;
         self.sync_merged_palette();
         self.bump_snapshot_version();
+        if self.color_scheme_mode && was_dark != self.is_dark_theme() {
+            self.push_color_scheme_dsr();
+        }
+    }
+
+    #[inline]
+    pub fn is_dark_theme(&self) -> bool {
+        let bg = self.merged_palette[257];
+        let r = (bg >> 16) & 0xFF;
+        let g = (bg >> 8) & 0xFF;
+        let b = bg & 0xFF;
+        (r * 299 + g * 587 + b * 114) < 128_000
+    }
+
+    #[inline]
+    pub fn push_color_scheme_dsr(&self) {
+        let seq: &[u8] = if self.is_dark_theme() {
+            b"\x1b[?997;1n"
+        } else {
+            b"\x1b[?997;2n"
+        };
+        self.event_proxy.events.lock().push_pty_write(seq);
+    }
+
+    pub fn extract_last_command_output(&self) -> Option<String> {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line};
+        let block = self
+            .command_blocks
+            .iter()
+            .rev()
+            .find(|b| b.output_start_row.is_some())?;
+        let start_abs = block.output_start_row?;
+        let end_abs = block.output_end_row.unwrap_or_else(|| {
+            self.primary_scroll_total
+                .saturating_add(self.term.grid().cursor.point.line.0 as i64)
+        });
+
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        if cols == 0 {
+            return None;
+        }
+        let min_row = -(grid.history_size() as i32);
+        let max_row = (grid.screen_lines() as i32) - 1;
+        let start_rel = (start_abs - self.primary_scroll_total).clamp(min_row as i64, max_row as i64) as i32;
+        let raw_end_rel = (end_abs - self.primary_scroll_total).clamp(min_row as i64, max_row as i64) as i32;
+        let last_rel = if raw_end_rel > start_rel {
+            raw_end_rel - 1
+        } else {
+            start_rel
+        };
+        if last_rel < start_rel {
+            return None;
+        }
+
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for row in start_rel..=last_rel {
+            let row_cells = &grid[Line(row)];
+            let mut prev_was_wide = false;
+            for c in 0..cols {
+                let cell = &row_cells[Column(c)];
+                if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                    prev_was_wide = false;
+                    continue;
+                }
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    if prev_was_wide {
+                        prev_was_wide = false;
+                        continue;
+                    }
+                    current.push(' ');
+                    prev_was_wide = false;
+                    continue;
+                }
+                let is_wide = cell.flags.contains(Flags::WIDE_CHAR);
+                current.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    for &ch in extra {
+                        current.push(ch);
+                    }
+                }
+                prev_was_wide = is_wide;
+            }
+            let wrapped = row < last_rel && row_cells[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            if !wrapped {
+                lines.push(current.trim_end_matches(' ').to_string());
+                current.clear();
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current.trim_end_matches(' ').to_string());
+        }
+        while lines.first().is_some_and(|l| l.is_empty()) {
+            lines.remove(0);
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            None
+        } else {
+            Some(lines.join("\n"))
+        }
     }
 
     pub fn sync_merged_palette(&mut self) {
@@ -1540,6 +2117,7 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn set_color(&mut self, index: usize, color: Rgb) {
+        let was_dark = self.engine.is_dark_theme();
         self.engine.term.set_color(index, color);
         let changed = if index < 259 {
             let argb = 0xFF000000
@@ -1557,6 +2135,12 @@ impl<'a> Handler for TermHandler<'a> {
             true
         };
         if changed {
+            if index == 257
+                && self.engine.color_scheme_mode
+                && was_dark != self.engine.is_dark_theme()
+            {
+                self.engine.push_color_scheme_dsr();
+            }
             self.engine.event_proxy.mark_colors_dirty();
         }
     }
@@ -1568,6 +2152,7 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn reset_color(&mut self, index: usize) {
+        let was_dark = self.engine.is_dark_theme();
         self.engine.term.reset_color(index);
         let changed = if index < 259 {
             let argb = self.engine.base_palette[index];
@@ -1582,6 +2167,12 @@ impl<'a> Handler for TermHandler<'a> {
             true
         };
         if changed {
+            if index == 257
+                && self.engine.color_scheme_mode
+                && was_dark != self.engine.is_dark_theme()
+            {
+                self.engine.push_color_scheme_dsr();
+            }
             self.engine.event_proxy.mark_colors_dirty();
         }
     }
@@ -1669,15 +2260,17 @@ impl<'a> Handler for TermHandler<'a> {
                 self.engine.reverse_video = true;
                 self.engine.event_proxy.mark_screen_dirty();
             },
+            PrivateMode::Unknown(2027) => {
+                self.engine.grapheme_cluster_mode = true;
+            },
+            PrivateMode::Unknown(2031) => {
+                self.engine.color_scheme_mode = true;
+            },
             other => {
-                let alt_toggle = matches!(
-                    other,
-                    PrivateMode::Named(NamedPrivateMode::SwapScreenAndSetRestoreCursor)
-                        | PrivateMode::Unknown(47)
-                        | PrivateMode::Unknown(1047)
-                );
+                let was_alt = self.engine.term.mode().contains(TermMode::ALT_SCREEN);
                 self.engine.term.set_private_mode(other);
-                if alt_toggle {
+                let is_alt = self.engine.term.mode().contains(TermMode::ALT_SCREEN);
+                if was_alt != is_alt {
                     self.engine.graphics.clear_screen(true);
                 }
                 if matches!(other, PrivateMode::Named(NamedPrivateMode::BlinkingCursor)) {
@@ -1700,15 +2293,17 @@ impl<'a> Handler for TermHandler<'a> {
                 self.engine.reverse_video = false;
                 self.engine.event_proxy.mark_screen_dirty();
             },
+            PrivateMode::Unknown(2027) => {
+                self.engine.grapheme_cluster_mode = false;
+            },
+            PrivateMode::Unknown(2031) => {
+                self.engine.color_scheme_mode = false;
+            },
             other => {
-                let alt_toggle = matches!(
-                    other,
-                    PrivateMode::Named(NamedPrivateMode::SwapScreenAndSetRestoreCursor)
-                        | PrivateMode::Unknown(47)
-                        | PrivateMode::Unknown(1047)
-                );
+                let was_alt = self.engine.term.mode().contains(TermMode::ALT_SCREEN);
                 self.engine.term.unset_private_mode(other);
-                if alt_toggle {
+                let is_alt = self.engine.term.mode().contains(TermMode::ALT_SCREEN);
+                if was_alt != is_alt {
                     self.engine.graphics.clear_screen(true);
                 }
                 if matches!(other, PrivateMode::Named(NamedPrivateMode::BlinkingCursor)) {
@@ -1745,6 +2340,22 @@ impl<'a> Handler for TermHandler<'a> {
                     .events
                     .lock()
                     .push_pty_write(format!("\x1b[?5;{state}$y").as_bytes());
+            },
+            PrivateMode::Unknown(2027) => {
+                let state = if self.engine.grapheme_cluster_mode { 1 } else { 2 };
+                self.engine
+                    .event_proxy
+                    .events
+                    .lock()
+                    .push_pty_write(format!("\x1b[?2027;{state}$y").as_bytes());
+            },
+            PrivateMode::Unknown(2031) => {
+                let state = if self.engine.color_scheme_mode { 1 } else { 2 };
+                self.engine
+                    .event_proxy
+                    .events
+                    .lock()
+                    .push_pty_write(format!("\x1b[?2031;{state}$y").as_bytes());
             },
             other => self.engine.term.report_private_mode(other),
         }
@@ -1889,6 +2500,140 @@ fn handle_osc777_payload(proxy: &TermuxEventProxy, data: &[u8]) {
     let title = parts.next().unwrap_or("").trim().to_string();
     let body = parts.next().unwrap_or("").trim().to_string();
     proxy.push_notification(title, body);
+}
+
+fn decode_hex_bytes(hex: &[u8]) -> Option<Vec<u8>> {
+    if hex.is_empty() || hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    for pair in hex.chunks_exact(2) {
+        let hi = match pair[0] {
+            b'0'..=b'9' => pair[0] - b'0',
+            b'a'..=b'f' => pair[0] - b'a' + 10,
+            b'A'..=b'F' => pair[0] - b'A' + 10,
+            _ => return None,
+        };
+        let lo = match pair[1] {
+            b'0'..=b'9' => pair[1] - b'0',
+            b'a'..=b'f' => pair[1] - b'a' + 10,
+            b'A'..=b'F' => pair[1] - b'A' + 10,
+            _ => return None,
+        };
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+fn encode_hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+fn handle_xtgettcap(proxy: &TermuxEventProxy, data: &[u8]) {
+    let mut events = proxy.events.lock();
+    for token in data.split(|&b| b == b';') {
+        if token.is_empty() {
+            continue;
+        }
+        let Ok(token_str) = std::str::from_utf8(token) else {
+            continue;
+        };
+        let Some(name_bytes) = decode_hex_bytes(token) else {
+            events.push_pty_write(format!("\x1bP0+r{token_str}\x1b\\").as_bytes());
+            continue;
+        };
+        let Ok(name) = std::str::from_utf8(&name_bytes) else {
+            events.push_pty_write(format!("\x1bP0+r{token_str}\x1b\\").as_bytes());
+            continue;
+        };
+        let reply = match name {
+            "TN" | "name" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"xterm-256color")),
+            "colors" | "Co" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"256")),
+            "Smulx" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"\x1b[4:%p1%dm")),
+            "Setulc" => format!(
+                "\x1bP1+r{token_str}={}\x1b\\",
+                encode_hex_bytes(b"\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m")
+            ),
+            "Ms" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"\x1b]52;%p1%s;%p2%s\x07")),
+            "Smxx" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"\x1b[9m")),
+            "Rmxx" => format!("\x1bP1+r{token_str}={}\x1b\\", encode_hex_bytes(b"\x1b[29m")),
+            "RGB" | "Tc" | "Su" | "Sync" | "fullkbd" => format!("\x1bP1+r{token_str}\x1b\\"),
+            _ => format!("\x1bP0+r{token_str}\x1b\\"),
+        };
+        events.push_pty_write(reply.as_bytes());
+    }
+}
+
+fn handle_osc99_payload(
+    pending: &mut Option<(String, String, String)>,
+    proxy: &TermuxEventProxy,
+    data: &[u8],
+) {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+
+    let split_pos = data.iter().position(|&b| b == b';');
+    let (meta_bytes, payload_bytes) = match split_pos {
+        Some(pos) => (&data[..pos], &data[pos + 1..]),
+        None => (data, &[][..]),
+    };
+    let meta_str = std::str::from_utf8(meta_bytes).unwrap_or("");
+    let mut id = String::new();
+    let mut part = "title";
+    let mut done = true;
+    let mut b64 = false;
+
+    for kv in meta_str.split(':') {
+        if let Some((k, v)) = kv.split_once('=') {
+            match k {
+                "i" => id = v.to_string(),
+                "p" => part = v,
+                "d" => done = v != "0",
+                "e" => b64 = v == "1",
+                _ => {}
+            }
+        }
+    }
+
+    let text = if b64 {
+        STANDARD
+            .decode(payload_bytes)
+            .ok()
+            .map(|raw| String::from_utf8_lossy(&raw).into_owned())
+            .unwrap_or_default()
+    } else {
+        String::from_utf8_lossy(payload_bytes).into_owned()
+    };
+
+    let needs_reset = match pending {
+        Some((cur_id, _, _)) => cur_id != &id,
+        None => true,
+    };
+    if needs_reset {
+        *pending = Some((id, String::new(), String::new()));
+    }
+    if let Some((_, title, body)) = pending.as_mut() {
+        if part == "body" {
+            body.push_str(&text);
+        } else {
+            title.push_str(&text);
+        }
+    }
+    if done {
+        if let Some((_, title, body)) = pending.take() {
+            let t = title.trim().to_string();
+            let b = body.trim().to_string();
+            if !t.is_empty() || !b.is_empty() {
+                proxy.push_notification(t, b);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2481,5 +3226,302 @@ pub(crate) mod tests {
         let fg_normal = u32::from_ne_bytes(buf[(16 + 2) * 4..(16 + 2) * 4 + 4].try_into().unwrap());
         assert_eq!(fg_bright, engine.merged_palette[9]);
         assert_eq!(fg_normal, engine.merged_palette[1]);
+    }
+
+    #[test]
+    fn test_kitty_unicode_placeholders_grid_merge_crop_and_snapshot_mask() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+        use crate::graphics::kitty::KITTY_DIACRITICS;
+        use crate::snapshot::{EXTRA_FLAG_HAS_GRAPHICS, HEADER_BYTES};
+
+        let mut engine = make_test_engine(12, 5);
+        // 8x4 RGBA image with 32-bit image_id = (2 << 24) | 0x010203, placement_id = 5, c=4, r=2
+        let image_id: u32 = (2u32 << 24) | 0x010203;
+        let px = vec![0xAAu8; 8 * 4 * 4];
+        let b64 = STANDARD.encode(&px);
+        let cmd = format!(
+            "\x1b_Ga=T,U=1,f=32,s=8,v=4,c=4,r=2,i={image_id},p=5,q=2;{b64}\x1b\\"
+        );
+        engine.process_bytes(cmd.as_bytes());
+        assert!(!engine.has_visible_graphics()); // No placeholder cells yet
+
+        let d = |idx: usize| char::from_u32(KITTY_DIACRITICS[idx]).unwrap();
+        // Write 2x2 RIGHT HALF (ph_col 2..4, ph_row 0..2) at screen (col=3, row=1) with implicit continuation!
+        // FG truecolor = (1, 2, 3), SGR 58 underline color indexed = 5, 3rd diacritic MSB = d(2)
+        let mut seq = String::new();
+        seq.push_str("\x1b[2;4H"); // 1-based row 2, col 4 => (rel_row=1, col=3)
+        seq.push_str("\x1b[38;2;1;2;3m\x1b[58;5;5m");
+        // Row 0, col 2 (explicit r=0, c=2, msb=2) + implicit continuation col 3 (no diacritics)
+        seq.push('\u{10EEEE}');
+        seq.push(d(0));
+        seq.push(d(2));
+        seq.push(d(2));
+        seq.push('\u{10EEEE}');
+        // Row 1, col 2 (explicit r=1, c=2, msb=2) + implicit continuation col 3
+        seq.push_str("\x1b[3;4H");
+        seq.push('\u{10EEEE}');
+        seq.push(d(1));
+        seq.push(d(2));
+        seq.push(d(2));
+        seq.push('\u{10EEEE}');
+        seq.push_str("\x1b[0m");
+
+        engine.process_bytes(seq.as_bytes());
+        assert!(engine.has_visible_graphics());
+
+        // Verify snapshot masks U+10EEEE to space and sets EXTRA_FLAG_HAS_GRAPHICS
+        let mut snap = vec![0u8; 8192];
+        let _ = crate::snapshot::write_viewport_snapshot(&mut engine, &mut snap).unwrap();
+        let extra_flags = u32::from_le_bytes(snap[60..64].try_into().unwrap());
+        assert_ne!(extra_flags & EXTRA_FLAG_HAS_GRAPHICS, 0);
+        let cell_idx = 12 + 3; // row 1, col 3
+        let cp = u32::from_le_bytes(
+            snap[HEADER_BYTES + cell_idx * 16..HEADER_BYTES + cell_idx * 16 + 4]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(cp, ' ' as u32);
+        // Combining table count should be 0 because placeholder diacritics were stripped
+        assert_eq!(u32::from_le_bytes(snap[52..56].try_into().unwrap()), 0);
+
+        // Verify collect_visible_placements merged 2x2 into 1 placement with right-half source crop!
+        let mut placements = Vec::new();
+        let count = engine.collect_visible_placements(&mut placements);
+        assert_eq!(count, 1);
+        assert_eq!(placements[0], image_id as i32);
+        assert_eq!(placements[3], 1); // rel_row
+        assert_eq!(placements[4], 3); // col
+        assert_eq!(placements[5], 2); // cols
+        assert_eq!(placements[6], 2); // rows
+        assert_eq!(placements[9], 4); // src_x = half of 8px
+        assert_eq!(placements[10], 0); // src_y = 0
+        assert_eq!(placements[11], 4); // src_w = 4px (right half)
+        assert_eq!(placements[12], 4); // src_h = 4px (full height)
+    }
+
+    #[test]
+    fn test_kitty_unicode_placeholders_uneven_side_by_side_merge_and_z_sort() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+        use crate::graphics::kitty::KITTY_DIACRITICS;
+
+        let mut engine = make_test_engine(12, 5);
+        let px = STANDARD.encode(vec![0xFFu8; 4 * 4 * 4]);
+        // Regular placement (id=1) at z=-1
+        engine.process_bytes(
+            format!("\x1b_Ga=T,f=32,s=4,v=4,c=2,r=1,i=1,z=-1,C=1,q=2;{px}\x1b\\").as_bytes(),
+        );
+        // Virtual placement A (id=2): 2x3 at z=2 (tall, left side)
+        engine.process_bytes(
+            format!("\x1b_Ga=T,U=1,f=32,s=4,v=4,c=2,r=3,i=2,z=2,q=2;{px}\x1b\\").as_bytes(),
+        );
+        // Virtual placement B (id=3): 2x1 at z=-5 (short, right side of A on row 0 only)
+        engine.process_bytes(
+            format!("\x1b_Ga=T,U=1,f=32,s=4,v=4,c=2,r=1,i=3,z=-5,q=2;{px}\x1b\\").as_bytes(),
+        );
+
+        let d = |idx: usize| char::from_u32(KITTY_DIACRITICS[idx]).unwrap();
+        let mut seq = String::new();
+        // Row 0: A (cols 0..2) and B (cols 5..7)
+        seq.push_str(&format!(
+            "\x1b[1;1H\x1b[38;5;2m\u{10EEEE}{}\u{10EEEE}\x1b[1;6H\x1b[38;5;3m\u{10EEEE}{}\u{10EEEE}",
+            d(0), d(0)
+        ));
+        // Row 1: A only (cols 0..2)
+        seq.push_str(&format!("\x1b[2;1H\x1b[38;5;2m\u{10EEEE}{}\u{10EEEE}", d(1)));
+        // Row 2: A only (cols 0..2) — previously broke because B ended at row 1!
+        seq.push_str(&format!("\x1b[3;1H\x1b[38;5;2m\u{10EEEE}{}\u{10EEEE}\x1b[0m", d(2)));
+        engine.process_bytes(seq.as_bytes());
+
+        let mut placements = Vec::new();
+        let count = engine.collect_visible_placements(&mut placements);
+        assert_eq!(count, 3, "A must merge into a single 2x3 rect, not split across rows");
+        // Verify strict ascending z_index order: B (-5), regular 1 (-1), A (2)
+        assert_eq!(placements[0], 3);
+        assert_eq!(placements[13], -5);
+        assert_eq!(placements[PLACEMENT_STRIDE_INTS], 1);
+        assert_eq!(placements[PLACEMENT_STRIDE_INTS + 13], -1);
+        assert_eq!(placements[2 * PLACEMENT_STRIDE_INTS], 2);
+        assert_eq!(placements[2 * PLACEMENT_STRIDE_INTS + 6], 3); // A merged to full 3 rows!
+        assert_eq!(placements[2 * PLACEMENT_STRIDE_INTS + 13], 2);
+    }
+
+    #[test]
+    fn test_apply_term_config_preserves_kitty_keyboard() {
+        let mut engine = make_test_engine(80, 24);
+        engine.set_cursor_style_code(2, false);
+        engine.set_transcript_rows(5000);
+        engine.process_bytes(b"\x1b[>1u");
+        assert_eq!(engine.kitty_keyboard_flags(), 1);
+
+        engine.set_cursor_style_code(1, false);
+        engine.set_transcript_rows(6000);
+        assert_eq!(
+            engine.kitty_keyboard_flags(),
+            1,
+            "apply_term_config must preserve kitty_keyboard mode across cursor/transcript updates"
+        );
+    }
+
+    #[test]
+    fn test_sync_update_answers_mid_frame_query_without_stalling() {
+        use crate::snapshot::{write_viewport_snapshot, CELL_BYTES, HEADER_BYTES};
+
+        let mut engine = make_test_engine(10, 2);
+        engine.process_bytes(b"OLD");
+        engine.process_bytes(b"\x1b[?2026h\x1b[HNEW\x1b[?2026$p");
+
+        let reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert_eq!(
+            reply, b"\x1b[?2026;1$y",
+            "mid-frame DECRQM query must be answered immediately without waiting for ESU"
+        );
+        assert!(engine.is_sync_update_active());
+
+        let mut buf = vec![0u8; HEADER_BYTES + 10 * 2 * CELL_BYTES + 64];
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
+            'O' as u32,
+            "frozen snapshot must keep pre-update frame while sync update is active"
+        );
+
+        engine.process_bytes(b"\x1b[?2026l");
+        assert!(!engine.is_sync_update_active());
+        write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(buf[HEADER_BYTES..HEADER_BYTES + 4].try_into().unwrap()),
+            'N' as u32
+        );
+    }
+
+    #[test]
+    fn test_rapid_blink_with_sgr58_preserves_underline_color() {
+        use crate::snapshot::{write_viewport_snapshot, CELL_BYTES, HEADER_BYTES};
+
+        let mut engine = make_test_engine(10, 2);
+        // SGR 6 (rapid blink) + SGR 58 (RGB underline color), in both orders
+        engine.process_bytes(b"\x1b[6;4;58:2::12:34:56mX\x1b[0m\x1b[4;58:2::12:34:56;6mY\x1b[0m");
+
+        let base_bytes = HEADER_BYTES + 10 * 2 * CELL_BYTES;
+        let mut buf = vec![0u8; base_bytes + 64];
+        let written = write_viewport_snapshot(&mut engine, &mut buf).unwrap();
+        let ucolor_count = u32::from_le_bytes(buf[base_bytes..base_bytes + 4].try_into().unwrap());
+        assert_eq!(ucolor_count, 2);
+        assert_eq!(written, base_bytes + 4 + 2 * 8);
+        for idx in 0..2 {
+            let off = base_bytes + 4 + idx * 8;
+            let cell_idx = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap());
+            let u_argb = u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
+            assert_eq!(cell_idx, idx as u32);
+            assert_eq!(u_argb, 0xFF0C2238);
+        }
+    }
+
+    #[test]
+    fn test_xtversion_and_xtgettcap_queries() {
+        let mut engine = make_test_engine(80, 24);
+        engine.process_bytes(b"\x1b[>q");
+        let xtver = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert_eq!(
+            String::from_utf8_lossy(&xtver),
+            format!("\x1bP>|termux-geka {}\x1b\\", env!("CARGO_PKG_VERSION"))
+        );
+
+        // RGB (524742), TN (544e), Smulx (536d756c78), FOO (464f4f)
+        engine.process_bytes(b"\x1bP+q524742;544e;536d756c78;464f4f\x1b\\");
+        let tcap = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        let tcap_str = String::from_utf8(tcap).expect("utf8 xtgettcap");
+        assert!(tcap_str.contains("\x1bP1+r524742\x1b\\"), "RGB should be supported: {tcap_str:?}");
+        assert!(
+            tcap_str.contains(&format!("\x1bP1+r544e={}\x1b\\", encode_hex_bytes(b"xterm-256color"))),
+            "TN should return xterm-256color: {tcap_str:?}"
+        );
+        assert!(
+            tcap_str.contains(&format!("\x1bP1+r536d756c78={}\x1b\\", encode_hex_bytes(b"\x1b[4:%p1%dm"))),
+            "Smulx should be returned: {tcap_str:?}"
+        );
+        assert!(tcap_str.contains("\x1bP0+r464f4f\x1b\\"), "unknown cap FOO should be rejected: {tcap_str:?}");
+    }
+
+    #[test]
+    fn test_dec_2027_and_dec_2031_color_scheme_sync() {
+        let mut engine = make_test_engine(40, 10);
+        // DEC 2027 DECRQM off -> enable -> on
+        engine.process_bytes(b"\x1b[?2027$p");
+        assert_eq!(
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
+            b"\x1b[?2027;2$y"
+        );
+        engine.process_bytes(b"\x1b[?2027h\x1b[?2027$p");
+        assert!(engine.grapheme_cluster_mode);
+        assert_eq!(
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
+            b"\x1b[?2027;1$y"
+        );
+
+        // DEC 2031 + CSI ? 996 n
+        engine.process_bytes(b"\x1b[?2031h\x1b[?2031$p");
+        assert!(engine.color_scheme_mode);
+        assert_eq!(
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
+            b"\x1b[?2031;1$y"
+        );
+
+        // Default bg is black (dark) -> 997;1n
+        engine.process_bytes(b"\x1b[?996n");
+        assert_eq!(
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
+            b"\x1b[?997;1n"
+        );
+
+        // Flip base palette background to white (light) -> automatic push 997;2n
+        let mut light_pal = engine.base_palette;
+        light_pal[257] = 0xFFFFFFFF;
+        engine.set_base_palette(&light_pal);
+        assert_eq!(
+            std::mem::take(&mut engine.event_proxy.events.lock().pty_writes),
+            b"\x1b[?997;2n"
+        );
+    }
+
+    #[test]
+    fn test_osc133_command_blocks_extract_last_output_and_background_notify() {
+        let mut engine = make_test_engine(40, 6);
+        engine.process_bytes(
+            b"\x1b]133;A\x07$ ls\r\n\x1b]133;C\x07alpha.txt\r\nbeta.txt\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+        );
+        assert_eq!(
+            engine.extract_last_command_output().as_deref(),
+            Some("alpha.txt\nbeta.txt")
+        );
+
+        // Simulate long-running background command completing with non-zero exit
+        engine.set_foreground(false);
+        engine.process_bytes(b"\x1b]133;C\x07");
+        if let Some(last) = engine.command_blocks.back_mut() {
+            last.started_at = Some(Instant::now() - std::time::Duration::from_secs(12));
+        }
+        engine.process_bytes(b"\x1b]133;D;2\x07");
+        let notif = engine.event_proxy.events.lock().notification.take().expect("auto notify");
+        assert_eq!(notif.0, "Command failed (exit 2)");
+        assert!(notif.1.contains("Completed in"));
+    }
+
+    #[test]
+    fn test_osc99_kitty_notifications_chunked_and_base64() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+
+        let mut engine = make_test_engine(40, 4);
+        let b64_body = STANDARD.encode("Build succeeded");
+        let seq = format!(
+            "\x1b]99;i=job1:p=title:d=0;Cargo\x1b\\\x1b]99;i=job1:p=body:e=1:d=1;{b64_body}\x1b\\"
+        );
+        engine.process_bytes(seq.as_bytes());
+        let notif = engine.event_proxy.events.lock().notification.take().expect("osc99 notif");
+        assert_eq!(notif.0, "Cargo");
+        assert_eq!(notif.1, "Build succeeded");
     }
 }

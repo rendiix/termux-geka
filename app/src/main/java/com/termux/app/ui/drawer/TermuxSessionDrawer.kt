@@ -1,5 +1,6 @@
 package com.termux.app.ui.drawer
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -26,11 +27,12 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -304,7 +306,7 @@ private fun SessionItemRow(
     val isSelected = item.isSelected
 
     val backgroundColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         Color.Transparent
     }
@@ -312,6 +314,7 @@ private fun SessionItemRow(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = backgroundColor,
+        border = if (isSelected) BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
@@ -465,13 +468,18 @@ private fun ActionFooter(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Keyboard Button (Tonal)
-        FilledTonalButton(
+        // Keyboard Button (Obsidian Secondary)
+        OutlinedButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleKeyboardClick()
             },
             shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             modifier = Modifier
                 .weight(1f)

@@ -157,7 +157,7 @@ class ComposeUiInteractionTest {
 
         composeRule.onNodeWithText("Log Level").performScrollTo().performClick()
         composeRule.onNodeWithText("Select Log Level").assertIsDisplayed()
-        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithContentDescription("Close").performClick()
 
         composeRule.onNodeWithText("Reset Diagnostics & Notifications").performScrollTo().performClick()
         assertTrue(resetDiagnosticsCalled)

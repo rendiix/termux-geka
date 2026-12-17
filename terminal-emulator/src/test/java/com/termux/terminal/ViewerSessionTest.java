@@ -40,4 +40,23 @@ public class ViewerSessionTest extends TestCase {
         session.destroyNative();
         assertFalse(session.isRunning());
     }
+
+    public void testMediaSession_headlessLifecycleAndSourceUpdate() {
+        TerminalSession session = TerminalSession.createMediaSession(200, "https://example.com/a.mp4", null);
+        assertEquals(TerminalSession.SessionMode.MEDIA, session.getSessionMode());
+        assertEquals(TerminalSession.SessionMode.MEDIA, TerminalSession.SessionMode.fromWireName("media"));
+        assertTrue(session.isMediaMode());
+        assertTrue(session.isHeadlessMode());
+        assertFalse(session.isViewerMode());
+        assertFalse(session.isInputEnabled());
+        assertEquals("https://example.com/a.mp4", session.getMediaSource());
+
+        session.initializeEmulator(40, 10, 0, 0);
+        assertTrue(session.isRunning());
+        session.setMediaSource(" /sdcard/photo.png ");
+        assertEquals("/sdcard/photo.png", session.getMediaSource());
+        session.finishIfRunning();
+        assertFalse(session.isRunning());
+        session.destroyNative();
+    }
 }

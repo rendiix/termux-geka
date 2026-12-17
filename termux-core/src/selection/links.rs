@@ -17,7 +17,7 @@ fn url_regex() -> &'static Regex {
     static URL_RE: OnceLock<Regex> = OnceLock::new();
     URL_RE.get_or_init(|| {
         Regex::new(
-            r#"(?:https?://|ftp://|file://|mailto:|ssh://|git://|www\.)[^\s<>"'`{}\[\]|\\^]+"#,
+            r#"(?i)(?:(?:dav|dict|dns|file|finger|ftps?|git|gemini|gopher|https?|imaps?|irc[6s]?|ip[fn]s|ldaps?|pop3s?|rediss?|rsync|rtsp[su]?|sftp|smbs?|smtps?|ssh|svn(?:\+ssh)?|tcp|telnet|tftp|udp|vnc|wss?)://|mailto:|www\.)[^\s<>"'`{}\[\]|\\^]+"#,
         )
         .expect("valid url regex")
     })
@@ -79,14 +79,63 @@ fn token_looks_like_url_or_path(tok: &str) -> (bool, bool) {
 
 #[inline]
 fn starts_with_url_scheme(tok: &str) -> bool {
-    tok.starts_with("http://")
-        || tok.starts_with("https://")
-        || tok.starts_with("ftp://")
-        || tok.starts_with("file://")
-        || tok.starts_with("mailto:")
-        || tok.starts_with("ssh://")
-        || tok.starts_with("git://")
-        || tok.starts_with("www.")
+    let bytes = tok.as_bytes();
+    if bytes.get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"mailto:"))
+        || bytes.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(b"www."))
+    {
+        return true;
+    }
+    if let Some((scheme, _)) = tok.split_once("://") {
+        let s = scheme.to_ascii_lowercase();
+        return matches!(
+            s.as_str(),
+            "dav"
+                | "dict"
+                | "dns"
+                | "file"
+                | "finger"
+                | "ftp"
+                | "ftps"
+                | "git"
+                | "gemini"
+                | "gopher"
+                | "http"
+                | "https"
+                | "imap"
+                | "imaps"
+                | "irc"
+                | "irc6"
+                | "ircs"
+                | "ipfs"
+                | "ipns"
+                | "ldap"
+                | "ldaps"
+                | "pop3"
+                | "pop3s"
+                | "redis"
+                | "rediss"
+                | "rsync"
+                | "rtsp"
+                | "rtsps"
+                | "rtspu"
+                | "sftp"
+                | "smb"
+                | "smbs"
+                | "smtp"
+                | "smtps"
+                | "ssh"
+                | "svn"
+                | "svn+ssh"
+                | "tcp"
+                | "telnet"
+                | "tftp"
+                | "udp"
+                | "vnc"
+                | "ws"
+                | "wss"
+        );
+    }
+    false
 }
 
 fn is_valid_url_path_cont_token(tok: &str) -> bool {
@@ -660,5 +709,26 @@ pub fn expand_selection(engine: &TerminalEngine, col: i32, row: i32, mode: i32) 
     let (x1, y1) = span.char_coords[cs];
     let (x2, y2) = span.char_coords[ce];
     [x1, y1, x2, y2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tests::make_test_engine;
+
+    #[test]
+    fn test_modern_url_schemes_and_trailing_punct() {
+        let mut engine = make_test_engine(80, 4);
+        engine.process_bytes(b"(wss://example.com/ws?a=1.) sftp://host/path, https://en.wikipedia.org/wiki/Rust_(lang).");
+
+        let wss = find_link_or_path_at(&engine, 5, 0).expect("wss url");
+        assert_eq!(wss.target, "wss://example.com/ws?a=1");
+
+        let sftp = find_link_or_path_at(&engine, 32, 0).expect("sftp url");
+        assert_eq!(sftp.target, "sftp://host/path");
+
+        let wiki = find_link_or_path_at(&engine, 55, 0).expect("wiki balanced paren url");
+        assert_eq!(wiki.target, "https://en.wikipedia.org/wiki/Rust_(lang)");
+    }
 }
 

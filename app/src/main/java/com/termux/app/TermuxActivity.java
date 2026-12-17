@@ -121,6 +121,18 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private SplitLayoutPreset mPendingSplitPreset;
     private ArrayList<String> mPendingSplitHandles;
     private int mPendingSplitActiveSlot = 0;
+    private boolean mBroadcastInputEnabled = false;
+    private final TerminalView.InputMirror mBroadcastInputMirror = new TerminalView.InputMirror() {
+        @Override
+        public void onMirrorWrite(TerminalSession source, String data) {
+            mirrorBroadcastInput(source, data, false, 0);
+        }
+
+        @Override
+        public void onMirrorCodePoint(TerminalSession source, boolean altDown, int codePoint) {
+            mirrorBroadcastInput(source, null, altDown, codePoint);
+        }
+    };
 
     /**
      *  The {@link TerminalViewClient} interface implementation to allow for communication between
@@ -412,6 +424,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStart();
 
+        if (mSplitContainer != null)
+            mSplitContainer.resumeAllMediaPanes();
+
         registerTermuxActivityBroadcastReceiver();
     }
 
@@ -483,6 +498,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStop();
 
+        if (mSplitContainer != null)
+            mSplitContainer.pauseAllMediaPanes();
+
         removeTermuxActivityRootViewGlobalLayoutListener();
 
         unregisterTermuxActivityBroadcastReceiver();
@@ -537,6 +555,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxActivityRootView.setActivity(null);
         }
         if (mSplitContainer != null) {
+            mSplitContainer.releaseAllMediaPanes();
             mSplitContainer.setListener(null);
         }
 
@@ -641,6 +660,29 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+        handleNotificationFocusIntent(intent);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationFocusIntent(intent);
+    }
+
+    private void handleNotificationFocusIntent(Intent intent) {
+        if (intent == null || mTermuxService == null || mTermuxTerminalSessionActivityClient == null) return;
+        String handle = intent.getStringExtra(TermuxTerminalSessionActivityClient.EXTRA_NOTIFICATION_SESSION_HANDLE);
+        if (handle == null || handle.isEmpty()) return;
+        intent.removeExtra(TermuxTerminalSessionActivityClient.EXTRA_NOTIFICATION_SESSION_HANDLE);
+        TerminalSession target = mTermuxService.getTerminalSessionForHandle(handle);
+        if (target == null) return;
+        int splitSlot = mSplitState.getPaneSessionHandles().indexOf(handle);
+        if (isSplitModeActive() && splitSlot >= 0) {
+            focusSplitPane(splitSlot);
+        } else {
+            mTermuxTerminalSessionActivityClient.setCurrentSession(target);
+        }
     }
 
     @Override
@@ -855,7 +897,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
                 @Override
                 public void onPaneCloseRequested(int slotIndex) {
-                    closeSplitPane(slotIndex);
+                    requestCloseSplitPane(slotIndex);
                 }
 
                 @Override
@@ -868,6 +910,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     swapSplitPanes(fromSlot, toSlot);
                 }
             });
+            mSplitContainer.setOnDividerRatiosChangedListener((primaryRatio, secondaryRatio) -> {
+                if (mSplitState.isSplitMode()) {
+                    updateSplitState(new SplitPaneState(
+                        mSplitState.getPreset(),
+                        mSplitState.getPaneSessionHandles(),
+                        mSplitState.getActiveSlotIndex(),
+                        primaryRatio,
+                        secondaryRatio
+                    ));
+                }
+            });
             syncSplitPanePreferences();
             mTerminalView = mSplitContainer.getActiveTerminalView();
         } else {
@@ -875,6 +928,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
         if (mTerminalView != null) {
             mTerminalView.setTerminalViewClient(mTermuxTerminalViewClient);
+            mTerminalView.setInputMirror(mBroadcastInputMirror);
             mConfiguredTerminalViews.add(mTerminalView);
         }
 
@@ -1290,6 +1344,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         controller.hide(WindowInsetsCompat.Type.systemBars());
     }
 
+    @SuppressWarnings("deprecation")
     private void applyFullscreenMode(boolean fullscreen) {
         Window window = getWindow();
         if (window == null) return;
@@ -1383,6 +1438,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }, "TermuxStoragePerm").start();
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -1538,6 +1594,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void configureTerminalView(@NonNull TerminalView view) {
         mConfiguredTerminalViews.add(view);
         view.setTerminalViewClient(mTermuxTerminalViewClient);
+        view.setInputMirror(mBroadcastInputMirror);
         if (mPreferences != null) {
             view.setTextSize(mPreferences.getFontSize());
             view.setKeepScreenOn(mPreferences.shouldKeepScreenOn());
@@ -1875,7 +1932,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         }
 
-        updateSplitState(new SplitPaneState(mSplitState.getPreset(), handles, slotIndex));
+        updateSplitState(new SplitPaneState(
+            mSplitState.getPreset(),
+            handles,
+            slotIndex,
+            mSplitState.getPrimaryRatio(),
+            mSplitState.getSecondaryRatio()
+        ));
         if (mSplitContainer != null) {
             mSplitContainer.setActiveSlot(slotIndex, buildSplitPaneTitles(handles));
             mTerminalView = mSplitContainer.getActiveTerminalView();
@@ -1899,6 +1962,51 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
+    public void requestCloseSplitPane(int slotIndex) {
+        List<String> handles = mSplitState.getPaneSessionHandles();
+        if (handles.size() <= 1) {
+            closeSplitPane(slotIndex);
+            return;
+        }
+        if (slotIndex < 0 || slotIndex >= handles.size()) return;
+        String handle = handles.get(slotIndex);
+        TerminalSession ts = mTermuxService != null ? mTermuxService.getTerminalSessionForHandle(handle) : null;
+        if (ts == null
+            || ts.isHeadlessMode()
+            || mTerminalUiOverlayBridge == null
+            || isFinishing()
+            || isDestroyed()
+            || mTermuxService.getTermuxSessionsSize() <= 1) {
+            closeSplitPane(slotIndex);
+            return;
+        }
+        int idx = mTermuxService.getIndexOfSession(ts);
+        int sessionIndex = idx >= 0 ? idx + 1 : slotIndex + 1;
+        String title = resolveSessionDisplayTitle(ts, sessionIndex);
+        mTerminalUiOverlayBridge.showClosePaneOptions(slotIndex, handle, sessionIndex, title, ts.isRunning());
+    }
+
+    public void closeSplitPaneByHandle(@NonNull String sessionHandle, int fallbackSlotIndex) {
+        int resolved = mSplitState.getPaneSessionHandles().indexOf(sessionHandle);
+        closeSplitPane(resolved >= 0 ? resolved : fallbackSlotIndex);
+    }
+
+    public void closeSplitPaneAndKillSession(@NonNull String sessionHandle, int fallbackSlotIndex) {
+        clearPaneZoomState();
+        if (mTermuxService == null) {
+            closeSplitPaneByHandle(sessionHandle, fallbackSlotIndex);
+            return;
+        }
+        int closed = closeSessionsAndReflow(Collections.singletonList(sessionHandle));
+        if (closed > 0) {
+            if (mTerminalView != null && mTerminalView.isInputEnabled()) {
+                mTerminalView.requestFocus();
+            }
+        } else {
+            closeSplitPaneByHandle(sessionHandle, fallbackSlotIndex);
+        }
+    }
+
     public void closeSplitPane(int slotIndex) {
         clearPaneZoomState();
         List<String> handles = mSplitState.getPaneSessionHandles();
@@ -1908,7 +2016,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
         if (slotIndex >= 0 && slotIndex < handles.size() && mTermuxService != null) {
             TerminalSession ts = mTermuxService.getTerminalSessionForHandle(handles.get(slotIndex));
-            if (ts != null && ts.isViewerMode()) {
+            if (ts != null && ts.isHeadlessMode()) {
                 closeSessionsAndReflow(Collections.singletonList(ts.mHandle));
                 return;
             }
@@ -2012,6 +2120,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         SplitPaneState nextState = SplitPaneLayoutEngine.removeSession(mSplitState, finishedSession.mHandle, fallbackHandle);
         if (nextState.getPaneSessionHandles().isEmpty()) {
             updateSplitState(nextState);
+            if (mSplitContainer != null) {
+                mSplitContainer.releaseAllMediaPanes();
+            }
             if (mTerminalView != null && mTerminalView.getCurrentSession() == finishedSession) {
                 mTerminalView.attachSession(null);
             }
@@ -2035,8 +2146,79 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         );
     }
 
+    private void mirrorBroadcastInput(@Nullable TerminalSession source, @Nullable String data, boolean altDown, int codePoint) {
+        if (!mBroadcastInputEnabled || !isSplitModeActive() || mTermuxService == null || source == null) return;
+        for (String handle : mSplitState.getPaneSessionHandles()) {
+            if (handle.equals(source.mHandle)) continue;
+            TerminalSession peer = mTermuxService.getTerminalSessionForHandle(handle);
+            if (peer != null && peer.isRunning() && peer.isInputEnabled()) {
+                if (data != null) {
+                    peer.write(data);
+                } else {
+                    peer.writeCodePoint(altDown, codePoint);
+                }
+            }
+        }
+    }
+
+    public boolean isBroadcastInputEnabled() {
+        return mBroadcastInputEnabled;
+    }
+
+    public void setBroadcastInputEnabled(boolean enabled) {
+        if (enabled && !isSplitModeActive()) {
+            mBroadcastInputEnabled = false;
+            com.termux.shared.ui.TermuxToastBus.show(
+                getString(R.string.msg_broadcast_requires_split),
+                false,
+                com.termux.shared.ui.ToastTone.INFO
+            );
+            syncBroadcastOverlay();
+            return;
+        }
+        mBroadcastInputEnabled = enabled;
+        syncBroadcastOverlay();
+        com.termux.shared.ui.TermuxToastBus.show(
+            enabled
+                ? getString(R.string.msg_broadcast_on, countBroadcastInputPanes())
+                : getString(R.string.msg_broadcast_off),
+            false,
+            com.termux.shared.ui.ToastTone.INFO
+        );
+    }
+
+    public boolean toggleBroadcastInput() {
+        setBroadcastInputEnabled(!mBroadcastInputEnabled);
+        return mBroadcastInputEnabled;
+    }
+
+    private int countBroadcastInputPanes() {
+        if (!isSplitModeActive() || mTermuxService == null) return 0;
+        int count = 0;
+        for (String handle : mSplitState.getPaneSessionHandles()) {
+            TerminalSession ts = mTermuxService.getTerminalSessionForHandle(handle);
+            if (ts != null && ts.isInputEnabled()) count++;
+        }
+        return count;
+    }
+
+    private void syncBroadcastOverlay() {
+        if (mBroadcastInputEnabled && !isSplitModeActive()) {
+            mBroadcastInputEnabled = false;
+        }
+        if (mTerminalUiOverlayBridge != null) {
+            mTerminalUiOverlayBridge.setBroadcastInputActive(mBroadcastInputEnabled, countBroadcastInputPanes());
+        }
+    }
+
     private void updateSplitState(@NonNull SplitPaneState newState) {
         mSplitState = newState;
+        if (!newState.isSplitMode() && mBroadcastInputEnabled) {
+            mBroadcastInputEnabled = false;
+        }
+        if (mTerminalUiOverlayBridge != null) {
+            mTerminalUiOverlayBridge.setBroadcastInputActive(mBroadcastInputEnabled, countBroadcastInputPanes());
+        }
         if (mTermuxService != null) {
             mTermuxService.setSavedSplitPaneState(newState);
         } else if (mPreferences != null) {
@@ -2207,11 +2389,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 ? targetState.getPreset()
                 : SplitLayoutPreset.downgradeForPaneCount(sessions.size(), targetState.getPreset()));
 
-        updateSplitState(new SplitPaneState(effectivePreset, validHandles, clampedActive));
+        boolean samePreset = effectivePreset == targetState.getPreset();
+        float pRatio = samePreset ? targetState.getPrimaryRatio() : Float.NaN;
+        float sRatio = samePreset ? targetState.getSecondaryRatio() : Float.NaN;
+        updateSplitState(new SplitPaneState(effectivePreset, validHandles, clampedActive, pRatio, sRatio));
         List<String> titles = buildSplitPaneTitles(validHandles);
 
         if (mSplitContainer != null) {
             List<TerminalView> views = mSplitContainer.applyLayout(effectivePreset, sessions, clampedActive, titles);
+            if (!Float.isNaN(pRatio) || !Float.isNaN(sRatio)) {
+                mSplitContainer.setDividerRatios(pRatio, sRatio);
+            }
             for (int i = 0; i < views.size() && i < sessions.size(); i++) {
                 TerminalView view = views.get(i);
                 TerminalSession session = sessions.get(i);
@@ -2242,6 +2430,18 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null) {
             mTermuxTerminalViewClient.setTerminalCursorBlinkerState(mIsVisible);
         }
+    }
+
+    public void refreshMediaPanes() {
+        if (mSplitContainer == null || mTermuxService == null) return;
+        List<TerminalSession> sessions = new ArrayList<>();
+        for (String handle : mSplitState.getPaneSessionHandles()) {
+            TerminalSession ts = mTermuxService.getTerminalSessionForHandle(handle);
+            if (ts != null) {
+                sessions.add(ts);
+            }
+        }
+        mSplitContainer.syncMediaPanes(sessions);
     }
 
     private void configureTerminalViewIfNeeded(@NonNull TerminalView view) {
@@ -2322,6 +2522,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void fixTermuxActivityBroadcastReceiverIntent(Intent intent) {
         if (intent == null) return;
 
@@ -2333,6 +2534,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     class TermuxActivityBroadcastReceiver extends BroadcastReceiver {
+        @SuppressWarnings("deprecation")
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;

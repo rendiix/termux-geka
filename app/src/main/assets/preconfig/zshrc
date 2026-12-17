@@ -70,7 +70,15 @@ unset _termux_zsh_dir
 if [[ -t 1 && -z "$TERMUX_SHELL_INTEGRATION_DISABLED" ]]; then
   autoload -Uz add-zsh-hook
   _termux_osc7() {
-    printf '\e]7;file://%s%s\a' "${HOST:-localhost}" "${PWD// /%20}"
+    local LC_ALL=C encoded="" i ch hex
+    for (( i = 1; i <= ${#PWD}; i++ )); do
+      ch="${PWD[i]}"
+      case "$ch" in
+        [A-Za-z0-9._~/-]) encoded+="$ch" ;;
+        *) printf -v hex '%%%02X' $(( #ch )); encoded+="$hex" ;;
+      esac
+    done
+    printf '\e]7;file://%s%s\a' "${HOST:-localhost}" "$encoded"
   }
   _termux_osc133_precmd() {
     local rc=$?

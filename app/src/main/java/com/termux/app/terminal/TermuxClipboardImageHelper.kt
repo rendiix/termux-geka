@@ -19,6 +19,9 @@ import java.util.concurrent.Executors
 object TermuxClipboardImageHelper {
 
     private const val MAX_IMAGE_BYTES = 25L * 1024L * 1024L
+    private const val PASTE_FILE_PREFIX = "termux-paste-"
+    private const val PASTE_FILE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+    private const val PASTE_FILE_MAX_KEEP = 20
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "TermuxClipboardImage").apply { isDaemon = true }
     }
@@ -54,6 +57,7 @@ object TermuxClipboardImageHelper {
         if (!tmpDir.exists() && !tmpDir.mkdirs()) {
             return null
         }
+        pruneOldPasteFiles(tmpDir)
         val outFile = File(tmpDir, "termux-paste-${System.currentTimeMillis()}.$ext")
         return try {
             val input = context.contentResolver.openInputStream(uri) ?: return null
@@ -113,6 +117,32 @@ object TermuxClipboardImageHelper {
                     false,
                     ToastTone.INFO
                 )
+            }
+        }
+    }
+
+    internal fun pruneOldPasteFiles(
+        tmpDir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = PASTE_FILE_MAX_AGE_MS,
+        maxKeep: Int = PASTE_FILE_MAX_KEEP
+    ) {
+        val candidates = tmpDir.listFiles { file ->
+            file.isFile && file.name.startsWith(PASTE_FILE_PREFIX)
+        } ?: return
+
+        val surviving = ArrayList<File>(candidates.size)
+        for (file in candidates) {
+            if (nowMs - file.lastModified() > maxAgeMs) {
+                file.delete()
+            } else {
+                surviving.add(file)
+            }
+        }
+        if (surviving.size > maxKeep) {
+            surviving.sortByDescending { it.lastModified() }
+            for (i in maxKeep until surviving.size) {
+                surviving[i].delete()
             }
         }
     }

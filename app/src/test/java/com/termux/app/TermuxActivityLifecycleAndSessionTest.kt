@@ -172,7 +172,9 @@ class TermuxActivityLifecycleAndSessionTest {
             applyFullscreen.isAccessible = true
             applyFullscreen.invoke(activity, true)
 
-            assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            @Suppress("DEPRECATION")
+            val legacyFullscreenMask = WindowManager.LayoutParams.FLAG_FULLSCREEN
+            assertEquals(0, activity.window.attributes.flags and legacyFullscreenMask)
             assertFalse(rootView.fitsSystemWindows)
             assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -992,6 +994,67 @@ class TermuxActivityLifecycleAndSessionTest {
             assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
             assertEquals(1, activity.allVisibleTerminalViews.size)
             assertNull(prefs.splitPaneState)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun closeSplitPaneByHandle_closesOnlyPaneAndKeepsSessionInService() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity.currentSplitPreset)
+            assertEquals(2, activity.allVisibleTerminalViews.size)
+            assertEquals(2, service.termuxSessionsSize)
+
+            activity.closeSplitPaneByHandle(secondSession.mHandle, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertEquals(1, activity.allVisibleTerminalViews.size)
+            assertEquals(2, service.termuxSessionsSize)
+            assertNotNull(service.getTerminalSessionForHandle(firstSession.mHandle))
+            assertNotNull(service.getTerminalSessionForHandle(secondSession.mHandle))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun closeSplitPaneAndKillSession_closesPaneAndRemovesSessionFromService() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity.applySplitLayout(secondSession.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity.currentSplitPreset)
+            assertEquals(2, service.termuxSessionsSize)
+
+            activity.closeSplitPaneAndKillSession(secondSession.mHandle, 1)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertEquals(1, activity.allVisibleTerminalViews.size)
+            assertEquals(1, service.termuxSessionsSize)
+            assertNotNull(service.getTerminalSessionForHandle(firstSession.mHandle))
+            assertNull(service.getTerminalSessionForHandle(secondSession.mHandle))
         } finally {
             activityController.pause().stop().destroy()
             serviceController.destroy()

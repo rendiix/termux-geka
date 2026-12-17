@@ -395,8 +395,10 @@ internal object TermuxInstaller {
                     }
                 }
 
-                // Create "Android/media/com.termux" symlinks
-                context.getExternalMediaDirs()?.forEachIndexed { i, dir ->
+                // Create "Android/media/com.termux" symlinks (getExternalMediaDirs remains required for ~/storage/media-* links)
+                @Suppress("DEPRECATION")
+                val externalMediaDirs = context.getExternalMediaDirs()
+                externalMediaDirs?.forEachIndexed { i, dir ->
                     if (dir != null) {
                         val symlinkName = "media-$i"
                         Logger.logInfo(logTag, "Setting up storage symlinks at ~/storage/$symlinkName for \"${dir.absolutePath}\".")

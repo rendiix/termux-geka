@@ -27,13 +27,11 @@ import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,6 +53,8 @@ import com.termux.app.styling.ColorFilter
 import com.termux.app.styling.ColorThemeItem
 import com.termux.app.styling.FontItem
 import com.termux.app.styling.StylingTab
+import com.termux.app.ui.components.ExpressiveDialogSurface
+import com.termux.app.ui.components.ObsidianDialogTitle
 import com.termux.app.ui.components.StatusPill
 
 @Composable
@@ -562,17 +562,20 @@ internal fun ResetStylingDialog(
     onResetFont: () -> Unit,
     onResetAll: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = stringResource(R.string.styling_reset_dialog_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+    ExpressiveDialogSurface(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp)
+        ) {
+            ObsidianDialogTitle(
+                title = stringResource(R.string.styling_reset_dialog_title),
+                onClose = onDismiss,
+                closeContentDescription = stringResource(R.string.common_cancel)
             )
-        },
-        text = {
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ResetOptionRow(
                     title = stringResource(R.string.styling_reset_colors_title),
@@ -589,13 +592,8 @@ internal fun ResetStylingDialog(
                     onClick = onResetAll
                 )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -605,11 +603,12 @@ internal fun ResetOptionRow(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (subtitle.isNullOrBlank()) 12.dp else 9.dp)) {

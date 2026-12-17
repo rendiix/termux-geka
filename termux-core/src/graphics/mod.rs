@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::alphabet::STANDARD as B64_STANDARD_ALPHABET;
 #[cfg(test)]
@@ -32,7 +33,12 @@ pub const MAX_IMAGE_DIM: u32 = 4096;
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PLACEMENTS: usize = 512;
+pub const MAX_VIRTUAL_PLACEMENTS: usize = 512;
+pub const MAX_ANIMATION_FRAMES: usize = 256;
+pub const DEFAULT_ANIMATION_GAP_MS: u32 = 40;
+pub const MIN_ANIMATION_GAP_MS: u32 = 10;
 pub const PLACEMENT_STRIDE_INTS: usize = 17;
+pub const KITTY_PLACEHOLDER_CHAR: char = '\u{10EEEE}';
 
 pub const PLACEMENT_FLAG_PRESERVE_ASPECT: i32 = 1 << 0;
 pub const PLACEMENT_FLAG_REPLACE_OCCLUDED: i32 = 1 << 1;
@@ -43,6 +49,61 @@ const AUTO_ID_MIN: u32 = 0x8000_0001;
 const AUTO_ID_MAX: u32 = 0xFFFF_FFFE;
 
 #[derive(Debug, Clone)]
+pub struct AnimationFrame {
+    pub format: i32,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Arc<Vec<u8>>,
+    /// Frame display duration in milliseconds.
+    /// 0 = default (40ms), < 0 = gapless/skipped frame.
+    pub gap_ms: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationState {
+    Stopped,
+    Loading,
+    Running,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImageAnimation {
+    /// 0-indexed frames where frames[0] is Kitty 1-based root frame 1.
+    pub frames: Vec<AnimationFrame>,
+    pub current_frame: usize,
+    pub state: AnimationState,
+    /// 0 = infinite loop; N > 0 = total play loops before stopping.
+    pub max_loops: u32,
+    pub completed_loops: u32,
+    pub next_advance_at: Option<Instant>,
+}
+
+impl ImageAnimation {
+    pub fn total_bytes(&self) -> usize {
+        self.frames.iter().map(|f| f.bytes.len()).sum()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VirtualPlacement {
+    pub image_id: u32,
+    pub placement_id: u32,
+    pub generation: u64,
+    pub cols: i32,
+    pub rows: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+    pub src_x: i32,
+    pub src_y: i32,
+    pub src_w: i32,
+    pub src_h: i32,
+    pub z_index: i32,
+    pub pixel_w: i32,
+    pub pixel_h: i32,
+    pub flags: i32,
+}
+
+#[derive(Debug, Clone)]
 pub struct StoredImage {
     pub generation: u64,
     pub format: i32,
@@ -50,6 +111,16 @@ pub struct StoredImage {
     pub height: u32,
     pub bytes: Arc<Vec<u8>>,
     pub last_access: u64,
+    pub animation: Option<ImageAnimation>,
+}
+
+impl StoredImage {
+    pub fn total_frame_bytes(&self) -> usize {
+        match self.animation {
+            Some(ref anim) => anim.total_bytes(),
+            None => self.bytes.len(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -79,7 +150,9 @@ pub struct ImagePlacement {
 pub struct GraphicsStore {
     pub(super) images: HashMap<u32, StoredImage>,
     pub(super) placements: Vec<ImagePlacement>,
+    pub(super) virtual_placements: HashMap<(u32, u32), VirtualPlacement>,
     pub(super) total_bytes: usize,
+    has_running_animations: bool,
     earliest_primary_end_row: i64,
     access_clock: u64,
     next_generation: u64,
@@ -106,7 +179,9 @@ impl GraphicsStore {
         Self {
             images: HashMap::new(),
             placements: Vec::new(),
+            virtual_placements: HashMap::new(),
             total_bytes: 0,
+            has_running_animations: false,
             earliest_primary_end_row: i64::MAX,
             access_clock: 1,
             next_generation: 1,
@@ -116,14 +191,264 @@ impl GraphicsStore {
         }
     }
 
-    fn bump_access(&mut self) -> u64 {
+    #[inline]
+    pub fn has_virtual_placements(&self) -> bool {
+        !self.virtual_placements.is_empty()
+    }
+
+    #[inline]
+    pub fn has_running_animations(&self) -> bool {
+        self.has_running_animations
+    }
+
+    pub(super) fn bump_access(&mut self) -> u64 {
         self.access_clock = self.access_clock.wrapping_add(1).max(1);
         self.access_clock
     }
 
-    fn bump_generation(&mut self) -> u64 {
+    pub(super) fn bump_generation(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         self.next_generation
+    }
+
+    pub(super) fn is_image_referenced(&self, id: u32) -> bool {
+        self.placements.iter().any(|p| p.image_id == id)
+            || self.virtual_placements.keys().any(|&(img_id, _)| img_id == id)
+    }
+
+    pub(super) fn referenced_image_ids(&self) -> HashSet<u32> {
+        let mut set: HashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
+        for &(img_id, _) in self.virtual_placements.keys() {
+            set.insert(img_id);
+        }
+        set
+    }
+
+    pub(super) fn remove_image_and_account(&mut self, id: u32) -> bool {
+        if let Some(img) = self.images.remove(&id) {
+            self.total_bytes = self.total_bytes.saturating_sub(img.total_frame_bytes());
+            if img.animation.is_some() {
+                self.recompute_running_animations();
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn recompute_running_animations(&mut self) {
+        self.has_running_animations = self.images.values().any(|img| {
+            img.animation.as_ref().is_some_and(|a| {
+                a.frames.len() > 1
+                    && matches!(a.state, AnimationState::Running | AnimationState::Loading)
+                    && a.next_advance_at.is_some()
+            })
+        });
+    }
+
+    pub(super) fn sync_image_placements(
+        &mut self,
+        id: u32,
+        gen: u64,
+        format: i32,
+        width: u32,
+        height: u32,
+    ) {
+        let is_encoded = format == IMAGE_FORMAT_ENCODED;
+        for p in &mut self.placements {
+            if p.image_id == id {
+                p.generation = gen;
+                if is_encoded {
+                    p.flags |= PLACEMENT_FLAG_ENCODED;
+                } else {
+                    p.flags &= !PLACEMENT_FLAG_ENCODED;
+                }
+                if width > 0 {
+                    p.pixel_w = width as i32;
+                }
+                if height > 0 {
+                    p.pixel_h = height as i32;
+                }
+            }
+        }
+        for vp in self.virtual_placements.values_mut() {
+            if vp.image_id == id {
+                vp.generation = gen;
+                if is_encoded {
+                    vp.flags |= PLACEMENT_FLAG_ENCODED;
+                } else {
+                    vp.flags &= !PLACEMENT_FLAG_ENCODED;
+                }
+                if width > 0 {
+                    vp.pixel_w = width as i32;
+                }
+                if height > 0 {
+                    vp.pixel_h = height as i32;
+                }
+            }
+        }
+    }
+
+    pub fn add_virtual_placement(&mut self, mut vp: VirtualPlacement) {
+        if self
+            .images
+            .get(&vp.image_id)
+            .is_some_and(|img| img.format == IMAGE_FORMAT_ENCODED)
+        {
+            vp.flags |= PLACEMENT_FLAG_ENCODED;
+        } else {
+            vp.flags &= !PLACEMENT_FLAG_ENCODED;
+        }
+        let key = (vp.image_id, vp.placement_id);
+        if !self.virtual_placements.contains_key(&key)
+            && self.virtual_placements.len() >= MAX_VIRTUAL_PLACEMENTS
+        {
+            if let Some(evict_key) = self.virtual_placements.keys().next().copied() {
+                self.virtual_placements.remove(&evict_key);
+                self.remove_auto_image_if_unreferenced(evict_key.0);
+            }
+        }
+        self.virtual_placements.insert(key, vp);
+    }
+
+    pub fn get_virtual_placement(
+        &self,
+        image_id: u32,
+        placement_id: u32,
+    ) -> Option<&VirtualPlacement> {
+        self.virtual_placements
+            .get(&(image_id, placement_id))
+            .or_else(|| {
+                if placement_id == 0 {
+                    None
+                } else {
+                    self.virtual_placements.get(&(image_id, 0))
+                }
+            })
+    }
+
+    pub fn next_animation_delay_ms(&self, now: Instant) -> Option<u32> {
+        if !self.has_running_animations {
+            return None;
+        }
+        let mut min_rem: Option<u32> = None;
+        for img in self.images.values() {
+            let Some(ref anim) = img.animation else {
+                continue;
+            };
+            if anim.frames.len() <= 1
+                || !matches!(anim.state, AnimationState::Running | AnimationState::Loading)
+            {
+                continue;
+            }
+            let Some(due) = anim.next_advance_at else {
+                continue;
+            };
+            let rem = if due <= now {
+                1u32
+            } else {
+                due.saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(1, u32::MAX as u128) as u32
+            };
+            min_rem = Some(match min_rem {
+                Some(cur) => cur.min(rem),
+                None => rem,
+            });
+        }
+        min_rem
+    }
+
+    pub fn advance_animations_at(&mut self, now: Instant) -> bool {
+        if !self.has_running_animations {
+            return false;
+        }
+        let mut updated: Vec<(u32, i32, u32, u32)> = Vec::new();
+        let mut any_still_running = false;
+
+        for (&image_id, img) in &mut self.images {
+            let Some(ref mut anim) = img.animation else {
+                continue;
+            };
+            if anim.frames.len() <= 1
+                || !matches!(anim.state, AnimationState::Running | AnimationState::Loading)
+            {
+                continue;
+            }
+            let Some(due) = anim.next_advance_at else {
+                continue;
+            };
+            if now < due {
+                any_still_running = true;
+                continue;
+            }
+
+            let frame_count = anim.frames.len();
+            let mut next_idx = anim.current_frame + 1;
+            let mut steps = 0usize;
+            let mut stop_here = false;
+
+            loop {
+                if next_idx >= frame_count {
+                    match anim.state {
+                        AnimationState::Loading => {
+                            // Pause on last frame until new frames arrive via a=f.
+                            anim.next_advance_at = None;
+                            stop_here = true;
+                            break;
+                        }
+                        AnimationState::Running => {
+                            anim.completed_loops = anim.completed_loops.saturating_add(1);
+                            if anim.max_loops > 0 && anim.completed_loops >= anim.max_loops {
+                                anim.state = AnimationState::Stopped;
+                                anim.next_advance_at = None;
+                                stop_here = true;
+                                break;
+                            }
+                            next_idx = 0;
+                        }
+                        AnimationState::Stopped => {
+                            anim.next_advance_at = None;
+                            stop_here = true;
+                            break;
+                        }
+                    }
+                }
+                if anim.frames[next_idx].gap_ms >= 0 || steps >= frame_count {
+                    break;
+                }
+                next_idx += 1;
+                steps += 1;
+            }
+
+            if !stop_here {
+                anim.current_frame = next_idx;
+                let f = &anim.frames[next_idx];
+                img.format = f.format;
+                img.width = f.width;
+                img.height = f.height;
+                img.bytes = Arc::clone(&f.bytes);
+                let gap = effective_animation_gap_ms(f.gap_ms);
+                anim.next_advance_at = Some(now + Duration::from_millis(gap as u64));
+                any_still_running = true;
+                updated.push((image_id, f.format, f.width, f.height));
+            }
+        }
+
+        self.has_running_animations = any_still_running;
+        if updated.is_empty() {
+            return false;
+        }
+        for (id, fmt, w, h) in updated {
+            let gen = self.bump_generation();
+            let access = self.bump_access();
+            if let Some(img) = self.images.get_mut(&id) {
+                img.generation = gen;
+                img.last_access = access;
+            }
+            self.sync_image_placements(id, gen, fmt, w, h);
+        }
+        true
     }
 
     pub fn alloc_auto_id(&mut self) -> u32 {
@@ -163,7 +488,7 @@ impl GraphicsStore {
         let new_len = bytes.len();
 
         if let Some(old) = self.images.remove(&id) {
-            self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+            self.total_bytes = self.total_bytes.saturating_sub(old.total_frame_bytes());
         }
 
         self.evict_for_space(new_len, Some(id));
@@ -177,34 +502,19 @@ impl GraphicsStore {
                 height,
                 bytes: Arc::new(bytes),
                 last_access: access,
+                animation: None,
             },
         );
-
-        let is_encoded = format == IMAGE_FORMAT_ENCODED;
-        for p in &mut self.placements {
-            if p.image_id == id {
-                p.generation = gen;
-                if is_encoded {
-                    p.flags |= PLACEMENT_FLAG_ENCODED;
-                } else {
-                    p.flags &= !PLACEMENT_FLAG_ENCODED;
-                }
-                if width > 0 {
-                    p.pixel_w = width as i32;
-                }
-                if height > 0 {
-                    p.pixel_h = height as i32;
-                }
-            }
-        }
+        self.recompute_running_animations();
+        self.sync_image_placements(id, gen, format, width, height);
         gen
     }
 
-    fn evict_for_space(&mut self, needed: usize, keep_id: Option<u32>) {
+    pub(super) fn evict_for_space(&mut self, needed: usize, keep_id: Option<u32>) {
         if self.total_bytes.saturating_add(needed) <= MAX_CACHE_BYTES || self.images.is_empty() {
             return;
         }
-        let referenced: HashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
+        let referenced = self.referenced_image_ids();
         let mut candidates: Vec<(u8, u64, u32)> = self
             .images
             .iter()
@@ -219,21 +529,21 @@ impl GraphicsStore {
                 break;
             }
             if let Some(removed) = self.images.remove(&vid) {
-                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes.len());
+                self.total_bytes = self.total_bytes.saturating_sub(removed.total_frame_bytes());
                 evicted.insert(vid);
             }
         }
         if !evicted.is_empty() {
             self.placements.retain(|p| !evicted.contains(&p.image_id));
+            self.virtual_placements.retain(|&(img_id, _), _| !evicted.contains(&img_id));
+            self.recompute_running_animations();
         }
     }
 
     #[inline]
     fn remove_auto_image_if_unreferenced(&mut self, id: u32) {
-        if id >= AUTO_ID_MIN && !self.placements.iter().any(|p| p.image_id == id) {
-            if let Some(img) = self.images.remove(&id) {
-                self.total_bytes = self.total_bytes.saturating_sub(img.bytes.len());
-            }
+        if id >= AUTO_ID_MIN && !self.is_image_referenced(id) {
+            self.remove_image_and_account(id);
         }
     }
 
@@ -241,7 +551,7 @@ impl GraphicsStore {
         if !self.images.keys().any(|&id| id >= AUTO_ID_MIN) {
             return;
         }
-        if self.images.len() <= 8 && self.placements.len() <= 32 {
+        if self.images.len() <= 8 && self.placements.len() <= 32 && self.virtual_placements.is_empty() {
             let mut to_remove = [0u32; 8];
             let mut n = 0usize;
             for &id in self.images.keys() {
@@ -251,13 +561,11 @@ impl GraphicsStore {
                 }
             }
             for &id in &to_remove[..n] {
-                if let Some(img) = self.images.remove(&id) {
-                    self.total_bytes = self.total_bytes.saturating_sub(img.bytes.len());
-                }
+                self.remove_image_and_account(id);
             }
             return;
         }
-        let referenced: HashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
+        let referenced = self.referenced_image_ids();
         let to_remove: Vec<u32> = self
             .images
             .keys()
@@ -265,9 +573,7 @@ impl GraphicsStore {
             .filter(|id| *id >= AUTO_ID_MIN && !referenced.contains(id))
             .collect();
         for id in to_remove {
-            if let Some(img) = self.images.remove(&id) {
-                self.total_bytes = self.total_bytes.saturating_sub(img.bytes.len());
-            }
+            self.remove_image_and_account(id);
         }
     }
 
@@ -358,7 +664,9 @@ impl GraphicsStore {
     pub fn clear_all(&mut self) {
         self.images.clear();
         self.placements.clear();
+        self.virtual_placements.clear();
         self.total_bytes = 0;
+        self.has_running_animations = false;
         self.earliest_primary_end_row = i64::MAX;
         self.kitty_chunk = None;
         self.iterm_multipart = None;
@@ -391,7 +699,7 @@ impl GraphicsStore {
     pub fn trim_memory(&mut self, aggressive: bool) {
         self.trim_orphan_auto_images();
         if aggressive {
-            let referenced: HashSet<u32> = self.placements.iter().map(|p| p.image_id).collect();
+            let referenced = self.referenced_image_ids();
             let to_remove: Vec<u32> = self
                 .images
                 .keys()
@@ -399,9 +707,7 @@ impl GraphicsStore {
                 .filter(|id| !referenced.contains(id))
                 .collect();
             for id in to_remove {
-                if let Some(img) = self.images.remove(&id) {
-                    self.total_bytes = self.total_bytes.saturating_sub(img.bytes.len());
-                }
+                self.remove_image_and_account(id);
             }
             self.kitty_chunk = None;
             self.iterm_multipart = None;
@@ -519,6 +825,20 @@ impl GraphicsStore {
     #[cfg(test)]
     pub fn get_image(&self, id: u32) -> Option<&StoredImage> {
         self.images.get(&id)
+    }
+
+    #[cfg(test)]
+    pub fn virtual_placement_count(&self) -> usize {
+        self.virtual_placements.len()
+    }
+}
+
+#[inline]
+pub(super) fn effective_animation_gap_ms(gap_ms: i32) -> u32 {
+    if gap_ms <= 0 {
+        DEFAULT_ANIMATION_GAP_MS
+    } else {
+        (gap_ms as u32).max(MIN_ANIMATION_GAP_MS)
     }
 }
 
@@ -791,7 +1111,11 @@ mod tests {
                 StreamAction::Osc7Cwd(_)
                 | StreamAction::Osc9ProgressOrNotify(_)
                 | StreamAction::Osc133Marker(_)
-                | StreamAction::Osc777Notify(_) => {}
+                | StreamAction::Osc777Notify(_)
+                | StreamAction::Osc99Notify(_)
+                | StreamAction::QueryXtVersion
+                | StreamAction::QueryTermcap(_)
+                | StreamAction::QueryColorScheme => {}
             });
         }
         let mut expected = b"abc".to_vec();
@@ -1119,5 +1443,178 @@ mod tests {
         let res_png = handle_kitty_apc(&mut store, format!("a=T,f=100,i=7;{png_b64}").as_bytes(), test_env());
         assert!(!res_png.mutated);
         assert_eq!(store.image_count(), 0);
+    }
+
+    #[test]
+    fn test_kitty_animation_frames_compose_and_playback_loops() {
+        let mut store = GraphicsStore::new();
+        // Root frame 1: 2x2 solid red RGBA
+        let red_2x2 = [
+            255, 0, 0, 255, 255, 0, 0, 255,
+            255, 0, 0, 255, 255, 0, 0, 255u8,
+        ];
+        let b64_red = STANDARD.encode(red_2x2);
+        let r1 = handle_kitty_apc(
+            &mut store,
+            format!("a=T,f=32,s=2,v=2,i=20;{b64_red}").as_bytes(),
+            test_env(),
+        );
+        assert!(r1.mutated);
+        assert_eq!(store.get_image(20).unwrap().bytes.as_slice(), &red_2x2);
+
+        // Frame 2 via a=f: 1x1 semi-transparent blue composited at (1,0) over base frame c=1, gap 50ms
+        let blue_half = [0u8, 0, 255, 128];
+        let r2 = handle_kitty_apc(
+            &mut store,
+            format!(
+                "a=f,f=32,s=1,v=1,x=1,y=0,c=1,z=50,i=20;{}",
+                STANDARD.encode(blue_half)
+            )
+            .as_bytes(),
+            test_env(),
+        );
+        assert!(!r2.mutated); // Frame 1 still displayed
+
+        // Frame 3 via a=f: gapless (z=-1) green pixel overwrite at (0,1) over base frame c=1
+        let green = [0u8, 255, 0, 255];
+        handle_kitty_apc(
+            &mut store,
+            format!(
+                "a=f,f=32,s=1,v=1,x=0,y=1,c=1,X=1,z=-1,i=20;{}",
+                STANDARD.encode(green)
+            )
+            .as_bytes(),
+            test_env(),
+        );
+
+        // Frame 4 via a=f: solid white 2x2 with gap 60ms
+        let white_2x2 = [255u8; 16];
+        handle_kitty_apc(
+            &mut store,
+            format!("a=f,f=32,s=2,v=2,z=60,i=20;{}", STANDARD.encode(white_2x2)).as_bytes(),
+            test_env(),
+        );
+
+        // Set frame 1 gap to 40ms, loop v=2 (1 loop -> stops after completing cycle), start Running (s=3)
+        let ra = handle_kitty_apc(&mut store, b"a=a,i=20,r=1,z=40,v=2,s=3", test_env());
+        assert_eq!(ra.reply.as_deref(), Some(b"\x1b_Gi=20;OK\x1b\\".as_slice()));
+        assert!(store.has_running_animations());
+
+        let t0 = Instant::now();
+        // Before 40ms: should not advance
+        assert!(!store.advance_animations_at(t0 + Duration::from_millis(10)));
+        // After 50ms: advances from Frame 1 (idx 0) -> Frame 2 (idx 1)
+        assert!(store.advance_animations_at(t0 + Duration::from_millis(50)));
+        let f2 = store.get_image(20).unwrap();
+        // Pixel (0,0) stayed red, pixel (1,0) blended red+blue
+        assert_eq!(&f2.bytes[0..4], &[255, 0, 0, 255]);
+        assert!(f2.bytes[4] > 100 && f2.bytes[6] > 100 && f2.bytes[7] == 255);
+
+        // After +60ms: advances from Frame 2 (idx 1), SKIPS gapless Frame 3 (idx 2, z=-1), lands on Frame 4 (idx 3)!
+        assert!(store.advance_animations_at(t0 + Duration::from_millis(110)));
+        assert_eq!(store.get_image(20).unwrap().bytes.as_slice(), &white_2x2);
+
+        // After +70ms: completes loop 1 == max_loops (1) -> stops!
+        assert!(!store.advance_animations_at(t0 + Duration::from_millis(180)));
+        assert!(!store.has_running_animations());
+
+        // Manual frame jump via a=a,c=1 switches back to frame 1 and marks mutated
+        let rjump = handle_kitty_apc(&mut store, b"a=a,i=20,c=1", test_env());
+        assert!(rjump.mutated);
+        assert_eq!(store.get_image(20).unwrap().bytes.as_slice(), &red_2x2);
+
+        // Compose a=c copies 1x1 from frame 4 (white) onto frame 1 at (1,1) with overwrite C=1
+        let rc = handle_kitty_apc(&mut store, b"a=c,i=20,r=4,c=1,w=1,h=1,x=1,y=1,X=0,Y=0,C=1", test_env());
+        assert!(rc.mutated);
+        let composed = store.get_image(20).unwrap();
+        assert_eq!(&composed.bytes[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&composed.bytes[12..16], &[255, 255, 255, 255]);
+
+        // Delete animation frames d=f drops extra frames, keeping root frame
+        handle_kitty_apc(&mut store, b"a=d,d=f,i=20", test_env());
+        assert!(store.get_image(20).unwrap().animation.is_none());
+    }
+
+    #[test]
+    fn test_kitty_unicode_placeholder_virtual_placement_and_diacritics() {
+        use super::kitty::{kitty_diacritic_index, KITTY_DIACRITICS};
+        // Verify all 297 diacritics are strictly sorted and map back to exact indices
+        for (idx, &cp) in KITTY_DIACRITICS.iter().enumerate() {
+            let ch = char::from_u32(cp).unwrap();
+            assert_eq!(kitty_diacritic_index(ch), Some(idx as u32));
+        }
+        assert_eq!(kitty_diacritic_index('A'), None);
+
+        let mut store = GraphicsStore::new();
+        let px = [255u8; 4 * 4 * 4]; // 4x4 RGBA
+        let res = handle_kitty_apc(
+            &mut store,
+            format!("a=T,U=1,f=32,s=4,v=4,c=4,r=2,i=42,p=7;{}", STANDARD.encode(px)).as_bytes(),
+            test_env(),
+        );
+        assert!(res.mutated);
+        assert!(res.advance_cursor.is_none()); // U=1 must NOT move cursor
+        assert_eq!(store.placement_count(), 0);
+        assert_eq!(store.virtual_placement_count(), 1);
+        let vp = store.get_virtual_placement(42, 7).expect("virtual placement");
+        assert_eq!((vp.cols, vp.rows), (4, 2));
+
+        // Delete virtual placement with d=I
+        let del = handle_kitty_apc(&mut store, b"a=d,d=I,i=42,p=7", test_env());
+        assert!(del.mutated);
+        assert_eq!(store.virtual_placement_count(), 0);
+        assert_eq!(store.image_count(), 0);
+    }
+
+    #[test]
+    fn test_kitty_animation_edit_blend_running_before_frame2_and_delete_all_frames() {
+        let mut store = GraphicsStore::new();
+        let red_1x1 = [255u8, 0, 0, 255];
+        let half_blue_1x1 = [0u8, 0, 255, 128];
+        let green_1x1 = [0u8, 255, 0, 255];
+
+        // Image 30: root frame 1 is opaque red
+        handle_kitty_apc(
+            &mut store,
+            format!("a=T,f=32,s=1,v=1,i=30;{}", STANDARD.encode(red_1x1)).as_bytes(),
+            test_env(),
+        );
+        // Edit frame 1 (r=1) full-size with X=0 (alpha blend): MUST blend onto existing red, not overwrite!
+        let r_edit = handle_kitty_apc(
+            &mut store,
+            format!("a=f,f=32,s=1,v=1,i=30,r=1,X=0;{}", STANDARD.encode(half_blue_1x1)).as_bytes(),
+            test_env(),
+        );
+        assert!(r_edit.mutated);
+        let blended = store.get_image(30).unwrap().bytes.clone();
+        assert!(blended[0] > 100, "red channel preserved in alpha blend: {:?}", blended);
+        assert!(blended[2] > 100, "blue channel blended in: {:?}", blended);
+        assert_eq!(blended[3], 255);
+
+        // Start Running (s=3) BEFORE frame 2 arrives, then push frame 2: animation must schedule!
+        handle_kitty_apc(&mut store, b"a=a,i=30,s=3", test_env());
+        assert!(!store.has_running_animations());
+        handle_kitty_apc(
+            &mut store,
+            format!("a=f,f=32,s=1,v=1,i=30,z=20;{}", STANDARD.encode(green_1x1)).as_bytes(),
+            test_env(),
+        );
+        assert!(store.has_running_animations(), "s=3 before frame 2 must start advancing once frame 2 arrives");
+
+        // Advance to frame 2 (green)
+        let t_future = Instant::now() + Duration::from_millis(100);
+        assert!(store.advance_animations_at(t_future));
+        assert_eq!(store.get_image(30).unwrap().bytes.as_slice(), &green_1x1);
+        let gen_on_f2 = store.get_image(30).unwrap().generation;
+
+        // Delete animation frames across ALL images (d=f without i=): must revert to root, bump gen, mark mutated!
+        let r_del = handle_kitty_apc(&mut store, b"a=d,d=f", test_env());
+        assert!(r_del.mutated);
+        assert!(!store.has_running_animations());
+        let img30 = store.get_image(30).unwrap();
+        assert!(img30.animation.is_none());
+        assert!(img30.generation > gen_on_f2, "generation must bump when reverting active non-root frame");
+        assert_eq!(img30.bytes.as_slice(), blended.as_slice());
+        assert_eq!(store.placements[0].generation, img30.generation);
     }
 }

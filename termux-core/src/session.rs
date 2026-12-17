@@ -632,6 +632,7 @@ impl NativeSession {
             .unwrap_or_else(Instant::now);
         let mut attached_wakeup = wakeup_target.as_ref().and_then(|t| t.attach(child_pid));
         let mut sync_remaining_ms: Option<u32> = None;
+        let mut anim_remaining_ms: Option<u32> = None;
 
         'outer: loop {
             if destroyed.load(Ordering::Acquire) {
@@ -640,17 +641,21 @@ impl NativeSession {
 
             let pre_now = Instant::now();
             let has_pending_wakeup = !flags.wakeup_in_flight.load(Ordering::Acquire);
-            let is_foreground = foreground.load(Ordering::Relaxed);
+            let is_foreground = foreground.load(Ordering::Acquire);
             let fg_interval_ms = fg_frame_interval_ms();
-            let base_timeout_ms = compute_poll_timeout_ms(
-                has_pending_wakeup,
-                flags.urgent_dirty.load(Ordering::Acquire),
-                flags.metadata_dirty.load(Ordering::Acquire),
-                sync_remaining_ms,
-                flags.screen_dirty.load(Ordering::Acquire),
+            let base_timeout_ms = merge_animation_timeout_ms(
+                compute_poll_timeout_ms(
+                    has_pending_wakeup,
+                    flags.urgent_dirty.load(Ordering::Acquire),
+                    flags.metadata_dirty.load(Ordering::Acquire),
+                    sync_remaining_ms,
+                    flags.screen_dirty.load(Ordering::Acquire),
+                    is_foreground,
+                    pre_now.saturating_duration_since(last_notify).as_millis(),
+                    fg_interval_ms,
+                ),
+                anim_remaining_ms,
                 is_foreground,
-                pre_now.saturating_duration_since(last_notify).as_millis(),
-                fg_interval_ms,
             );
             let (timeout_ms, shrink_now) = compute_idle_shrink_timeout_ms(
                 base_timeout_ms,
@@ -683,9 +688,26 @@ impl NativeSession {
                 break;
             }
 
-            if destroyed.load(Ordering::Acquire) || (pfds[1].revents & libc::POLLIN) != 0 {
+            if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                if (pfds[1].revents & libc::POLLIN) != 0 {
+                    let mut drain = [0u8; 64];
+                    loop {
+                        let r = unsafe { libc::read(wake_read_fd, drain.as_mut_ptr().cast(), drain.len()) };
+                        if r <= 0 {
+                            break;
+                        }
+                    }
+                }
+                if destroyed.load(Ordering::Acquire)
+                    || (pfds[1].revents & (libc::POLLHUP | libc::POLLERR)) != 0
+                {
+                    break;
+                }
+            }
+            if destroyed.load(Ordering::Acquire) {
                 break;
             }
+            let is_foreground = foreground.load(Ordering::Acquire);
 
             let mut batch_len = 0usize;
             let mut hit_eof = false;
@@ -742,6 +764,12 @@ impl NativeSession {
                         } else {
                             sync_remaining_ms = eng.sync_update_remaining_ms();
                         }
+                        if is_last_chunk {
+                            if is_foreground && eng.advance_animations() {
+                                visible_change = true;
+                            }
+                            anim_remaining_ms = eng.next_animation_delay_ms();
+                        }
                     }
                     offset = chunk_end;
                     if !is_last_chunk && ui_waiting.load(Ordering::Acquire) > 0 {
@@ -780,6 +808,17 @@ impl NativeSession {
                         if !hit_eof {
                             Self::flush_pending_pty_writes(&events, &write_queue);
                         }
+                    }
+                }
+                if anim_remaining_ms.is_some() && is_foreground {
+                    let advanced = {
+                        let mut eng = engine.lock();
+                        let adv = eng.advance_animations();
+                        anim_remaining_ms = eng.next_animation_delay_ms();
+                        adv
+                    };
+                    if advanced {
+                        flags.screen_dirty.store(true, Ordering::SeqCst);
                     }
                 }
                 if parse_batch.capacity() > PARSE_BATCH_INITIAL_BYTES
@@ -946,7 +985,21 @@ impl NativeSession {
     }
 
     pub fn set_foreground(&self, fg: bool) {
-        self.foreground.store(fg, Ordering::Relaxed);
+        let prev = self.foreground.swap(fg, Ordering::AcqRel);
+        if fg
+            && !prev
+            && !self.destroyed.load(Ordering::Acquire)
+            && !self.eof_reached.load(Ordering::Acquire)
+            && self.engine.lock().graphics.has_running_animations()
+        {
+            let handles = self.lifecycle.lock();
+            if handles.wake_write_fd >= 0 {
+                let b = [1u8; 1];
+                unsafe {
+                    libc::write(handles.wake_write_fd, b.as_ptr().cast(), 1);
+                }
+            }
+        }
     }
 
     pub fn trim_memory(&self, aggressive: bool) {
@@ -1081,6 +1134,26 @@ impl NativeSession {
 impl Drop for NativeSession {
     fn drop(&mut self) {
         self.destroy();
+    }
+}
+
+#[inline]
+fn merge_animation_timeout_ms(
+    base_timeout_ms: i32,
+    anim_remaining_ms: Option<u32>,
+    foreground: bool,
+) -> i32 {
+    if !foreground {
+        return base_timeout_ms;
+    }
+    let Some(rem) = anim_remaining_ms else {
+        return base_timeout_ms;
+    };
+    let clamped = rem.clamp(1, i32::MAX as u32) as i32;
+    if base_timeout_ms < 0 {
+        clamped
+    } else {
+        base_timeout_ms.min(clamped)
     }
 }
 
@@ -1543,5 +1616,74 @@ mod tests {
             compute_idle_shrink_timeout_ms(16, PARSE_BATCH_MAX_BYTES, 1_200),
             (16, false)
         );
+    }
+
+    #[test]
+    fn test_animation_resumes_on_background_to_foreground_transition() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+
+        // Spawn a quiet child that prints a 2-frame running Kitty animation, then sleeps without writing more bytes
+        let f1 = STANDARD.encode([255u8, 0, 0, 255]);
+        let f2 = STANDARD.encode([0u8, 255, 0, 255]);
+        let script = format!(
+            "printf '\\033_Ga=T,f=32,s=1,v=1,i=77,q=2;{f1}\\033\\\\\\033_Ga=f,f=32,s=1,v=1,i=77,z=20,q=2;{f2}\\033\\\\\\033_Ga=a,i=77,s=3,v=1,q=2;\\033\\\\'; sleep 5"
+        );
+        let session = NativeSession::spawn(
+            "/bin/sh",
+            "/tmp",
+            &["sh".to_string(), "-c".to_string(), script],
+            &["TERM=xterm-256color".to_string()],
+            80,
+            24,
+            8,
+            16,
+            200,
+            None,
+            None,
+        )
+        .expect("spawn sh");
+
+        // Wait until the animation is ingested and running
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if session.engine.lock().graphics.has_running_animations() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(session.engine.lock().graphics.has_running_animations());
+
+        // Move to background: reader_loop enters indefinite poll(-1)
+        session.set_foreground(false);
+        std::thread::sleep(Duration::from_millis(80));
+        let gen_in_bg = session
+            .engine
+            .lock()
+            .graphics
+            .get_image(77)
+            .expect("image 77")
+            .generation;
+
+        // Return to foreground with NO new PTY output: wake pipe must wake reader_loop and advance animation!
+        session.set_foreground(true);
+        let resume_deadline = Instant::now() + Duration::from_secs(2);
+        let mut advanced = false;
+        while Instant::now() < resume_deadline {
+            let cur_gen = session
+                .engine
+                .lock()
+                .graphics
+                .get_image(77)
+                .map(|i| i.generation)
+                .unwrap_or(0);
+            if cur_gen > gen_in_bg {
+                advanced = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        session.destroy();
+        assert!(advanced, "animation must resume advancing after background->foreground transition without PTY output");
     }
 }

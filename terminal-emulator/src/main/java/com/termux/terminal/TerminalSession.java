@@ -27,7 +27,8 @@ public final class TerminalSession extends TerminalOutput {
     public enum SessionMode {
         SHELL("shell"),
         VIEWER("viewer"),
-        EXEC("exec");
+        EXEC("exec"),
+        MEDIA("media");
 
         private final String wireName;
 
@@ -67,6 +68,7 @@ public final class TerminalSession extends TerminalOutput {
     private volatile boolean mInputEnabled = true;
     private volatile boolean mRemainOnExit = false;
     private volatile String mExplicitTitle = null;
+    private volatile String mMediaSource = null;
     private final Object mDirectWriteLock = new Object();
     private boolean mLastViewerByteWasCr = false;
     private final AtomicReference<String> mPendingScrollMode = new AtomicReference<>(null);
@@ -108,6 +110,17 @@ public final class TerminalSession extends TerminalOutput {
         return session;
     }
 
+    /** Create a headless native media pane session without spawning any shell process. */
+    public static TerminalSession createMediaSession(Integer transcriptRows, String mediaSource,
+                                                     TerminalSessionClient client) {
+        TerminalSession session = new TerminalSession(null, null, null, null, transcriptRows, client);
+        session.mSessionMode = SessionMode.MEDIA;
+        session.mInputEnabled = false;
+        session.mRemainOnExit = false;
+        session.mMediaSource = (mediaSource != null && !mediaSource.trim().isEmpty()) ? mediaSource.trim() : null;
+        return session;
+    }
+
     public SessionMode getSessionMode() {
         return mSessionMode;
     }
@@ -118,6 +131,22 @@ public final class TerminalSession extends TerminalOutput {
 
     public boolean isViewerMode() {
         return mSessionMode == SessionMode.VIEWER;
+    }
+
+    public boolean isMediaMode() {
+        return mSessionMode == SessionMode.MEDIA;
+    }
+
+    public boolean isHeadlessMode() {
+        return mSessionMode == SessionMode.VIEWER || mSessionMode == SessionMode.MEDIA;
+    }
+
+    public String getMediaSource() {
+        return mMediaSource;
+    }
+
+    public void setMediaSource(String mediaSource) {
+        this.mMediaSource = (mediaSource != null && !mediaSource.trim().isEmpty()) ? mediaSource.trim() : null;
     }
 
     public boolean isInputEnabled() {
@@ -193,7 +222,7 @@ public final class TerminalSession extends TerminalOutput {
             : Math.max(TerminalEmulator.TERMINAL_TRANSCRIPT_ROWS_MIN,
                 Math.min(TerminalEmulator.TERMINAL_TRANSCRIPT_ROWS_MAX, mTranscriptRows));
 
-        if (mSessionMode == SessionMode.VIEWER) {
+        if (isHeadlessMode()) {
             int safeCols = Math.max(2, columns);
             int safeRows = Math.max(1, rows);
             mNativeHandle = NativeTerminal.createHeadlessSession(
@@ -274,7 +303,7 @@ public final class TerminalSession extends TerminalOutput {
 
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mSessionMode == SessionMode.VIEWER || !mInputEnabled) return;
+        if (isHeadlessMode() || !mInputEnabled) return;
         long h = mNativeHandle;
         if (h != 0 && !mProcessExited && data != null && count > 0) {
             NativeTerminal.writeToPty(h, data, offset, count);
@@ -301,7 +330,7 @@ public final class TerminalSession extends TerminalOutput {
                     // Off Main thread, only reset the mutex-guarded native engine; Main wakeup resyncs Java state.
                     NativeTerminal.reset(h);
                 }
-                if (mSessionMode == SessionMode.VIEWER) {
+                if (isHeadlessMode()) {
                     NativeTerminal.appendDirect(h, VIEWER_HIDE_CURSOR_SEQ, 0, VIEWER_HIDE_CURSOR_SEQ.length);
                 }
             }
@@ -309,7 +338,7 @@ public final class TerminalSession extends TerminalOutput {
             if (data != null && data.length > 0) {
                 byte[] normalized = normalizeNewlinesForDirectAppend(data);
                 NativeTerminal.appendDirect(h, normalized, 0, normalized.length);
-                if (mSessionMode == SessionMode.VIEWER) {
+                if (isHeadlessMode()) {
                     NativeTerminal.drainPtyWrites(h);
                 }
             }
@@ -400,7 +429,7 @@ public final class TerminalSession extends TerminalOutput {
     public void reset() {
         if (mEmulator != null) {
             mEmulator.reset();
-            if (mSessionMode == SessionMode.VIEWER && mNativeHandle != 0) {
+            if (isHeadlessMode() && mNativeHandle != 0) {
                 NativeTerminal.appendDirect(mNativeHandle, VIEWER_HIDE_CURSOR_SEQ, 0, VIEWER_HIDE_CURSOR_SEQ.length);
             }
             notifyScreenUpdate();
@@ -410,7 +439,7 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public void finishIfRunning() {
-        if (mSessionMode == SessionMode.VIEWER) {
+        if (isHeadlessMode()) {
             mProcessExited = true;
             return;
         }

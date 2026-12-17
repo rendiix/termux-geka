@@ -45,7 +45,7 @@ fn write_i32_le(dst: &mut [u8], offset: usize, val: i32) {
     dst[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn write_viewport_snapshot_if_changed(
     engine: &mut TerminalEngine,
     dst: &mut [u8],
@@ -116,7 +116,7 @@ fn write_viewport_snapshot_with_sync(
 
 /// Packs current live viewport rows (starting at `mTopRow = -display_offset`) into `dst`.
 /// Returns `Ok(bytes_written)` or `Err(required_bytes)` if `dst` is too small.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn write_live_viewport_snapshot(engine: &mut TerminalEngine, dst: &mut [u8]) -> Result<usize, usize> {
     write_live_viewport_snapshot_state(&mut engine.state, dst)
 }
@@ -155,6 +155,9 @@ fn write_live_viewport_snapshot_state_with_sync(
     combining_cps.clear();
     underline_colors.clear();
 
+    let has_virtual_placements = engine.graphics.has_virtual_placements();
+    let mut has_placeholder_cells = false;
+
     {
         let cells_dst = &mut dst[HEADER_BYTES..base_bytes];
         for (r, row_dst) in cells_dst.chunks_exact_mut(cols * CELL_BYTES).enumerate() {
@@ -162,6 +165,31 @@ fn write_live_viewport_snapshot_state_with_sync(
             let row_slice = &grid[line];
             let (cell_chunks, _) = row_dst.as_chunks_mut::<CELL_BYTES>();
             for (c, (cell, cell_dst)) in row_slice[..Column(cols)].iter().zip(cell_chunks.iter_mut()).enumerate() {
+                if has_virtual_placements && cell.c == crate::graphics::KITTY_PLACEHOLDER_CHAR {
+                    has_placeholder_cells = true;
+                    let mut packed_flags: u32 = CELL_FLAG_FG_DEFAULT;
+                    let bg_argb = match cell.bg {
+                        Color::Named(named) => {
+                            if matches!(named, NamedColor::Background) {
+                                packed_flags |= CELL_FLAG_BG_DEFAULT;
+                            }
+                            engine.merged_palette[(named as usize).min(258)]
+                        }
+                        Color::Indexed(idx) => engine.merged_palette[idx as usize],
+                        Color::Spec(rgb) => {
+                            0xFF000000
+                                | ((rgb.r as u32) << 16)
+                                | ((rgb.g as u32) << 8)
+                                | (rgb.b as u32)
+                        }
+                    };
+                    let fg_argb = engine.merged_palette[256];
+                    cell_dst[0..4].copy_from_slice(&(' ' as u32).to_le_bytes());
+                    cell_dst[4..8].copy_from_slice(&packed_flags.to_le_bytes());
+                    cell_dst[8..12].copy_from_slice(&fg_argb.to_le_bytes());
+                    cell_dst[12..16].copy_from_slice(&bg_argb.to_le_bytes());
+                    continue;
+                }
                 let flags = cell.flags;
 
                 let mut packed_flags: u32 = 0;
@@ -351,10 +379,16 @@ fn write_live_viewport_snapshot_state_with_sync(
         | (if engine.is_bracketed_paste() { SNAPSHOT_MODE_FLAG_BRACKETED_PASTE } else { 0 })
         | (if engine.cursor_blink_state { SNAPSHOT_MODE_FLAG_CURSOR_BLINK_STATE } else { 0 });
 
+    let has_visible_gfx = has_placeholder_cells
+        || engine.graphics.has_visible_placements(
+            engine.is_alt_screen(),
+            engine.viewport_abs_top(),
+            engine.rows as i32,
+        );
     let extra_flags: u32 =
         (if sync_active { EXTRA_FLAG_SYNC_ACTIVE } else { 0 })
         | (if engine.auto_scroll_disabled { EXTRA_FLAG_AUTO_SCROLL_DISABLED } else { 0 })
-        | (if engine.has_visible_graphics() { EXTRA_FLAG_HAS_GRAPHICS } else { 0 })
+        | (if has_visible_gfx { EXTRA_FLAG_HAS_GRAPHICS } else { 0 })
         | (if underline_count > 0 { EXTRA_FLAG_HAS_UNDERLINE_COLORS } else { 0 });
 
     write_u32_le(dst, 0, SNAPSHOT_MAGIC);

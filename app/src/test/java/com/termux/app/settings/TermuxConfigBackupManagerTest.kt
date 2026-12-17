@@ -127,4 +127,41 @@ class TermuxConfigBackupManagerTest {
         }
         assertTrue(threw)
     }
+
+    @Test
+    fun exportAndImportBackup_roundTripsZshDotfilesAndSnippetsWhenPresent() {
+        val context = RuntimeEnvironment.getApplication()
+        val srcHome = tempFolder.newFolder("src-home")
+        val srcTermux = File(srcHome, ".termux").apply { mkdirs() }
+        File(srcTermux, "termux.properties").writeText("bell-character=beep\n", StandardCharsets.UTF_8)
+        File(srcHome, ".zshrc").writeText("# custom zshrc\n", StandardCharsets.UTF_8)
+        File(srcHome, ".p10k.zsh").writeText("# custom p10k\n", StandardCharsets.UTF_8)
+        val snippetsFile = File(context.filesDir, "terminal_snippets.json")
+        snippetsFile.writeText("[{\"id\":\"1\",\"title\":\"Hi\",\"command\":\"echo hi\"}]", StandardCharsets.UTF_8)
+        try {
+            val zipOut = ByteArrayOutputStream()
+            val exported = TermuxConfigBackupManager.exportBackup(
+                context = context,
+                outputStream = zipOut,
+                termuxDir = srcTermux
+            )
+            assertEquals(4, exported.filesCount)
+
+            snippetsFile.delete()
+            val dstHome = tempFolder.newFolder("dst-home")
+            val dstTermux = File(dstHome, ".termux")
+            val imported = TermuxConfigBackupManager.importBackup(
+                context = context,
+                inputStream = ByteArrayInputStream(zipOut.toByteArray()),
+                termuxDir = dstTermux,
+                sendReloadBroadcasts = false
+            )
+            assertEquals(4, imported.filesCount)
+            assertEquals("# custom zshrc\n", File(dstHome, ".zshrc").readText(StandardCharsets.UTF_8))
+            assertEquals("# custom p10k\n", File(dstHome, ".p10k.zsh").readText(StandardCharsets.UTF_8))
+            assertTrue(snippetsFile.isFile)
+        } finally {
+            snippetsFile.delete()
+        }
+    }
 }

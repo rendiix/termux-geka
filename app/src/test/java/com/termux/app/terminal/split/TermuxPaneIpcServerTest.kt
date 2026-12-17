@@ -52,6 +52,7 @@ class TermuxPaneIpcServerTest {
         var lastSplit: Triple<SplitLayoutPreset, String?, Int>? = null
         var lastSplitOptions: List<Any?>? = null
         var lastFocused: String? = null
+        var lastCreateOrEnsureRequest: PaneIpcBridge.CreateOrEnsureRequest? = null
         var simulateRunEcho = false
         private var nextHandleSeq = 4
 
@@ -96,6 +97,7 @@ class TermuxPaneIpcServerTest {
 
         @Synchronized
         override fun createSession(request: PaneIpcBridge.CreateOrEnsureRequest): SessionInfo {
+            lastCreateOrEnsureRequest = request
             val handle = "h${nextHandleSeq++}"
             val slot = (request.slotIndex ?: sessions.count { it.paneNumber > 0 }).coerceIn(0, 3) + 1
             val paneNum = if (request.splitPreset != null || request.autoSplit || request.slotIndex != null) slot else -1
@@ -118,6 +120,7 @@ class TermuxPaneIpcServerTest {
 
         @Synchronized
         override fun ensureSession(request: PaneIpcBridge.CreateOrEnsureRequest): SessionInfo {
+            lastCreateOrEnsureRequest = request
             val existingIdx = sessions.indexOfFirst {
                 !request.name.isNullOrBlank() && it.name.equals(request.name, ignoreCase = true)
             }
@@ -699,6 +702,79 @@ class TermuxPaneIpcServerTest {
             assertTrue(File(unbootstrappedPrefix, "bin/termux-pane").isFile)
         } finally {
             server2.stop()
+        }
+    }
+
+    @Test
+    fun mediaMode_createEnsureUrlAndImageDetection() {
+        val (code, body, _) = http(
+            "POST",
+            "/v1/ensure?name=yt-pane&mode=media&split=2v&url=https%3A%2F%2Fexample.com%2Fvideo.mp4"
+        )
+        assertEquals(200, code)
+        assertTrue(body.contains("\t"))
+        val req = fakeBridge.lastCreateOrEnsureRequest!!
+        assertEquals("media", req.mode)
+        assertEquals("yt-pane", req.name)
+        assertEquals(false, req.inputEnabled)
+        assertEquals(false, req.focus)
+        assertEquals("https://example.com/video.mp4", req.execCommand)
+
+        // Verify MediaPaneView image extension detection
+        assertTrue(MediaPaneView.isImageSource("/sdcard/photo.png"))
+        assertTrue(MediaPaneView.isImageSource("https://cdn.example.com/cat.GIF?size=large"))
+        assertTrue(MediaPaneView.isImageSource("/tmp/anim.webp#frag"))
+        assertFalse(MediaPaneView.isImageSource("/sdcard/movie.mp4"))
+        assertFalse(MediaPaneView.isImageSource("https://example.com/stream.m3u8"))
+        assertFalse(MediaPaneView.isImageSource("/sdcard/noext"))
+
+        // Verify generated CLI script supports --url, relative path resolution, and unconditional YouTube yt-dlp resolution
+        val cliFile = File(prefixDir, "bin/termux-pane")
+        val cliText = cliFile.readText(StandardCharsets.UTF_8)
+        assertTrue(cliText.contains("--mode shell|viewer|exec|media"))
+        assertTrue(cliText.contains("--url"))
+        assertTrue(cliText.contains("yt-dlp"))
+        assertTrue(cliText.contains("music.youtube.com"))
+        assertTrue(cliText.contains("realpath"))
+
+        // Execute generated CLI with a relative file path from a temp working dir -> server must receive absolute path!
+        val bashPath = listOf("/data/data/com.termux/files/usr/bin/bash", "/bin/bash", "/usr/bin/bash")
+            .firstOrNull { File(it).canExecute() }
+        if (bashPath != null) {
+            val workDir = File(prefixDir, "work_media").apply { mkdirs() }
+            val p1 = ProcessBuilder(
+                bashPath, cliFile.absolutePath,
+                "new", "--mode", "media", "--split", "2v", "--url", "./clip.mp4"
+            ).apply {
+                directory(workDir)
+                environment()["PREFIX"] = prefixDir.absolutePath
+                redirectErrorStream(true)
+            }.start()
+            val out1 = p1.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            assertEquals("relative path CLI failed: $out1", 0, p1.waitFor())
+            val expectedAbs = File(workDir, "clip.mp4").canonicalPath
+            assertEquals(expectedAbs, fakeBridge.lastCreateOrEnsureRequest?.execCommand)
+
+            // Execute `ensure --name yt-pane --url https://youtu.be/abc` WITHOUT repeating `--mode media`
+            // with a fake yt-dlp in PATH -> must resolve YouTube URL!
+            val fakeBin = File(prefixDir, "fakebin").apply { mkdirs() }
+            val fakeYtdlp = File(fakeBin, "yt-dlp").apply {
+                writeText("#!$bashPath\necho 'https://cdn.googlevideo.com/resolved.mp4'\n", StandardCharsets.UTF_8)
+                setExecutable(true)
+            }
+            assertTrue(fakeYtdlp.canExecute())
+            val p2 = ProcessBuilder(
+                bashPath, cliFile.absolutePath,
+                "ensure", "--name", "yt-pane", "--url", "https://youtu.be/dQw4w9WgXcQ"
+            ).apply {
+                directory(workDir)
+                environment()["PREFIX"] = prefixDir.absolutePath
+                environment()["PATH"] = "${fakeBin.absolutePath}:${System.getenv("PATH") ?: ""}"
+                redirectErrorStream(true)
+            }.start()
+            val out2 = p2.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            assertEquals("youtube ensure CLI failed: $out2", 0, p2.waitFor())
+            assertEquals("https://cdn.googlevideo.com/resolved.mp4", fakeBridge.lastCreateOrEnsureRequest?.execCommand)
         }
     }
 }

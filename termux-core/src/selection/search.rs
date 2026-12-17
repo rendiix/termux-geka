@@ -41,46 +41,57 @@ pub fn search_transcript(
     let mut results = Vec::new();
     let mut match_count = 0usize;
     let mut line_str = String::with_capacity(cols);
-    // (start_byte, end_byte, start_col, end_col_inclusive)
-    let mut spans: Vec<(usize, usize, i32, i32)> = Vec::with_capacity(cols);
+    // (start_byte, end_byte, row, start_col, end_col_inclusive)
+    let mut spans: Vec<(usize, usize, i32, i32, i32)> = Vec::with_capacity(cols);
 
-    for row in min_row..=max_row {
+    let mut row = min_row;
+    while row <= max_row {
         line_str.clear();
         spans.clear();
-        let row_cells = &grid[Line(row)];
-        let mut prev_was_wide = false;
 
-        for c in 0..cols {
-            let cell = &row_cells[Column(c)];
-            if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                prev_was_wide = false;
-                continue;
-            }
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                if prev_was_wide {
+        loop {
+            let row_cells = &grid[Line(row)];
+            let mut prev_was_wide = false;
+
+            for c in 0..cols {
+                let cell = &row_cells[Column(c)];
+                if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     prev_was_wide = false;
                     continue;
                 }
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    if prev_was_wide {
+                        prev_was_wide = false;
+                        continue;
+                    }
+                    let sb = line_str.len();
+                    line_str.push(' ');
+                    let eb = line_str.len();
+                    spans.push((sb, eb, row, c as i32, c as i32));
+                    prev_was_wide = false;
+                    continue;
+                }
+
+                let is_wide = cell.flags.contains(Flags::WIDE_CHAR);
                 let sb = line_str.len();
-                line_str.push(' ');
+                line_str.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    for &ch in extra {
+                        line_str.push(ch);
+                    }
+                }
                 let eb = line_str.len();
-                spans.push((sb, eb, c as i32, c as i32));
-                prev_was_wide = false;
-                continue;
+                let end_col = if is_wide && c + 1 < cols { c + 1 } else { c };
+                spans.push((sb, eb, row, c as i32, end_col as i32));
+                prev_was_wide = is_wide;
             }
 
-            let is_wide = cell.flags.contains(Flags::WIDE_CHAR);
-            let sb = line_str.len();
-            line_str.push(cell.c);
-            if let Some(extra) = cell.zerowidth() {
-                for &ch in extra {
-                    line_str.push(ch);
-                }
+            let wrapped = row < max_row
+                && row_cells[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            row += 1;
+            if !wrapped {
+                break;
             }
-            let eb = line_str.len();
-            let end_col = if is_wide && c + 1 < cols { c + 1 } else { c };
-            spans.push((sb, eb, c as i32, end_col as i32));
-            prev_was_wide = is_wide;
         }
 
         let trimmed = line_str.trim_end_matches(' ');
@@ -101,9 +112,27 @@ pub fn search_transcript(
                 continue;
             }
 
-            results.push(row);
-            results.push(spans[start_idx].2);
-            results.push(spans[end_idx].3);
+            let start_span = spans[start_idx];
+            let end_span = spans[end_idx];
+            if start_span.2 == end_span.2 {
+                results.push(start_span.2);
+                results.push(start_span.3);
+                results.push(end_span.4);
+            } else {
+                let last_col = (cols - 1) as i32;
+                results.push(start_span.2);
+                results.push(start_span.3);
+                results.push(last_col);
+                for mid_row in (start_span.2 + 1)..end_span.2 {
+                    results.push(mid_row);
+                    results.push(0);
+                    results.push(last_col);
+                }
+                results.push(end_span.2);
+                results.push(0);
+                results.push(end_span.4);
+            }
+
             match_count += 1;
             if match_count >= max_matches {
                 return results;
@@ -152,5 +181,14 @@ mod tests {
         // Wide char '中' occupies cols 0..=1, so "ok" starts at col 2..=3, "中ok" spans 0..=3
         let wide = search_transcript(&engine, "中ok", false, false, 100);
         assert_eq!(wide, vec![1, 0, 3]);
+    }
+
+    #[test]
+    fn test_search_across_wrapped_lines() {
+        let mut engine = make_test_engine(10, 4);
+        engine.process_bytes(b"url: https://example.com/path");
+
+        let hits = search_transcript(&engine, "https://example.com/path", false, false, 100);
+        assert_eq!(hits, vec![0, 5, 9, 1, 0, 9, 2, 0, 8]);
     }
 }

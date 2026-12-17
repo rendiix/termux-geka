@@ -24,10 +24,10 @@ def releaseKeystoreFile = releaseKeystorePath ? file(releaseKeystorePath) : null
 def hasReleaseKeystore = releaseKeystoreFile != null && releaseKeystoreFile.exists()
 
 android {
-    namespace "com.termux"
+    namespace = "com.termux"
 
-    compileSdkVersion project.properties.compileSdkVersion.toInteger()
-    ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
+    compileSdk = project.properties.compileSdkVersion.toInteger()
+    ndkVersion = rootProject.ext.termuxNdkVersion
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
 
@@ -60,10 +60,10 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion project.properties.minSdkVersion.toInteger()
-        targetSdkVersion project.properties.targetSdkVersion.toInteger()
-        versionCode 10000 // Above Google Play Store versionCode (142+) to suppress Play Store update notifications
-        versionName "0.118.0"
+        minSdk = project.properties.minSdkVersion.toInteger()
+        targetSdk = project.properties.targetSdkVersion.toInteger()
+        versionCode = 10000 // Above Google Play Store versionCode (142+) to suppress Play Store update notifications
+        versionName = "0.118.0"
         resourceConfigurations += ["en", "in", "id"]
 
         if (appVersionName) versionName = appVersionName
@@ -89,55 +89,55 @@ android {
 
         splits {
             abi {
-                enable true
-                reset ()
+                enable = true
+                reset()
                 include(*rootProject.ext.termuxActiveAbis)
-                universalApk false
+                universalApk = false
             }
         }
     }
 
     signingConfigs {
         debug {
-            storeFile file('testkey_untrusted.jks')
-            keyAlias 'alias'
-            storePassword 'xrj45yWGLbsO7W0v'
-            keyPassword 'xrj45yWGLbsO7W0v'
+            storeFile = file('testkey_untrusted.jks')
+            keyAlias = 'alias'
+            storePassword = 'xrj45yWGLbsO7W0v'
+            keyPassword = 'xrj45yWGLbsO7W0v'
         }
         if (hasReleaseKeystore) {
             release {
-                storeFile releaseKeystoreFile
-                storePassword System.getenv("TERMUX_RELEASE_KEYSTORE_PASSWORD") ?: localProps.getProperty("release.storePassword", "")
-                keyAlias System.getenv("TERMUX_RELEASE_KEY_ALIAS") ?: localProps.getProperty("release.keyAlias", "")
-                keyPassword System.getenv("TERMUX_RELEASE_KEY_PASSWORD") ?: localProps.getProperty("release.keyPassword", "")
+                storeFile = releaseKeystoreFile
+                storePassword = System.getenv("TERMUX_RELEASE_KEYSTORE_PASSWORD") ?: localProps.getProperty("release.storePassword", "")
+                keyAlias = System.getenv("TERMUX_RELEASE_KEY_ALIAS") ?: localProps.getProperty("release.keyAlias", "")
+                keyPassword = System.getenv("TERMUX_RELEASE_KEY_PASSWORD") ?: localProps.getProperty("release.keyPassword", "")
             }
         }
     }
 
     buildTypes {
         release {
-            minifyEnabled true
-            shrinkResources true
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            signingConfig = hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
 
         debug {
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.debug
         }
     }
 
     compileOptions {
         // Flag to enable support for the new language APIs
-        coreLibraryDesugaringEnabled true
+        coreLibraryDesugaringEnabled = true
 
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     externalNativeBuild {
         ndkBuild {
-            path "src/main/cpp/Android.mk"
+            path = file("src/main/cpp/Android.mk")
         }
     }
 
@@ -159,9 +159,9 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
-            useLegacyPackaging true
+            useLegacyPackaging = true
         }
         resources {
             excludes += [
@@ -188,8 +188,8 @@ android {
     }
 
     buildFeatures {
-        buildConfig true
-        compose true
+        buildConfig = true
+        compose = true
     }
 }
 
@@ -206,7 +206,7 @@ dependencies {
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
 }
 
-task versionName {
+tasks.register("versionName") {
     doLast {
         print android.defaultConfig.versionName
     }
@@ -345,7 +345,7 @@ if (activeBootstrapArchs.isEmpty()) {
     activeBootstrapArchs = ["aarch64"]
 }
 
-task downloadBootstraps() {
+def downloadBootstraps = tasks.register("downloadBootstraps") {
     inputs.property("packageVariant", project.ext.packageVariant)
     inputs.property("activeArchs", activeBootstrapArchs.join(","))
     inputs.file(new File(projectDir, "scripts/augment_bootstrap.py"))
@@ -463,6 +463,6 @@ afterEvaluate {
         })
     }
     android.applicationVariants.all { variant ->
-        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
+        variant.javaCompileProvider.configure { dependsOn(downloadBootstraps) }
     }
 }

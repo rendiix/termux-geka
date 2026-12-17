@@ -15,52 +15,75 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.termux.shared.theme.NightMode
+import com.termux.shared.ui.ObsidianTypography
 
-// OLED-friendly Material 3 Expressive Dark Palette for Termux
+// Dark Obsidian Material 3 Palette for Termux
 private val TermuxDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF80D4FF),
-    onPrimary = Color(0xFF003548),
-    primaryContainer = Color(0xFF004D67),
-    onPrimaryContainer = Color(0xFFBAEAFF),
-    secondary = Color(0xFF56D69F),
-    onSecondary = Color(0xFF003822),
-    secondaryContainer = Color(0xFF005234),
-    onSecondaryContainer = Color(0xFF75F3BA),
-    tertiary = Color(0xFFFFB74D),
-    onTertiary = Color(0xFF452B00),
-    background = Color(0xFF000000), // Pure OLED black for terminal backdrop
-    surface = Color(0xFF0D1117),    // High-contrast container
-    surfaceContainer = Color(0xFF161B22),
-    surfaceContainerHigh = Color(0xFF21262D),
-    onBackground = Color(0xFFE6EDF3),
-    onSurface = Color(0xFFE6EDF3),
-    outline = Color(0xFF30363D),
-    outlineVariant = Color(0xFF21262D)
+    primary = Color(0xFFFAFAFA),
+    onPrimary = Color(0xFF09090B),
+    primaryContainer = Color(0xFF27272A),
+    onPrimaryContainer = Color(0xFFFAFAFA),
+    secondary = Color(0xFF22C55E),
+    onSecondary = Color(0xFF052E16),
+    secondaryContainer = Color(0xFF18181B),
+    onSecondaryContainer = Color(0xFFE4E4E7),
+    tertiary = Color(0xFFF59E0B),
+    onTertiary = Color(0xFF1C1917),
+    tertiaryContainer = Color(0xFF272013),
+    onTertiaryContainer = Color(0xFFFDE68A),
+    error = Color(0xFFEF4444),
+    onError = Color(0xFFFAFAFA),
+    errorContainer = Color(0xFF2A1215),
+    onErrorContainer = Color(0xFFFCA5A5),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFAFAFA),
+    surface = Color(0xFF0C0C0F),
+    onSurface = Color(0xFFFAFAFA),
+    surfaceVariant = Color(0xFF18181B),
+    onSurfaceVariant = Color(0xFFA1A1AA),
+    surfaceDim = Color(0xFF0C0C0F),
+    surfaceBright = Color(0xFF27272A),
+    surfaceContainerLowest = Color(0xFF050507),
+    surfaceContainerLow = Color(0xFF0C0C0F),
+    surfaceContainer = Color(0xFF121215),
+    surfaceContainerHigh = Color(0xFF18181B),
+    surfaceContainerHighest = Color(0xFF27272A),
+    outline = Color(0xFF3F3F46),
+    outlineVariant = Color(0xFF27272A),
+    inverseSurface = Color(0xFFFAFAFA),
+    inverseOnSurface = Color(0xFF09090B),
+    inversePrimary = Color(0xFF18181B),
+    scrim = Color(0xFF000000)
 )
 
 private val TermuxLightColorScheme = lightColorScheme(
-    primary = Color(0xFF00678A),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFBAEAFF),
-    onPrimaryContainer = Color(0xFF001F2B),
-    secondary = Color(0xFF006C47),
+    primary = Color(0xFF09090B),
+    onPrimary = Color(0xFFFAFAFA),
+    primaryContainer = Color(0xFFE4E4E7),
+    onPrimaryContainer = Color(0xFF09090B),
+    secondary = Color(0xFF16A34A),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFF75F3BA),
-    onSecondaryContainer = Color(0xFF002113),
+    secondaryContainer = Color(0xFFF4F4F5),
+    onSecondaryContainer = Color(0xFF18181B),
     background = Color(0xFFFAFAFA),
+    onBackground = Color(0xFF09090B),
     surface = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFF0F2F5),
-    onBackground = Color(0xFF1A1C1E),
-    onSurface = Color(0xFF1A1C1E)
+    onSurface = Color(0xFF09090B),
+    surfaceVariant = Color(0xFFF4F4F5),
+    onSurfaceVariant = Color(0xFF52525B),
+    surfaceContainer = Color(0xFFF4F4F5),
+    surfaceContainerHigh = Color(0xFFE4E4E7),
+    outline = Color(0xFFA1A1AA),
+    outlineVariant = Color(0xFFE4E4E7)
 )
 
-// Material 3 Expressive Shapes (Squircle & Pills)
+// Crisp Obsidian Shapes
 val TermuxExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(16.dp)
 )
 
 fun isTermuxDarkThemeActive(configuration: Configuration): Boolean {
@@ -83,7 +106,7 @@ fun shouldUseTermuxDarkTheme(): Boolean {
 @Composable
 fun TermuxTheme(
     darkTheme: Boolean = shouldUseTermuxDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -100,6 +123,7 @@ fun TermuxTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         shapes = TermuxExpressiveShapes,
+        typography = ObsidianTypography,
         content = content
     )
 }

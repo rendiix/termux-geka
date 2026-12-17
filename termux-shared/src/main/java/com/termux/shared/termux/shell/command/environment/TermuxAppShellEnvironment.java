@@ -29,6 +29,9 @@ public class TermuxAppShellEnvironment {
 
     /** Environment variable for the Termux app version. */
     public static final String ENV_TERMUX_VERSION = TermuxConstants.TERMUX_ENV_PREFIX_ROOT + "_VERSION";
+    /** Standard terminal program identification variables. */
+    public static final String ENV_TERM_PROGRAM = "TERM_PROGRAM";
+    public static final String ENV_TERM_PROGRAM_VERSION = "TERM_PROGRAM_VERSION";
 
     /** Environment variable prefix for the Termux app. */
     public static final String TERMUX_APP_ENV_PREFIX = TermuxConstants.TERMUX_ENV_PREFIX_ROOT + "_APP__";
@@ -106,6 +109,8 @@ public class TermuxAppShellEnvironment {
 
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_VERSION, PackageUtils.getVersionNameForPackage(packageInfo));
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__VERSION_NAME, PackageUtils.getVersionNameForPackage(packageInfo));
+        environment.put(ENV_TERM_PROGRAM, "termux-geka");
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERM_PROGRAM_VERSION, PackageUtils.getVersionNameForPackage(packageInfo));
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__VERSION_CODE, String.valueOf(PackageUtils.getVersionCodeForPackage(packageInfo)));
 
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PACKAGE_NAME, packageName);

@@ -19,6 +19,7 @@ import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.IntentCompat;
 
 import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
@@ -406,7 +407,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             processResult = mWantsToStop || (executionCommand != null && executionCommand.isPluginExecutionCommandWithPendingResult());
             termuxSession.killIfExecuting(this, processResult);
             TerminalSession ts = termuxSession.getTerminalSession();
-            if (ts != null && (!processResult || mDestroyed.get() || mWantsToStop || ts.isViewerMode())) {
+            if (ts != null && (!processResult || mDestroyed.get() || mWantsToStop || ts.isHeadlessMode())) {
                 ts.destroyNative();
             }
             if (!processResult) {
@@ -566,7 +567,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         executionCommand.commandDescription = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_COMMAND_DESCRIPTION, null);
         executionCommand.commandHelp = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_COMMAND_HELP, null);
         executionCommand.pluginAPIHelp = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_PLUGIN_API_HELP, null);
-        executionCommand.resultConfig.resultPendingIntent = intent.getParcelableExtra(TERMUX_SERVICE.EXTRA_PENDING_INTENT);
+        executionCommand.resultConfig.resultPendingIntent = IntentCompat.getParcelableExtra(intent, TERMUX_SERVICE.EXTRA_PENDING_INTENT, PendingIntent.class);
         executionCommand.resultConfig.resultDirectoryPath = IntentUtils.getStringExtraIfSet(intent, TERMUX_SERVICE.EXTRA_RESULT_DIRECTORY, null);
         if (executionCommand.resultConfig.resultDirectoryPath != null) {
             executionCommand.resultConfig.resultSingleFile = intent.getBooleanExtra(TERMUX_SERVICE.EXTRA_RESULT_SINGLE_FILE, false);
@@ -763,6 +764,30 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         TermuxSession newTermuxSession = TermuxSession.createViewerSession(
             executionCommand, getTermuxTerminalSessionClient(), this, inputEnabled);
+        if (newTermuxSession == null) return null;
+
+        synchronized (mShellManager.mTermuxSessions) {
+            mShellManager.mTermuxSessions.add(newTermuxSession);
+        }
+        TermuxTerminalSessionActivityClient activityClient = mTermuxTerminalSessionActivityClient;
+        if (activityClient != null)
+            activityClient.termuxSessionListNotifyUpdated();
+        updateNotification();
+        return newTermuxSession;
+    }
+
+    /** Create a headless native media pane {@link TermuxSession} bypassing {@code ~/.termux/shell}. */
+    @Nullable
+    public synchronized TermuxSession createMediaTermuxSession(@Nullable String sessionName,
+                                                               @Nullable String mediaSource) {
+        ExecutionCommand executionCommand = new ExecutionCommand(TermuxShellManager.getNextShellId(),
+            null, null, null, null, Runner.TERMINAL_SESSION.getName(), true);
+        executionCommand.shellName = sessionName;
+        executionCommand.terminalTranscriptRows = mProperties.getTerminalTranscriptRows();
+        ensurePaneIpcFilesInstalled();
+
+        TermuxSession newTermuxSession = TermuxSession.createMediaSession(
+            executionCommand, getTermuxTerminalSessionClient(), this, mediaSource);
         if (newTermuxSession == null) return null;
 
         synchronized (mShellManager.mTermuxSessions) {

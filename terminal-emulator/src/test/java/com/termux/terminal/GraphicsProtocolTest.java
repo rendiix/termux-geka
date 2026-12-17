@@ -102,4 +102,38 @@ public class GraphicsProtocolTest extends TerminalTestCase {
         assertEquals(30, meta[1]);
         assertEquals(40, meta[2]);
     }
+
+    public void testKittyAnimationAndUnicodePlaceholdersJniRoundtrip() {
+        withTerminalSized(20, 6);
+        byte[] frame1 = new byte[]{(byte) 0xFF, 0x00, 0x00, (byte) 0xFF};
+        byte[] frame2 = new byte[]{0x00, (byte) 0xFF, 0x00, (byte) 0xFF};
+        appendStr("\u001b_Ga=T,f=32,s=1,v=1,c=2,r=1,i=55;" + Base64.getEncoder().encodeToString(frame1) + "\u001b\\");
+        appendStr("\u001b_Ga=f,f=32,s=1,v=1,z=50,i=55,q=1;" + Base64.getEncoder().encodeToString(frame2) + "\u001b\\");
+        appendStr("\u001b_Ga=a,i=55,c=2,q=1;\u001b\\");
+
+        ByteBuffer pxBuf = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder());
+        int[] meta = new int[4];
+        assertEquals(4, mTerminal.copyImagePixels(55, pxBuf, meta));
+        assertEquals((byte) 0x00, pxBuf.get(0));
+        assertEquals((byte) 0xFF, pxBuf.get(1));
+
+        // copyImagePixelsToBitmap on non-Bitmap object in host JVM must return error code cleanly without crash
+        int bmpRc = mTerminal.copyImagePixelsToBitmap(55, new Object(), meta);
+        assertTrue(bmpRc <= 0);
+
+        // Unicode placeholder virtual placement (U=1) + U+10EEEE grid cells
+        String ph = new String(Character.toChars(0x10EEEE));
+        appendStr("\u001b_Ga=d,d=A,q=2\u001b\\");
+        appendStr("\u001b_Ga=T,U=1,f=32,s=4,v=4,c=2,r=2,i=10,q=2;" + Base64.getEncoder().encodeToString(new byte[4 * 4 * 4]) + "\u001b\\");
+        appendStr("\u001b[1;1H\u001b[38;5;10m" + ph + "\u0305\u0305" + ph + "\u001b[2;1H" + ph + "\u030D\u0305" + ph + "\u001b[0m");
+
+        int[] placements = new int[TerminalEmulator.PLACEMENT_STRIDE_INTS * 4];
+        int countInts = mTerminal.getVisiblePlacements(placements);
+        assertEquals(TerminalEmulator.PLACEMENT_STRIDE_INTS, countInts);
+        assertEquals(10, placements[0]);
+        assertEquals(0, placements[3]); // relRow
+        assertEquals(0, placements[4]); // col
+        assertEquals(2, placements[5]); // cols
+        assertEquals(2, placements[6]); // rows
+    }
 }

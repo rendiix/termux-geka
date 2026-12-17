@@ -433,11 +433,20 @@ pub fn wait_child_cancellable_with_guard(
                             }
                             break;
                         }
-                        if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
-                            && cancelled.load(std::sync::atomic::Ordering::Acquire)
-                        {
-                            unsafe { libc::close(pidfd); }
-                            return None;
+                        if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                            if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                                unsafe { libc::close(pidfd); }
+                                return None;
+                            }
+                            if (pfds[1].revents & libc::POLLIN) != 0 {
+                                let mut drain = [0u8; 64];
+                                loop {
+                                    let r = unsafe { libc::read(wfd, drain.as_mut_ptr().cast(), drain.len()) };
+                                    if r <= 0 {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                         if (pfds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP)) != 0 {
                             continue;

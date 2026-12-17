@@ -49,6 +49,13 @@ object TermuxConfigBackupManager {
         "font-thin.ttf"
     )
 
+    private val ALLOWLIST_HOME_FILES = listOf(
+        ".zshrc",
+        ".p10k.zsh"
+    )
+
+    private const val SNIPPETS_BACKUP_ENTRY = "app/terminal_snippets.json"
+
     private val EXCLUDED_PREF_KEYS = setOf(
         TERMUX_APP.KEY_CURRENT_SESSION,
         TERMUX_APP.KEY_LAST_NOTIFICATION_ID,
@@ -84,6 +91,28 @@ object TermuxConfigBackupManager {
                     includedFiles.put(entryName)
                     filesCount++
                 }
+            }
+            val homeDir = termuxDir.parentFile
+            if (homeDir != null) {
+                for (dotFile in ALLOWLIST_HOME_FILES) {
+                    val f = File(homeDir, dotFile)
+                    if (f.isFile && f.canRead()) {
+                        val entryName = "home/$dotFile"
+                        zip.putNextEntry(ZipEntry(entryName))
+                        f.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                        includedFiles.put(entryName)
+                        filesCount++
+                    }
+                }
+            }
+            val snippetsFile = File(context.filesDir, "terminal_snippets.json")
+            if (snippetsFile.isFile && snippetsFile.canRead()) {
+                zip.putNextEntry(ZipEntry(SNIPPETS_BACKUP_ENTRY))
+                snippetsFile.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                includedFiles.put(SNIPPETS_BACKUP_ENTRY)
+                filesCount++
             }
 
             val prefsJson = JSONObject()
@@ -162,6 +191,7 @@ object TermuxConfigBackupManager {
             TermuxConstants.TERMUX_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION
         )
         val allowlistMap = ALLOWLIST_CONFIG_FILES.associateBy { "termux/$it" }
+        val homeAllowlistMap = ALLOWLIST_HOME_FILES.associateBy { "home/$it" }
 
         var totalBytesRead = 0L
         var filesRestored = 0
@@ -181,9 +211,11 @@ object TermuxConfigBackupManager {
                 val name = entry.name.replace('\\', '/')
                 // Strictly allow only exact known entries; reject any path traversal or unknown files.
                 val targetFileName = allowlistMap[name]
+                val targetHomeName = homeAllowlistMap[name]
+                val isSnippets = name == SNIPPETS_BACKUP_ENTRY
                 val isPrefs = name == "preferences.json"
                 val isManifest = name == "manifest.json"
-                if (targetFileName == null && !isPrefs && !isManifest) {
+                if (targetFileName == null && targetHomeName == null && !isSnippets && !isPrefs && !isManifest) {
                     zip.closeEntry()
                     continue
                 }
@@ -210,6 +242,24 @@ object TermuxConfigBackupManager {
                     filesRestored++
                     if (targetFileName == "colors.properties") reloadedColors = true
                     if (targetFileName.startsWith("font")) reloadedFont = true
+                } else if (targetHomeName != null) {
+                    val homeDir = termuxDir.parentFile
+                    if (homeDir != null) {
+                        if (!homeDir.exists() && !homeDir.mkdirs()) {
+                            throw IOException("Cannot create home directory: ${homeDir.absolutePath}")
+                        }
+                        writeAtomicBytes(File(homeDir, targetHomeName), bytes)
+                        filesRestored++
+                    }
+                } else if (isSnippets) {
+                    val filesDir = context.filesDir
+                    if (filesDir != null) {
+                        if (!filesDir.exists() && !filesDir.mkdirs()) {
+                            throw IOException("Cannot create app files directory: ${filesDir.absolutePath}")
+                        }
+                        writeAtomicBytes(File(filesDir, "terminal_snippets.json"), bytes)
+                        filesRestored++
+                    }
                 } else if (isPrefs && prefs != null) {
                     prefsRestored = applyPreferencesJson(prefs, String(bytes, StandardCharsets.UTF_8))
                 }

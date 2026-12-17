@@ -133,4 +133,12 @@ public class Wave2ProtocolsAndSearchTest extends TerminalTestCase {
         assertEquals(mTerminal.mColors.mCurrentColors[9], brightFg);
         assertEquals(mTerminal.mColors.mCurrentColors[1], normalFg);
     }
+
+    public void testXtVersionAndLastCommandOutputOverJni() {
+        withTerminalSized(40, 6);
+        assertEnteringStringGivesResponse("\033[>q", "\033P>|termux-geka 0.1.0\033\\");
+
+        enterString("\033]133;A\007$ echo hi\r\n\033]133;C\007line one\r\nline two\r\n\033]133;D;0\007\033]133;A\007$ ");
+        assertEquals("line one\nline two", mTerminal.getLastCommandOutput());
+    }
 }

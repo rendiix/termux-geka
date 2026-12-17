@@ -200,4 +200,20 @@ public class KeyHandlerTest extends TestCase {
         assertKeysEquals("\033[3~", KeyHandler.getCode(KeyEvent.KEYCODE_NUMPAD_DOT, 0, false, false));
 	}
 
+	public void testKittyKeyboardProtocolFixes() {
+		int disambiguate = TerminalEmulator.KITTY_FLAG_DISAMBIGUATE;
+		int alt = TerminalEmulator.KITTY_FLAG_REPORT_ALTERNATE;
+
+		assertKeysEquals("\033[32;5u", KeyHandler.getCode(KeyEvent.KEYCODE_SPACE, KeyHandler.KEYMOD_CTRL, false, false, disambiguate));
+		assertKeysEquals("\u0000", KeyHandler.getCode(KeyEvent.KEYCODE_SPACE, KeyHandler.KEYMOD_CTRL, false, false, 0));
+
+		assertKeysEquals("\033[13~", KeyHandler.getCode(KeyEvent.KEYCODE_F3, 0, false, false, disambiguate));
+		assertKeysEquals("\033[13;2~", KeyHandler.getCode(KeyEvent.KEYCODE_F3, KeyHandler.KEYMOD_SHIFT, false, false, disambiguate));
+		assertKeysEquals("\033OR", KeyHandler.getCode(KeyEvent.KEYCODE_F3, 0, false, false, 0));
+		assertKeysEquals("\033[1;2R", KeyHandler.getCode(KeyEvent.KEYCODE_F3, KeyHandler.KEYMOD_SHIFT, false, false, 0));
+
+		assertKeysEquals("\033[49;6u", KeyHandler.getKittyCodePoint('!', '1', true, false, true, disambiguate));
+		assertKeysEquals("\033[49:33;6u", KeyHandler.getKittyCodePoint('!', '1', true, false, true, disambiguate | alt));
+	}
+
 }

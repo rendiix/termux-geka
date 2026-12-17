@@ -21,6 +21,8 @@ final class TerminalGeometryRenderer {
     static boolean isHandledBoxDrawingChar(int cp) {
         if (cp >= 0x2580 && cp <= 0x259F) return true;
         if (cp >= 0x256D && cp <= 0x257F) return true;
+        if (cp >= 0x2504 && cp <= 0x250B) return true;
+        if (cp >= 0x254C && cp <= 0x254F) return true;
         switch (cp) {
             case 0x2500: case 0x2501:
             case 0x2502: case 0x2503:
@@ -47,6 +49,7 @@ final class TerminalGeometryRenderer {
 
     static boolean isGeometricChar(int cp) {
         return isHandledBoxDrawingChar(cp)
+            || (cp >= 0x2800 && cp <= 0x28FF)
             || (cp >= 0xE0B0 && cp <= 0xE0BF)
             || (cp >= 0x1FB00 && cp <= 0x1FB3B);
     }
@@ -95,6 +98,35 @@ final class TerminalGeometryRenderer {
                 if ((mask & 8) != 0) canvas.drawRect(midX, y1, cRight, y2, boxFillPaint);
                 if ((mask & 16) != 0) canvas.drawRect(cLeft, y2, midX, bottom, boxFillPaint);
                 if ((mask & 32) != 0) canvas.drawRect(midX, y2, cRight, bottom, boxFillPaint);
+                idx += charStep;
+                continue;
+            }
+
+            if (cp >= 0x2800 && cp <= 0x28FF) {
+                int mask = cp - 0x2800;
+                if (mask != 0) {
+                    float cellH = bottom - top;
+                    float dotW = Math.max(1.5f, Math.min(spanW * 0.34f, cellH * 0.17f));
+                    float dotH = dotW;
+                    float[] colX = {
+                        cLeft + spanW * 0.25f - dotW * 0.5f,
+                        cLeft + spanW * 0.75f - dotW * 0.5f
+                    };
+                    float[] rowY = {
+                        top + cellH * 0.125f - dotH * 0.5f,
+                        top + cellH * 0.375f - dotH * 0.5f,
+                        top + cellH * 0.625f - dotH * 0.5f,
+                        top + cellH * 0.875f - dotH * 0.5f
+                    };
+                    final int[] bitMasks = { 0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80 };
+                    for (int b = 0; b < 8; b++) {
+                        if ((mask & bitMasks[b]) != 0) {
+                            float dx = colX[b / 4];
+                            float dy = rowY[b % 4];
+                            canvas.drawRect(dx, dy, dx + dotW, dy + dotH, boxFillPaint);
+                        }
+                    }
+                }
                 idx += charStep;
                 continue;
             }
@@ -185,6 +217,35 @@ final class TerminalGeometryRenderer {
                     if ((qMask & 2) != 0) canvas.drawRect(midX, top, cRight, snapMidY, boxFillPaint);
                     if ((qMask & 4) != 0) canvas.drawRect(cLeft, snapMidY, midX, bottom, boxFillPaint);
                     if ((qMask & 8) != 0) canvas.drawRect(midX, snapMidY, cRight, bottom, boxFillPaint);
+                }
+                idx += charStep;
+                continue;
+            }
+
+            if (cp >= 0x2800 && cp <= 0x28FF) {
+                int mask = cp - 0x2800;
+                if (mask != 0) {
+                    float cellH = bottom - top;
+                    float dotW = Math.max(1.5f, Math.min(spanW * 0.34f, cellH * 0.17f));
+                    float dotH = dotW;
+                    float[] colX = {
+                        cLeft + spanW * 0.25f - dotW * 0.5f,
+                        cLeft + spanW * 0.75f - dotW * 0.5f
+                    };
+                    float[] rowY = {
+                        top + cellH * 0.125f - dotH * 0.5f,
+                        top + cellH * 0.375f - dotH * 0.5f,
+                        top + cellH * 0.625f - dotH * 0.5f,
+                        top + cellH * 0.875f - dotH * 0.5f
+                    };
+                    final int[] bitMasks = { 0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80 };
+                    for (int b = 0; b < 8; b++) {
+                        if ((mask & bitMasks[b]) != 0) {
+                            float dx = colX[b / 4];
+                            float dy = rowY[b % 4];
+                            canvas.drawRect(dx, dy, dx + dotW, dy + dotH, boxFillPaint);
+                        }
+                    }
                 }
                 idx += charStep;
                 continue;
@@ -505,6 +566,27 @@ final class TerminalGeometryRenderer {
             } else if (cp == 0x257F) { // ╿ heavy up, light down
                 canvas.drawRect(midX - heavyHalfStroke, top, midX + heavyHalfStroke, midY, boxFillPaint);
                 canvas.drawRect(midX - halfStroke, midY, midX + halfStroke, bottom, boxFillPaint);
+            } else if (cp == 0x2504 || cp == 0x2505 || cp == 0x2508 || cp == 0x2509 || cp == 0x254C || cp == 0x254D) {
+                int dashes = (cp == 0x2504 || cp == 0x2505) ? 3 : ((cp == 0x2508 || cp == 0x2509) ? 4 : 2);
+                float hs = ((cp & 1) == 1) ? heavyHalfStroke : halfStroke;
+                float segStep = spanW / dashes;
+                float dashLen = Math.max(1f, segStep * 0.65f);
+                float startOff = (segStep - dashLen) * 0.5f;
+                for (int d = 0; d < dashes; d++) {
+                    float x0 = cLeft + d * segStep + startOff;
+                    canvas.drawRect(x0, midY - hs, x0 + dashLen, midY + hs, boxFillPaint);
+                }
+            } else if (cp == 0x2506 || cp == 0x2507 || cp == 0x250A || cp == 0x250B || cp == 0x254E || cp == 0x254F) {
+                int dashes = (cp == 0x2506 || cp == 0x2507) ? 3 : ((cp == 0x250A || cp == 0x250B) ? 4 : 2);
+                float hs = ((cp & 1) == 1) ? heavyHalfStroke : halfStroke;
+                float cellH = bottom - top;
+                float segStep = cellH / dashes;
+                float dashLen = Math.max(1f, segStep * 0.65f);
+                float startOff = (segStep - dashLen) * 0.5f;
+                for (int d = 0; d < dashes; d++) {
+                    float y0 = top + d * segStep + startOff;
+                    canvas.drawRect(midX - hs, y0, midX + hs, y0 + dashLen, boxFillPaint);
+                }
             } else {
                 return false;
             }

@@ -28,11 +28,13 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class TerminalGraphicsRenderer {
 
-    private static final int BITMAP_POOL_MAX_ENTRIES = 6;
-    private static final int BITMAP_POOL_MAX_BYTES = 24 * 1024 * 1024;
+    static final int BITMAP_POOL_MAX_ENTRIES = 12;
+    static final int BITMAP_POOL_MAX_BYTES = 48 * 1024 * 1024;
     private static final int INLINE_ENCODED_SYNC_THRESHOLD_BYTES = 16 * 1024;
-    private static final int MAX_PENDING_DECODES = 16;
+    private static final int MAX_PENDING_DECODES = 24;
+    private static final int MAX_CONCURRENT_DECODES_PER_RENDERER = 2;
     private static final int MAX_FAILED_TOMBSTONES = 64;
+    private static volatile boolean sNativeBitmapCopySupported = true;
 
     private final Paint mBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Rect mImgSrcRect = new Rect();
@@ -58,8 +60,8 @@ final class TerminalGraphicsRenderer {
     private final long[] mPendingKeys = new long[MAX_PENDING_DECODES];
     private int mPendingHead = 0;
     private int mPendingCount = 0;
-    private EncodedDecodeTask mInFlightDecodeTask = null;
-    private boolean mDecodeWorkerScheduled = false;
+    private final ArrayList<EncodedDecodeTask> mInFlightDecodes = new ArrayList<>(MAX_CONCURRENT_DECODES_PER_RENDERER);
+    private int mActiveDecodeWorkers = 0;
     private static final Object sDecodeExecutorLock = new Object();
     private static volatile ExecutorService sSharedDecodeExecutor;
     private volatile Runnable mGraphicsInvalidator;
@@ -354,6 +356,22 @@ final class TerminalGraphicsRenderer {
             }
         }
 
+        // Fast zero-copy path for raw RGBA8888 frames (Kitty video, Sixel): lock Android Bitmap
+        // pixels directly in native Rust via libjnigraphics.so, avoiding intermediate ByteBuffer copy.
+        if ((flags & TerminalEmulator.PLACEMENT_FLAG_ENCODED) == 0
+                && hintW > 0 && hintH > 0
+                && sNativeBitmapCopySupported) {
+            Bitmap directBmp = tryCopyDirectToBitmap(emulator, imageId, hintW, hintH, curFrame);
+            if (directBmp != null) {
+                synchronized (mGraphicsLock) {
+                    mHasGraphicsState = true;
+                    mBitmapCache.put(imageId, generation, directBmp, curFrame, this);
+                    mLastDrawnByRect.put(rectKey, directBmp);
+                }
+                return directBmp;
+            }
+        }
+
         if (mImagePixelBuf == null) {
             mImagePixelBuf = ByteBuffer.allocateDirect(64 * 1024).order(ByteOrder.nativeOrder());
         }
@@ -397,19 +415,7 @@ final class TerminalGraphicsRenderer {
             if (w <= 0 || h <= 0 || (long) byteLen < (long) w * (long) h * 4L) {
                 return fallback;
             }
-            synchronized (mGraphicsLock) {
-                bmp = acquireReusableBitmapLocked(w, h, false, curFrame);
-            }
-            if (bmp != null && (bmp.getWidth() != w || bmp.getHeight() != h)) {
-                try {
-                    bmp.reconfigure(w, h, Bitmap.Config.ARGB_8888);
-                } catch (Throwable ignored) {
-                    bmp = null;
-                }
-            }
-            if (bmp == null) {
-                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            }
+            bmp = obtainMutableRgbaBitmap(w, h, curFrame);
             if (bmp != null) {
                 bmp.copyPixelsFromBuffer(mImagePixelBuf);
             }
@@ -436,6 +442,83 @@ final class TerminalGraphicsRenderer {
         return bmp;
     }
 
+    private Bitmap obtainMutableRgbaBitmap(int w, int h, long curFrame) {
+        Bitmap bmp;
+        synchronized (mGraphicsLock) {
+            bmp = acquireReusableBitmapLocked(w, h, false, curFrame);
+        }
+        if (bmp != null && (bmp.getWidth() != w || bmp.getHeight() != h)) {
+            try {
+                bmp.reconfigure(w, h, Bitmap.Config.ARGB_8888);
+            } catch (Throwable ignored) {
+                synchronized (mGraphicsLock) {
+                    offerToPoolLocked(bmp, 0L);
+                }
+                bmp = null;
+            }
+        }
+        if (bmp == null) {
+            try {
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return bmp;
+    }
+
+    private Bitmap tryCopyDirectToBitmap(TerminalEmulator emulator, int imageId, int hintW, int hintH, long curFrame) {
+        Bitmap bmp = obtainMutableRgbaBitmap(hintW, hintH, curFrame);
+        if (bmp == null) {
+            return null;
+        }
+        int rc = emulator.copyImagePixelsToBitmap(imageId, bmp, mImageMeta4);
+        if (rc > 0) {
+            return bmp;
+        }
+        if (rc == TerminalEmulator.COPY_TO_BITMAP_UNSUPPORTED) {
+            sNativeBitmapCopySupported = false;
+            synchronized (mGraphicsLock) {
+                offerToPoolLocked(bmp, 0L);
+            }
+            return null;
+        }
+        if (rc == TerminalEmulator.COPY_TO_BITMAP_DIM_MISMATCH) {
+            int fmt = mImageMeta4[0];
+            int actualW = mImageMeta4[1];
+            int actualH = mImageMeta4[2];
+            if (fmt == TerminalEmulator.IMAGE_FORMAT_RGBA8888 && actualW > 0 && actualH > 0
+                    && (actualW != hintW || actualH != hintH)) {
+                boolean reconfigured = false;
+                try {
+                    if ((long) bmp.getAllocationByteCount() >= (long) actualW * (long) actualH * 4L) {
+                        bmp.reconfigure(actualW, actualH, Bitmap.Config.ARGB_8888);
+                        reconfigured = true;
+                    }
+                } catch (Throwable ignored) {
+                    reconfigured = false;
+                }
+                if (!reconfigured) {
+                    synchronized (mGraphicsLock) {
+                        offerToPoolLocked(bmp, 0L);
+                    }
+                    bmp = obtainMutableRgbaBitmap(actualW, actualH, curFrame);
+                    if (bmp == null) {
+                        return null;
+                    }
+                }
+                int retryRc = emulator.copyImagePixelsToBitmap(imageId, bmp, mImageMeta4);
+                if (retryRc > 0) {
+                    return bmp;
+                }
+            }
+        }
+        synchronized (mGraphicsLock) {
+            offerToPoolLocked(bmp, 0L);
+        }
+        return null;
+    }
+
     private void recordFailedDecodeLocked(int imageId, long generation) {
         if (mFailedDecodeGen.size() >= MAX_FAILED_TOMBSTONES) {
             mFailedDecodeGen.clear();
@@ -448,9 +531,22 @@ final class TerminalGraphicsRenderer {
         if (queued != null && queued.imageId == imageId && queued.generation == generation) {
             return true;
         }
-        EncodedDecodeTask active = mInFlightDecodeTask;
-        return active != null && active.rectKey == rectKey
-            && active.imageId == imageId && active.generation == generation;
+        for (int i = 0; i < mInFlightDecodes.size(); i++) {
+            EncodedDecodeTask active = mInFlightDecodes.get(i);
+            if (active.rectKey == rectKey && active.imageId == imageId && active.generation == generation) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isRectInFlightLocked(long rectKey) {
+        for (int i = 0; i < mInFlightDecodes.size(); i++) {
+            if (mInFlightDecodes.get(i).rectKey == rectKey) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void clearPendingLocked() {
@@ -480,31 +576,73 @@ final class TerminalGraphicsRenderer {
         mPendingDecodes.put(task.rectKey, task);
     }
 
-    private EncodedDecodeTask pollPendingLocked() {
-        while (mPendingCount > 0) {
+    private EncodedDecodeTask pollNextEligiblePendingLocked() {
+        int scanned = 0;
+        int initialCount = mPendingCount;
+        while (scanned < initialCount && mPendingCount > 0) {
             long key = mPendingKeys[mPendingHead];
             mPendingHead = (mPendingHead + 1) % MAX_PENDING_DECODES;
             mPendingCount--;
+            scanned++;
             EncodedDecodeTask task = mPendingDecodes.get(key);
-            if (task != null) {
-                mPendingDecodes.remove(key);
-                return task;
+            if (task == null) {
+                continue;
             }
+            if (isRectInFlightLocked(key)) {
+                // Re-queue behind other rects so another worker can process a different placement concurrently
+                int tail = (mPendingHead + mPendingCount) % MAX_PENDING_DECODES;
+                mPendingKeys[tail] = key;
+                mPendingCount++;
+                continue;
+            }
+            mPendingDecodes.remove(key);
+            return task;
         }
         return null;
+    }
+
+    private int countEligiblePendingLocked() {
+        int count = 0;
+        for (int i = 0; i < mPendingDecodes.size(); i++) {
+            if (!isRectInFlightLocked(mPendingDecodes.keyAt(i))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private void submitEncodedDecode(EncodedDecodeTask task) {
         synchronized (mGraphicsLock) {
             enqueuePendingLocked(task);
-            if (!mDecodeWorkerScheduled) {
-                mDecodeWorkerScheduled = true;
+            maybeScheduleDecodeWorkerLocked();
+        }
+    }
+
+    static int computeTargetDecodeWorkers(int inFlightCount, int eligiblePending) {
+        if (eligiblePending <= 0) {
+            return Math.max(0, inFlightCount);
+        }
+        return Math.min(MAX_CONCURRENT_DECODES_PER_RENDERER, Math.max(0, inFlightCount) + eligiblePending);
+    }
+
+    private void maybeScheduleDecodeWorkerLocked() {
+        int eligible = countEligiblePendingLocked();
+        if (eligible <= 0) {
+            return;
+        }
+        int targetWorkers = computeTargetDecodeWorkers(mInFlightDecodes.size(), eligible);
+        while (mActiveDecodeWorkers < targetWorkers) {
+            mActiveDecodeWorkers++;
+            try {
                 ensureDecodeExecutorLocked().execute(this::drainEncodedDecodeQueue);
+            } catch (Throwable ignored) {
+                mActiveDecodeWorkers = Math.max(0, mActiveDecodeWorkers - 1);
+                break;
             }
         }
     }
 
-    private static ExecutorService ensureDecodeExecutorLocked() {
+    static ExecutorService ensureDecodeExecutorLocked() {
         ExecutorService exec = sSharedDecodeExecutor;
         if (exec != null) {
             return exec;
@@ -512,9 +650,11 @@ final class TerminalGraphicsRenderer {
         synchronized (sDecodeExecutorLock) {
             exec = sSharedDecodeExecutor;
             if (exec == null) {
+                int cpus = Math.max(2, Runtime.getRuntime().availableProcessors());
+                int maxThreads = Math.max(2, Math.min(4, cpus));
                 ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                    1,
-                    1,
+                    maxThreads,
+                    maxThreads,
                     15L,
                     TimeUnit.SECONDS,
                     new LinkedBlockingQueue<>(),
@@ -533,18 +673,22 @@ final class TerminalGraphicsRenderer {
     }
 
     private void drainEncodedDecodeQueue() {
+        EncodedDecodeTask activeTask = null;
         try {
             while (true) {
                 final EncodedDecodeTask task;
                 final long curEpoch;
                 synchronized (mGraphicsLock) {
-                    task = pollPendingLocked();
+                    if (activeTask != null) {
+                        mInFlightDecodes.remove(activeTask);
+                        activeTask = null;
+                    }
+                    task = pollNextEligiblePendingLocked();
                     if (task == null) {
-                        mInFlightDecodeTask = null;
-                        mDecodeWorkerScheduled = false;
                         return;
                     }
-                    mInFlightDecodeTask = task;
+                    mInFlightDecodes.add(task);
+                    activeTask = task;
                     curEpoch = mGraphicsSessionEpoch;
                 }
                 if (task.sessionEpoch != curEpoch) {
@@ -559,9 +703,12 @@ final class TerminalGraphicsRenderer {
                 }
                 boolean shouldInvalidate = false;
                 synchronized (mGraphicsLock) {
-                    mInFlightDecodeTask = null;
+                    mInFlightDecodes.remove(task);
+                    activeTask = null;
                     if (decoded != null) {
-                        if (task.sessionEpoch == mGraphicsSessionEpoch && mPendingDecodes.indexOfKey(task.rectKey) < 0) {
+                        BitmapEntry curEntry = mBitmapCache.get(task.imageId);
+                        boolean staleGen = (curEntry != null && curEntry.generation > task.generation);
+                        if (!staleGen && task.sessionEpoch == mGraphicsSessionEpoch && mPendingDecodes.indexOfKey(task.rectKey) < 0) {
                             mBitmapCache.put(task.imageId, task.generation, decoded, mRenderFrameCounter.get(), this);
                             shouldInvalidate = true;
                         } else {
@@ -583,16 +730,11 @@ final class TerminalGraphicsRenderer {
             }
         } finally {
             synchronized (mGraphicsLock) {
-                mInFlightDecodeTask = null;
-                mDecodeWorkerScheduled = false;
-                if (mPendingDecodes.size() > 0) {
-                    mDecodeWorkerScheduled = true;
-                    try {
-                        ensureDecodeExecutorLocked().execute(this::drainEncodedDecodeQueue);
-                    } catch (Throwable ignored) {
-                        mDecodeWorkerScheduled = false;
-                    }
+                if (activeTask != null) {
+                    mInFlightDecodes.remove(activeTask);
                 }
+                mActiveDecodeWorkers = Math.max(0, mActiveDecodeWorkers - 1);
+                maybeScheduleDecodeWorkerLocked();
             }
         }
     }
@@ -698,7 +840,9 @@ final class TerminalGraphicsRenderer {
         if (w <= 0 || h <= 0) {
             return null;
         }
-        final long safeMaxFrame = curFrame - 3;
+        // 2-frame HWUI fence (triple-buffered steady state) while allowing immediate reuse of
+        // never-drawn bitmaps (lastDrawnFrame == 0).
+        final long safeMaxFrame = curFrame - 2;
         final long neededBytes = (long) w * (long) h * 4L;
 
         int exactIdx = -1;
@@ -711,7 +855,7 @@ final class TerminalGraphicsRenderer {
                     || bmp.getConfig() != Bitmap.Config.ARGB_8888) {
                 continue;
             }
-            if (pb.lastDrawnFrame > safeMaxFrame || isBitmapInLastDrawnLocked(bmp)) {
+            if ((pb.lastDrawnFrame > 0L && pb.lastDrawnFrame > safeMaxFrame) || isBitmapInLastDrawnLocked(bmp)) {
                 continue;
             }
             if (bmp.getWidth() == w && bmp.getHeight() == h) {
@@ -732,7 +876,9 @@ final class TerminalGraphicsRenderer {
             return picked;
         }
 
-        if (mBitmapCache.size() >= 6 || mBitmapCache.totalBytes >= 16 * 1024 * 1024) {
+        // Lower scavenge threshold (3 entries or 12MB) so auto-ID video streams (e.g. mpv --vo=kitty)
+        // stabilize in a 3-bitmap triple-buffer ring instead of allocating 6+ frames.
+        if (mBitmapCache.size() >= 3 || mBitmapCache.totalBytes >= 12 * 1024 * 1024) {
             int cacheExactIdx = -1;
             int cacheBestIdx = -1;
             int bestCacheBytes = Integer.MAX_VALUE;
@@ -742,7 +888,7 @@ final class TerminalGraphicsRenderer {
                     continue;
                 }
                 BitmapEntry val = mBitmapCache.map.valueAt(i);
-                if (val == null || val.lastDrawnFrame > safeMaxFrame) {
+                if (val == null || (val.lastDrawnFrame > 0L && val.lastDrawnFrame > safeMaxFrame)) {
                     continue;
                 }
                 Bitmap bmp = val.bitmap;

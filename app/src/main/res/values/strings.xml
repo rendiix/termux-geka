@@ -236,6 +236,10 @@
     <string name="split_action_single">Single</string>
     <string name="split_action_cycle">Switch Pane</string>
     <string name="split_action_close_pane">Close Pane</string>
+    <string name="dialog_close_pane_title">Close Pane</string>
+    <string name="dialog_close_pane_only_title">Close Only</string>
+    <string name="dialog_close_pane_kill_title">Kill Session</string>
+    <string name="dialog_close_pane_remove_title">Remove Session</string>
     <string name="split_action_customize_layouts">Customize Layouts (Max %1$d)</string>
     <string name="split_zone_cd">Zone %1$s %2$d</string>
     <string name="split_pane_maximize_cd">Maximize pane</string>
@@ -705,5 +709,21 @@
     <string name="backup_failed">Backup operation failed: %1$s</string>
     <string name="help_offline_subtitle">Offline Reference &amp; Shortcuts</string>
     <string name="help_open_wiki">Open Termux Wiki</string>
+    <string name="action_copy_last_output">Copy last command output</string>
+    <string name="msg_last_output_copied">Last command output copied</string>
+    <string name="msg_no_last_output">No captured command output yet</string>
+    <string name="action_command_palette">Command Palette &amp; Snippets</string>
+    <string name="action_broadcast_input">Toggle Broadcast Input</string>
+    <string name="msg_broadcast_on">Broadcast input enabled across %1$d panes</string>
+    <string name="msg_broadcast_off">Broadcast input disabled</string>
+    <string name="msg_broadcast_requires_split">Open split panes first to broadcast input</string>
+    <string name="broadcast_banner_label">Broadcast ON · %1$d panes</string>
+    <string name="broadcast_banner_stop">Stop</string>
+    <string name="command_palette_hint">Search actions, sessions, snippets…</string>
+    <string name="snippet_add_title">Add Command Snippet</string>
+    <string name="snippet_title_label">Snippet title</string>
+    <string name="snippet_command_label">Shell command</string>
+    <string name="snippet_new_session_label">Run in new session</string>
+    <string name="snippet_save">Save</string>
 
 </resources>

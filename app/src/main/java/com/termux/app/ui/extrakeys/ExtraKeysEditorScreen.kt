@@ -526,14 +526,7 @@ private fun ExtraKeysToolbarActions(
                 ExtraKeysLayoutPreset.entries.forEach { preset ->
                     DropdownMenuItem(
                         text = {
-                            Column {
-                                Text(stringResource(preset.titleRes), fontWeight = FontWeight.Medium)
-                                Text(
-                                    stringResource(preset.subtitleRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(stringResource(preset.titleRes), fontWeight = FontWeight.Medium)
                         },
                         onClick = {
                             onTogglePresetMenu(false)
@@ -565,14 +558,7 @@ private fun ExtraKeysToolbarActions(
                 ExtraKeysStyleOption.entries.forEach { option ->
                     DropdownMenuItem(
                         text = {
-                            Column {
-                                Text(stringResource(option.labelRes), fontWeight = FontWeight.Medium)
-                                Text(
-                                    stringResource(option.descriptionRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(stringResource(option.labelRes), fontWeight = FontWeight.Medium)
                         },
                         onClick = {
                             onToggleStyleMenu(false)

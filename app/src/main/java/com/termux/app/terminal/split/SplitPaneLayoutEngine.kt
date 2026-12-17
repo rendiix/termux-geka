@@ -1,12 +1,16 @@
 package com.termux.app.terminal.split
 
+import java.util.Locale
+
 /**
  * Immutable snapshot of the active multi-pane layout and session mapping.
  */
-data class SplitPaneState(
+data class SplitPaneState @JvmOverloads constructor(
     val preset: SplitLayoutPreset = SplitLayoutPreset.SINGLE,
     val paneSessionHandles: List<String> = emptyList(),
-    val activeSlotIndex: Int = 0
+    val activeSlotIndex: Int = 0,
+    val primaryRatio: Float = Float.NaN,
+    val secondaryRatio: Float = Float.NaN
 ) {
     val activeSessionHandle: String?
         get() = paneSessionHandles.getOrNull(activeSlotIndex)
@@ -386,11 +390,24 @@ object SplitPaneLayoutEngine {
             ?.let { validHandles.indexOf(it) }
             ?.takeIf { it >= 0 }
             ?: candidate.activeSlotIndex.coerceIn(0, validHandles.lastIndex)
+        val keepRatios = effectivePreset == candidate.preset
         return SplitPaneState(
             preset = effectivePreset,
             paneSessionHandles = validHandles,
-            activeSlotIndex = activeIndex
+            activeSlotIndex = activeIndex,
+            primaryRatio = if (keepRatios) candidate.primaryRatio else Float.NaN,
+            secondaryRatio = if (keepRatios) candidate.secondaryRatio else Float.NaN
         )
+    }
+
+    private fun formatRatio(ratio: Float): String {
+        return if (ratio.isFinite()) String.format(Locale.US, "%.4f", ratio.coerceIn(0.18f, 0.82f)) else "nan"
+    }
+
+    private fun parseRatio(raw: String): Float {
+        if (raw.equals("nan", ignoreCase = true)) return Float.NaN
+        val parsed = raw.toFloatOrNull() ?: return Float.NaN
+        return if (parsed.isFinite()) parsed.coerceIn(0.18f, 0.82f) else Float.NaN
     }
 
     @JvmStatic
@@ -404,14 +421,19 @@ object SplitPaneLayoutEngine {
             .toList()
         if (handles.isEmpty()) return null
         val activeSlot = state.activeSlotIndex.coerceIn(0, handles.lastIndex)
-        return "v1|${state.preset.id}|$activeSlot|${handles.joinToString(",")}"
+        if (!state.primaryRatio.isFinite() && !state.secondaryRatio.isFinite()) {
+            return "v1|${state.preset.id}|$activeSlot|${handles.joinToString(",")}"
+        }
+        return "v2|${state.preset.id}|$activeSlot|${handles.joinToString(",")}|${formatRatio(state.primaryRatio)}|${formatRatio(state.secondaryRatio)}"
     }
 
     @JvmStatic
     fun deserializeState(raw: String?): SplitPaneState? {
         if (raw.isNullOrBlank()) return null
-        val parts = raw.trim().split('|', limit = 4)
-        if (parts.size != 4 || parts[0] != "v1") return null
+        val parts = raw.trim().split('|')
+        val isV1 = parts.size == 4 && parts[0] == "v1"
+        val isV2 = parts.size == 6 && parts[0] == "v2"
+        if (!isV1 && !isV2) return null
         val preset = SplitLayoutPreset.entries.firstOrNull { it.id == parts[1] } ?: return null
         val activeSlot = parts[2].toIntOrNull() ?: return null
         val handles = parts[3]
@@ -422,10 +444,14 @@ object SplitPaneLayoutEngine {
             .distinct()
             .toList()
         if (handles.isEmpty()) return null
+        val primary = if (isV2) parseRatio(parts[4]) else Float.NaN
+        val secondary = if (isV2) parseRatio(parts[5]) else Float.NaN
         return SplitPaneState(
             preset = preset,
             paneSessionHandles = handles,
-            activeSlotIndex = activeSlot.coerceIn(0, handles.lastIndex)
+            activeSlotIndex = activeSlot.coerceIn(0, handles.lastIndex),
+            primaryRatio = primary,
+            secondaryRatio = secondary
         )
     }
 }

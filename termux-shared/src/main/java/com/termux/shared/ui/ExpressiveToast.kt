@@ -119,13 +119,13 @@ private fun ExpressiveToastPill(
         ToastTone.WARNING -> Color(0xFFFFB74D) to Icons.Rounded.Warning
         ToastTone.ERROR -> MaterialTheme.colorScheme.error to ImageVector.vectorResource(R.drawable.ic_shared_error_outline)
     }
-    val pillShape = RoundedCornerShape(24.dp)
+    val pillShape = RoundedCornerShape(12.dp)
 
     Surface(
         shape = pillShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 10.dp,
-        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 12.dp,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .widthIn(min = 120.dp, max = 340.dp)
             .clip(pillShape)

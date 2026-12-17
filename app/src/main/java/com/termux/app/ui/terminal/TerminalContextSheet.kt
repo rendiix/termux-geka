@@ -30,20 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BrightnessHigh
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -61,8 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -104,7 +91,9 @@ fun TerminalContextBottomSheet(
     onResetTerminal: () -> Unit,
     onKillProcess: () -> Unit,
     modifier: Modifier = Modifier,
-    onFindInTerminal: () -> Unit = {}
+    onFindInTerminal: () -> Unit = {},
+    onCopyLastOutput: () -> Unit = {},
+    onOpenCommandPalette: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
@@ -135,11 +124,19 @@ fun TerminalContextBottomSheet(
                     )
             )
 
+            val sheetRimBrush = Brush.verticalGradient(
+                colors = listOf(
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.85f),
+                    MaterialTheme.colorScheme.outlineVariant,
+                    MaterialTheme.colorScheme.outlineVariant
+                )
+            )
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 0.dp,
-                shadowElevation = 12.dp,
+                shadowElevation = 16.dp,
+                border = BorderStroke(0.8.dp, sheetRimBrush),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -201,7 +198,9 @@ fun TerminalContextBottomSheet(
                         onToggleKeepScreenOn = onToggleKeepScreenOn,
                         onResetTerminal = onResetTerminal,
                         onKillProcess = onKillProcess,
-                        onFindInTerminal = onFindInTerminal
+                        onFindInTerminal = onFindInTerminal,
+                        onCopyLastOutput = onCopyLastOutput,
+                        onOpenCommandPalette = onOpenCommandPalette
                     )
                 }
             }
@@ -221,7 +220,9 @@ fun TerminalContextSheetContent(
     onResetTerminal: () -> Unit,
     onKillProcess: () -> Unit,
     modifier: Modifier = Modifier,
-    onFindInTerminal: () -> Unit = {}
+    onFindInTerminal: () -> Unit = {},
+    onCopyLastOutput: () -> Unit = {},
+    onOpenCommandPalette: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -230,135 +231,93 @@ fun TerminalContextSheetContent(
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, bottom = 18.dp)
     ) {
-        // 1. Compact Hero Header (static status dot)
+        // 1. Compact Header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Terminal,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
+            Text(
+                text = state.sessionTitle.ifBlank { stringResource(R.string.session_fallback_title) },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            StatusPill(
+                label = if (state.isRunning && state.pid > 0) "PID ${state.pid}" else stringResource(R.string.session_status_exited),
+                badgeColor = if (state.isRunning) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.outline
                 }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = state.sessionTitle.ifBlank { stringResource(R.string.session_fallback_title) },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (state.isRunning) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.outline
-                                }
-                            )
-                    )
-                    StatusPill(
-                        label = if (state.isRunning && state.pid > 0) "PID ${state.pid}" else stringResource(R.string.session_status_exited),
-                        badgeColor = if (state.isRunning) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        }
-                    )
-                }
-            }
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 2. High-Density 3-Tile Quick Action Strip (Session-only actions)
+        // 2. Quick Action Strip (text-only tonal chips)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             QuickTile(
-                icon = Icons.Default.Link,
                 label = stringResource(R.string.terminal_context_select_url),
-                accent = MaterialTheme.colorScheme.primary,
                 onClick = onSelectUrl,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(
-                icon = Icons.Default.Share,
                 label = stringResource(R.string.terminal_context_transcript),
-                accent = MaterialTheme.colorScheme.secondary,
                 onClick = onShareTranscript,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(
-                icon = Icons.Default.Search,
                 label = stringResource(R.string.terminal_context_find),
-                accent = MaterialTheme.colorScheme.secondary,
                 onClick = onFindInTerminal,
                 modifier = Modifier.weight(1f)
             )
             QuickTile(
-                icon = Icons.Default.Refresh,
                 label = stringResource(R.string.terminal_context_reset),
-                accent = MaterialTheme.colorScheme.tertiary,
                 onClick = onResetTerminal,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // 3. Conditional Selection & Autofill Connected Inset Sheet
-        if (state.hasSelectedText || state.autoFillEnabled) {
-            Spacer(modifier = Modifier.height(12.dp))
-            SheetSectionTitle(stringResource(R.string.terminal_context_section_text_autofill))
-            ConnectedInsetSheet {
-                var needsDivider = false
-                if (state.hasSelectedText) {
-                    SheetActionRow(
-                        icon = Icons.Default.ContentCopy,
-                        title = stringResource(R.string.terminal_context_share_selected),
-                        subtitle = state.selectedTextPreview.takeIf { it.isNotBlank() },
-                        accent = MaterialTheme.colorScheme.primary,
-                        onClick = onShareSelectedText
-                    )
-                    needsDivider = true
-                }
-                if (state.autoFillEnabled) {
-                    if (needsDivider) SheetRowDivider()
-                    SheetActionRow(
-                        icon = Icons.Default.Person,
-                        title = stringResource(R.string.terminal_context_autofill_username),
-                        accent = MaterialTheme.colorScheme.secondary,
-                        onClick = onAutofillUsername
-                    )
-                    SheetRowDivider()
-                    SheetActionRow(
-                        icon = Icons.Default.Password,
-                        title = stringResource(R.string.terminal_context_autofill_password),
-                        accent = MaterialTheme.colorScheme.secondary,
-                        onClick = onAutofillPassword
-                    )
-                }
+        // 3. Text, Output & Autofill Connected Inset Sheet
+        Spacer(modifier = Modifier.height(12.dp))
+        SheetSectionTitle(stringResource(R.string.terminal_context_section_text_autofill))
+        ConnectedInsetSheet {
+            SheetActionRow(
+                title = stringResource(R.string.action_command_palette),
+                onClick = onOpenCommandPalette
+            )
+            SheetRowDivider()
+            SheetActionRow(
+                title = stringResource(R.string.action_copy_last_output),
+                onClick = onCopyLastOutput
+            )
+            if (state.hasSelectedText) {
+                SheetRowDivider()
+                SheetActionRow(
+                    title = stringResource(R.string.terminal_context_share_selected),
+                    onClick = onShareSelectedText
+                )
+            }
+            if (state.autoFillEnabled) {
+                SheetRowDivider()
+                SheetActionRow(
+                    title = stringResource(R.string.terminal_context_autofill_username),
+                    onClick = onAutofillUsername
+                )
+                SheetRowDivider()
+                SheetActionRow(
+                    title = stringResource(R.string.terminal_context_autofill_password),
+                    onClick = onAutofillPassword
+                )
             }
         }
 
@@ -371,13 +330,8 @@ fun TerminalContextSheetContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleKeepScreenOn(!state.keepScreenOn) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                SheetRowIconBadge(
-                    icon = Icons.Default.BrightnessHigh,
-                    tint = MaterialTheme.colorScheme.tertiary
-                )
-                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = stringResource(R.string.terminal_context_keep_screen_on),
                     style = MaterialTheme.typography.bodyMedium,
@@ -396,13 +350,11 @@ fun TerminalContextSheetContent(
             }
             SheetRowDivider()
             SheetActionRow(
-                icon = Icons.Default.Cancel,
                 title = if (state.pid > 0) {
                     stringResource(R.string.terminal_context_kill_process_pid, state.pid)
                 } else {
                     stringResource(R.string.terminal_context_kill_process)
                 },
-                accent = MaterialTheme.colorScheme.error,
                 destructive = true,
                 enabled = state.isRunning,
                 onClick = onKillProcess
@@ -425,11 +377,11 @@ private fun SheetSectionTitle(title: String) {
 @Composable
 private fun ConnectedInsetSheet(content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
             width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            color = MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -441,42 +393,31 @@ private fun ConnectedInsetSheet(content: @Composable () -> Unit) {
 
 @Composable
 private fun QuickTile(
-    icon: ImageVector,
     label: String,
-    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            color = MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier
-            .height(58.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .padding(horizontal = 6.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -488,10 +429,7 @@ private fun QuickTile(
 
 @Composable
 private fun SheetActionRow(
-    icon: ImageVector,
     title: String,
-    subtitle: String? = null,
-    accent: Color,
     destructive: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -502,57 +440,16 @@ private fun SheetActionRow(
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = if (subtitle.isNullOrBlank()) 12.dp else 10.dp)
+            .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        SheetRowIconBadge(icon = icon, tint = accent)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = if (destructive && enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-            modifier = Modifier.size(18.dp)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (destructive && enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun SheetRowIconBadge(
-    icon: ImageVector,
-    tint: Color
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.14f),
-        modifier = Modifier.size(34.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-        }
     }
 }
 
@@ -561,6 +458,6 @@ private fun SheetRowDivider() {
     HorizontalDivider(
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
         thickness = 0.6.dp,
-        modifier = Modifier.padding(start = 58.dp, end = 12.dp)
+        modifier = Modifier.padding(horizontal = 14.dp)
     )
 }
