@@ -315,17 +315,27 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         ShareUtils.copyTextToClipboard(mActivity, text);
     }
 
-    @Override
-    public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
-        if (!mActivity.isVisible()) return;
+    @Nullable
+    public TerminalView resolvePasteTargetView(@Nullable TerminalSession session) {
+        if (!mActivity.isVisible()) return null;
 
         TerminalSession target = session != null ? session : mActivity.getCurrentSession();
         if (target != null && (!target.isInputEnabled() || target.isHeadlessMode())) {
-            return;
+            return null;
         }
 
-        TerminalView terminalView = mActivity.getTerminalView();
-        if (terminalView == null || terminalView.mEmulator == null || !terminalView.isInputEnabled()) return;
+        TerminalView terminalView = (session != null)
+            ? mActivity.findTerminalViewForSession(session)
+            : mActivity.getTerminalView();
+        if (terminalView == null || !terminalView.isInputEnabled()) return null;
+        if (target != null && terminalView.getCurrentSession() != target) return null;
+        return terminalView;
+    }
+
+    @Override
+    public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
+        TerminalView terminalView = resolvePasteTargetView(session);
+        if (terminalView == null || terminalView.mEmulator == null) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null) {
@@ -837,13 +847,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         if (mActivity.isSessionVisibleInAnyPane(finishedSession)) {
             mActivity.onSessionRemovedFromService(finishedSession, fallbackSession);
-        } else if (finishedSession == mActivity.getCurrentSession()) {
-            if (fallbackSession != null && fallbackSession != finishedSession) {
-                setCurrentSession(fallbackSession);
-            } else {
-                TerminalView terminalView = mActivity.getTerminalView();
-                if (terminalView != null && terminalView.getCurrentSession() == finishedSession) {
-                    terminalView.attachSession(null);
+        } else {
+            mActivity.prunePreZoomSplitState(finishedSession.mHandle);
+            mActivity.clearMediaPlaybackState(finishedSession.mHandle);
+            if (finishedSession == mActivity.getCurrentSession()) {
+                if (fallbackSession != null && fallbackSession != finishedSession) {
+                    setCurrentSession(fallbackSession);
+                } else {
+                    TerminalView terminalView = mActivity.getTerminalView();
+                    if (terminalView != null && terminalView.getCurrentSession() == finishedSession) {
+                        terminalView.attachSession(null);
+                    }
                 }
             }
         }

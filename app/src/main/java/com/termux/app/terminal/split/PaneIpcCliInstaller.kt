@@ -77,6 +77,7 @@ internal object PaneIpcCliInstaller {
         val normalizedPrefix = prefixPath.trimEnd('/').ifEmpty { "/data/data/com.termux/files/usr" }
         return """#!${normalizedPrefix}/bin/bash
 set -euo pipefail
+IFS=${'$'}' \t\n'
 
 PREFIX_DIR="${'$'}{PREFIX:-${normalizedPrefix}}"
 case ":${'$'}{PATH:-}:" in
@@ -103,15 +104,25 @@ BASE_URL="http://127.0.0.1:${'$'}TERMUX_PANE_PORT"
 urlencode() {
     local LC_ALL=C
     local raw="${'$'}1"
-    local len=${'$'}{#raw}
-    local i ch hex
-    for ((i = 0; i < len; i++)); do
-        ch="${'$'}{raw:i:1}"
-        case "${'$'}ch" in
-            [a-zA-Z0-9.~_-]) printf '%s' "${'$'}ch" ;;
-            *) printf -v hex '%02X' "'${'$'}ch"; printf '%%%s' "${'$'}hex" ;;
-        esac
-    done
+    [ -z "${'$'}raw" ] && return 0
+    if [[ "${'$'}raw" =~ ^[a-zA-Z0-9.~_-]+${'$'} ]]; then
+        printf '%s' "${'$'}raw"
+        return 0
+    fi
+    printf '%s' "${'$'}raw" | od -An -tx1 -v | awk '
+        BEGIN { hex = "0123456789ABCDEF" }
+        {
+            for (i = 1; i <= NF; i++) {
+                h = toupper(${'$'}i)
+                v = (index(hex, substr(h, 1, 1)) - 1) * 16 + (index(hex, substr(h, 2, 1)) - 1)
+                if ((v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 45 || v == 46 || v == 95 || v == 126) {
+                    printf "%c", v
+                } else {
+                    printf "%%%s", h
+                }
+            }
+        }
+    '
 }
 
 usage() {
@@ -166,11 +177,24 @@ case "${'$'}cmd" in
         target="${'$'}1"
         shift
         enter=1
-        if [ "${'$'}{1:-}" = "--no-enter" ]; then
-            enter=0
-            shift
-        fi
-        if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
+        explicit_args=0
+        while [ "${'$'}#" -gt 0 ]; do
+            case "${'$'}1" in
+                --no-enter)
+                    enter=0
+                    shift
+                    ;;
+                --)
+                    explicit_args=1
+                    shift
+                    break
+                    ;;
+                *)
+                    break
+                    ;;
+            esac
+        done
+        if [ "${'$'}#" -eq 0 ] || { [ "${'$'}explicit_args" -eq 0 ] && [ "${'$'}{1:-}" = "-" ]; }; then
             exec curl -sS --fail-with-body -X POST \
                 -H "Expect:" \
                 -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
@@ -201,7 +225,7 @@ case "${'$'}cmd" in
             "${'$'}BASE_URL/v1/read?target=${'$'}(urlencode "${'$'}target")&lines=${'$'}(urlencode "${'$'}lines")"
         ;;
     run)
-        if [ "${'$'}#" -lt 2 ]; then
+        if [ "${'$'}#" -lt 1 ]; then
             echo "Usage: termux-pane run <target> [--timeout N] [--shell auto|posix|fish] <command...>" >&2
             exit 2
         fi
@@ -209,6 +233,7 @@ case "${'$'}cmd" in
         shift
         timeout=30
         shell_mode=""
+        explicit_args=0
         while [ "${'$'}#" -gt 0 ]; do
             case "${'$'}1" in
                 --timeout)
@@ -228,6 +253,7 @@ case "${'$'}cmd" in
                     shift 2
                     ;;
                 --)
+                    explicit_args=1
                     shift
                     break
                     ;;
@@ -243,7 +269,7 @@ case "${'$'}cmd" in
         if [ -n "${'$'}shell_mode" ]; then
             run_query="${'$'}run_query&shell=${'$'}(urlencode "${'$'}shell_mode")"
         fi
-        if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
+        if [ "${'$'}#" -eq 0 ] || { [ "${'$'}explicit_args" -eq 0 ] && [ "${'$'}{1:-}" = "-" ]; }; then
             http_code="${'$'}(curl -sS -D "${'$'}hdr_file" -o "${'$'}body_file" -w '%{http_code}' -X POST \
                 -H "Expect:" \
                 -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
@@ -355,7 +381,7 @@ case "${'$'}cmd" in
             case "${'$'}media_url" in
                 http://youtube.com/*|https://youtube.com/*|http://www.youtube.com/*|https://www.youtube.com/*|http://m.youtube.com/*|https://m.youtube.com/*|http://music.youtube.com/*|https://music.youtube.com/*|http://youtu.be/*|https://youtu.be/*)
                     if command -v yt-dlp >/dev/null 2>&1; then
-                        resolved_url="${'$'}(yt-dlp --no-playlist -f 'best[ext=mp4][height<=720]/best[height<=720]/best' -g "${'$'}media_url" 2>/dev/null | head -n1)"
+                        resolved_url="${'$'}(yt-dlp --no-playlist -f 'best[ext=mp4][height<=720]/best[height<=720]/best' -g "${'$'}media_url" 2>/dev/null | awk 'NR==1{print}' || true)"
                         if [ -n "${'$'}resolved_url" ]; then
                             media_url="${'$'}resolved_url"
                         fi
@@ -365,7 +391,7 @@ case "${'$'}cmd" in
                     ;;
                 *)
                     if command -v realpath >/dev/null 2>&1; then
-                        resolved_path="${'$'}(realpath -m "${'$'}media_url" 2>/dev/null)"
+                        resolved_path="${'$'}(realpath -m "${'$'}media_url" 2>/dev/null || true)"
                         if [ -n "${'$'}resolved_path" ]; then
                             media_url="${'$'}resolved_path"
                         else
@@ -400,6 +426,7 @@ case "${'$'}cmd" in
         clear_flag=0
         scroll_mode=""
         title=""
+        explicit_args=0
         endpoint="/v1/write"
         if [ "${'$'}cmd" = "stream" ]; then
             endpoint="/v1/stream"
@@ -410,7 +437,7 @@ case "${'$'}cmd" in
                 --stream) endpoint="/v1/stream"; shift ;;
                 --title) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; title="${'$'}2"; shift 2 ;;
                 --scroll) [ "${'$'}#" -lt 2 ] && { echo "Missing value for ${'$'}1" >&2; exit 2; }; scroll_mode="${'$'}2"; shift 2 ;;
-                --) shift; break ;;
+                --) explicit_args=1; shift; break ;;
                 -*)
                     if [ "${'$'}1" = "-" ]; then
                         break
@@ -424,13 +451,15 @@ case "${'$'}cmd" in
         wq="target=${'$'}(urlencode "${'$'}target")&clear=${'$'}clear_flag"
         if [ -n "${'$'}scroll_mode" ]; then wq="${'$'}wq&scroll=${'$'}(urlencode "${'$'}scroll_mode")"; fi
         if [ -n "${'$'}title" ]; then wq="${'$'}wq&title=${'$'}(urlencode "${'$'}title")"; fi
-        if [ "${'$'}#" -eq 0 ] || [ "${'$'}{1:-}" = "-" ]; then
+        if [ "${'$'}#" -eq 0 ] || { [ "${'$'}explicit_args" -eq 0 ] && [ "${'$'}{1:-}" = "-" ]; }; then
             exec curl -sS --fail-with-body -X POST \
+                -H "Expect:" \
                 -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
                 --data-binary @- \
                 "${'$'}BASE_URL${'$'}endpoint?${'$'}wq" >/dev/null
         else
             printf '%s' "${'$'}*" | exec curl -sS --fail-with-body -X POST \
+                -H "Expect:" \
                 -H "X-Termux-Pane-Token: ${'$'}TERMUX_PANE_TOKEN" \
                 --data-binary @- \
                 "${'$'}BASE_URL${'$'}endpoint?${'$'}wq" >/dev/null

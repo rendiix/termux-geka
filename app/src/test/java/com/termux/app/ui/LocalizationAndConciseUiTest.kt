@@ -69,6 +69,7 @@ class LocalizationAndConciseUiTest {
 
         composeRule.onNodeWithText("Pengaturan").assertIsDisplayed()
         composeRule.onNodeWithText("Tampilan & Terminal").assertIsDisplayed()
+        composeRule.onNodeWithText("Gambar Latar & Opasitas").assertIsDisplayed()
         composeRule.onNodeWithText("Versi 0.118.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Tampilan & Terminal").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -122,6 +123,8 @@ class LocalizationAndConciseUiTest {
 
         showRename = false
         composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Pengaturan").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Pengaturan").assertCountEquals(0)
         composeRule.onNodeWithText("Isi Otomatis Nama Pengguna").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Layar Tetap Menyala").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Aktif — layar tidak mati otomatis").assertCountEquals(0)

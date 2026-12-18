@@ -23,6 +23,7 @@ import com.termux.BuildConfig
 import com.termux.R
 import com.termux.app.models.UserAction
 import com.termux.app.settings.TermuxConfigBackupManager
+import com.termux.app.styling.StylingTab
 import com.termux.app.ui.settings.SettingsViewModel
 import com.termux.app.ui.settings.TermuxExpressiveSettingsScreen
 import com.termux.app.ui.settings.TermuxSettingsNavigationCallbacks
@@ -154,7 +155,8 @@ class SettingsActivity : ComponentActivity() {
                 settingsViewModel.createCallbacks(
                     TermuxSettingsNavigationCallbacks(
                         onNavigateBack = { finish() },
-                        onOpenStyling = { startActivity(Intent(this@SettingsActivity, TermuxStylingActivity::class.java)) },
+                        onOpenStyling = { startActivity(TermuxStylingActivity.newIntent(this@SettingsActivity)) },
+                        onOpenBackgroundStyling = { startActivity(TermuxStylingActivity.newIntent(this@SettingsActivity, StylingTab.BACKGROUND)) },
                         onOpenExtraKeysEditor = { startActivity(Intent(this@SettingsActivity, ExtraKeysEditorActivity::class.java)) },
                         onBackupConfig = {
                             backupCreateLauncher.launch(TermuxConfigBackupManager.suggestedBackupFileName())

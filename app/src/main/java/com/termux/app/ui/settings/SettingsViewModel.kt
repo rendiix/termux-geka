@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.termux.app.settings.TermuxPropertiesRepository
 import com.termux.app.settings.TermuxRuntimePropertiesState
+import com.termux.app.styling.BackgroundOrientation
+import com.termux.app.styling.TermuxBackgroundRepository
+import com.termux.app.styling.TermuxStylingManager
 import com.termux.app.terminal.split.SplitLayoutPreset
 import com.termux.shared.logger.Logger
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences
@@ -34,6 +37,7 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val appContext: Context = appContext.applicationContext
+    private val backgroundRepo: TermuxBackgroundRepository = TermuxBackgroundRepository(this.appContext, sharedPrefs = sharedPrefs)
     private val propertiesWriteSeq = AtomicLong(0L)
 
     private val _uiState = MutableStateFlow(loadSnapshot(loadPropertiesFromDisk = false))
@@ -80,6 +84,9 @@ class SettingsViewModel(
             boldAsBright = prefs?.isTerminalBoldAsBrightEnabled ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
             fontLigatures = prefs?.isTerminalFontLigaturesEnabled ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
             lineSpacingPercent = prefs?.terminalLineSpacingPercent ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
+            backgroundOpacityPercent = prefs?.terminalBackgroundOpacityPercent ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY,
+            hasPortraitBackground = backgroundRepo.hasBackgroundImage(BackgroundOrientation.PORTRAIT),
+            hasLandscapeBackground = backgroundRepo.hasBackgroundImage(BackgroundOrientation.LANDSCAPE),
             properties = if (loadPropertiesFromDisk) propertiesRepo.load() else TermuxRuntimePropertiesState()
         )
         val gesturePrefs = TermuxGesturePreferencesState(
@@ -302,6 +309,7 @@ class SettingsViewModel(
                 boldAsBright = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
                 fontLigatures = TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
                 lineSpacingPercent = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
+                backgroundOpacityPercent = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY,
                 properties = core.properties.copy(
                     cursorStyle = defaults.cursorStyle,
                     cursorBlinkRate = defaults.cursorBlinkRate,
@@ -318,6 +326,8 @@ class SettingsViewModel(
         sharedPrefs?.setTerminalBoldAsBrightEnabled(TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT)
         sharedPrefs?.setTerminalFontLigaturesEnabled(TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES)
         sharedPrefs?.setTerminalLineSpacingPercent(TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING)
+        sharedPrefs?.setTerminalBackgroundOpacityPercent(TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY)
+        TermuxStylingManager.notifyBackgroundChanged()
         TermuxThemeUtils.setAppNightMode(defaults.nightMode)
         persistProperties(
             mapOf(

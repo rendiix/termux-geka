@@ -471,6 +471,9 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     public synchronized boolean isRunning() {
+        if (isHeadlessMode()) {
+            return !mProcessExited && !mDestroyed;
+        }
         return mNativeHandle != 0 && !mProcessExited;
     }
 

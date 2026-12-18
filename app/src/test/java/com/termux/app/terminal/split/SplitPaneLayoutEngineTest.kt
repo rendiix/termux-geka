@@ -380,4 +380,75 @@ class SplitPaneLayoutEngineTest {
             SplitPaneLayoutEngine.restoreValidState(parsedThree, setOf("new_uuid_1", "new_uuid_2"))
         )
     }
+
+    @Test
+    fun placeSessionInLayout_preservesRatiosOnSamePresetAndHonorsSlotWhenShrinking() {
+        val current = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+            paneSessionHandles = listOf("h1", "h2"),
+            activeSlotIndex = 0,
+            primaryRatio = 0.72f,
+            secondaryRatio = 0.50f
+        )
+        val reEnsured = SplitPaneLayoutEngine.placeSessionInLayout(
+            currentState = current,
+            targetHandle = "h2",
+            requestedPreset = null,
+            autoPreset = true,
+            requestedSlotIndex = null,
+            focusTarget = false
+        )
+        assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, reEnsured.preset)
+        assertEquals(0.72f, reEnsured.primaryRatio, 0.001f)
+        assertEquals(0.50f, reEnsured.secondaryRatio, 0.001f)
+
+        // Shrinking 3 -> 2 with target h3 requested at slot 0 and focus=false keeps h3 at slot 0 and active h1 at slot 1
+        val three = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_3_LEFT_WIDE,
+            paneSessionHandles = listOf("h1", "h2", "h3"),
+            activeSlotIndex = 0
+        )
+        val shrunk = SplitPaneLayoutEngine.placeSessionInLayout(
+            currentState = three,
+            targetHandle = "h3",
+            requestedPreset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+            autoPreset = false,
+            requestedSlotIndex = 0,
+            focusTarget = false
+        )
+        assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, shrunk.preset)
+        assertEquals(listOf("h3", "h1"), shrunk.paneSessionHandles)
+        assertEquals(1, shrunk.activeSlotIndex)
+        assertEquals("h1", shrunk.activeSessionHandle)
+    }
+
+    @Test
+    fun removeSessionsAutoLayout_ignoresNonVisibleHandles_andRestoreCapsHandlesToMaxFour() {
+        val current = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_2_HORIZONTAL,
+            paneSessionHandles = listOf("h1", "h2"),
+            activeSlotIndex = 1,
+            primaryRatio = 0.35f,
+            secondaryRatio = Float.NaN
+        )
+        val unchanged = SplitPaneLayoutEngine.removeSessionsAutoLayout(current, setOf("h_bg_1", "h_bg_2"), "h1")
+        assertEquals(
+            "Removing non-visible sessions must preserve current split preset and ratios",
+            current,
+            unchanged
+        )
+
+        val oversized = SplitPaneState(
+            preset = SplitLayoutPreset.SPLIT_4_GRID,
+            paneSessionHandles = listOf("h1", "h2", "h3", "h4", "h5"),
+            activeSlotIndex = 1
+        )
+        val restored = SplitPaneLayoutEngine.restoreValidState(oversized, setOf("h1", "h2", "h3", "h4", "h5"))!!
+        assertEquals(SplitLayoutPreset.SPLIT_4_GRID, restored.preset)
+        assertEquals(4, restored.paneSessionHandles.size)
+        assertEquals(listOf("h1", "h2", "h3", "h4"), restored.paneSessionHandles)
+
+        val deserializedOversized = SplitPaneLayoutEngine.deserializeState("v1|split_4_grid|0|h1,h2,h3,h4,h5")!!
+        assertEquals(4, deserializedOversized.paneSessionHandles.size)
+    }
 }

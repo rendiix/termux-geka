@@ -30,7 +30,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -93,7 +97,8 @@ fun TerminalContextBottomSheet(
     modifier: Modifier = Modifier,
     onFindInTerminal: () -> Unit = {},
     onCopyLastOutput: () -> Unit = {},
-    onOpenCommandPalette: () -> Unit = {}
+    onOpenCommandPalette: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
@@ -200,7 +205,8 @@ fun TerminalContextBottomSheet(
                         onKillProcess = onKillProcess,
                         onFindInTerminal = onFindInTerminal,
                         onCopyLastOutput = onCopyLastOutput,
-                        onOpenCommandPalette = onOpenCommandPalette
+                        onOpenCommandPalette = onOpenCommandPalette,
+                        onOpenSettings = onOpenSettings
                     )
                 }
             }
@@ -222,7 +228,8 @@ fun TerminalContextSheetContent(
     modifier: Modifier = Modifier,
     onFindInTerminal: () -> Unit = {},
     onCopyLastOutput: () -> Unit = {},
-    onOpenCommandPalette: () -> Unit = {}
+    onOpenCommandPalette: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -236,7 +243,7 @@ fun TerminalContextSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp)
         ) {
             Text(
                 text = state.sessionTitle.ifBlank { stringResource(R.string.session_fallback_title) },
@@ -256,6 +263,18 @@ fun TerminalContextSheetContent(
                     MaterialTheme.colorScheme.outline
                 }
             )
+            Spacer(modifier = Modifier.width(4.dp))
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = stringResource(R.string.action_open_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))

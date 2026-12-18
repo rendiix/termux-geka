@@ -164,4 +164,41 @@ class TermuxConfigBackupManagerTest {
             snippetsFile.delete()
         }
     }
+
+    @Test
+    fun importBackup_atomicallyReplacesExistingFilesWithoutLeavingTempArtifacts() {
+        val context = RuntimeEnvironment.getApplication()
+        val srcDir = tempFolder.newFolder("atomic-src")
+        val newColors = "background=#112233\nforeground=#DDEEFF\n"
+        val newPortrait = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4)
+        val newLandscape = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9, 8, 7, 6)
+        File(srcDir, "colors.properties").writeText(newColors, StandardCharsets.UTF_8)
+        File(srcDir, "background-portrait.img").writeBytes(newPortrait)
+        File(srcDir, "background-landscape.img").writeBytes(newLandscape)
+
+        val zipOut = ByteArrayOutputStream()
+        TermuxConfigBackupManager.exportBackup(
+            context = context,
+            outputStream = zipOut,
+            termuxDir = srcDir
+        )
+
+        val dstDir = tempFolder.newFolder("atomic-dst")
+        File(dstDir, "colors.properties").writeText("background=#000000\n", StandardCharsets.UTF_8)
+        File(dstDir, "background-portrait.img").writeBytes(byteArrayOf(0, 0, 0))
+        File(dstDir, "background-landscape.img").writeBytes(byteArrayOf(0, 0, 0))
+
+        val res = TermuxConfigBackupManager.importBackup(
+            context = context,
+            inputStream = ByteArrayInputStream(zipOut.toByteArray()),
+            termuxDir = dstDir,
+            sendReloadBroadcasts = false
+        )
+        assertEquals(3, res.filesCount)
+        assertEquals(newColors, File(dstDir, "colors.properties").readText(StandardCharsets.UTF_8))
+        assertArrayEquals(newPortrait, File(dstDir, "background-portrait.img").readBytes())
+        assertArrayEquals(newLandscape, File(dstDir, "background-landscape.img").readBytes())
+        val leftoverTemps = dstDir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("Unexpected leftover temp files: $leftoverTemps", leftoverTemps.isEmpty())
+    }
 }

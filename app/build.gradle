@@ -152,6 +152,7 @@ android {
     }
 
     tasks.withType(Test).configureEach {
+        maxHeapSize = "2048m"
         dependsOn(":terminal-emulator:buildRustHost")
         systemProperty "java.library.path", file("../termux-core/target/debug").absolutePath
         if (System.getenv("TERMUX_VERSION") != null) {

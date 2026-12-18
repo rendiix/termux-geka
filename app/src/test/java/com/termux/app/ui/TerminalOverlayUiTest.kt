@@ -193,6 +193,7 @@ class TerminalOverlayUiTest {
         var selectUrlClicks = 0
         var resetClicks = 0
         var shareSelectedClicks = 0
+        var settingsClicks = 0
         var killClicks = 0
 
         composeRule.setContent {
@@ -208,13 +209,14 @@ class TerminalOverlayUiTest {
                         sheetState = sheetState.copy(keepScreenOn = enabled)
                     },
                     onResetTerminal = { resetClicks++ },
-                    onKillProcess = { killClicks++ }
+                    onKillProcess = { killClicks++ },
+                    onOpenSettings = { settingsClicks++ }
                 )
             }
         }
 
         composeRule.onNodeWithText("PID 4321").assertIsDisplayed()
-        // Duplicated app navigation items must NOT appear in Context Sheet
+        // Duplicated app navigation items other than Settings icon must NOT appear as text rows in Context Sheet
         composeRule.onAllNodesWithText("Style").assertCountEquals(0)
         composeRule.onAllNodesWithText("Extra Keys").assertCountEquals(0)
         composeRule.onAllNodesWithText("Settings").assertCountEquals(0)
@@ -226,6 +228,9 @@ class TerminalOverlayUiTest {
         composeRule.onNodeWithText("Keep Screen On").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(sheetState.keepScreenOn)
+
+        composeRule.onNodeWithContentDescription("Settings").performClick()
+        assertEquals(1, settingsClicks)
 
         composeRule.onNodeWithText("Kill Process (PID 4321)").performScrollTo().performClick()
         assertEquals(1, selectUrlClicks)

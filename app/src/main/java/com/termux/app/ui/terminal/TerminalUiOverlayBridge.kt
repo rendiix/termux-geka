@@ -333,6 +333,12 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             onOpenCommandPalette = {
                 closeContextSheet()
                 showCommandPalette()
+            },
+            onOpenSettings = {
+                closeContextSheet()
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    activity.startActivity(android.content.Intent(activity, SettingsActivity::class.java))
+                }
             }
         )
     }
@@ -360,7 +366,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
         )
     }
 
-    private fun buildPaletteItems(): List<PaletteItem> {
+    internal fun buildPaletteItems(): List<PaletteItem> {
         val out = ArrayList<PaletteItem>()
         val currentSession = activity.currentSession
         val currentHandle = currentSession?.mHandle
@@ -425,7 +431,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             out.add(PaletteItem(
                 id = "act-split-2v",
                 title = "Split Top / Bottom",
-                subtitle = "Ctrl+Alt+H",
+                subtitle = "Ctrl+Alt+S",
                 category = PaletteCategory.ACTION,
                 badge = null,
                 onExecute = { activity.applySplitLayout(currentHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 0) }
@@ -433,7 +439,7 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             out.add(PaletteItem(
                 id = "act-split-2h",
                 title = "Split Left / Right",
-                subtitle = "Ctrl+Alt+S",
+                subtitle = "Ctrl+Alt+H",
                 category = PaletteCategory.ACTION,
                 badge = null,
                 onExecute = { activity.applySplitLayout(currentHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0) }
@@ -470,6 +476,21 @@ class TerminalUiOverlayBridge(private val activity: TermuxActivity) {
             category = PaletteCategory.ACTION,
             badge = null,
             onExecute = { activity.resetTerminalSession(currentSession) }
+        ))
+        out.add(PaletteItem(
+            id = "act-background",
+            title = activity.getString(R.string.settings_background_title),
+            subtitle = "",
+            category = PaletteCategory.ACTION,
+            badge = null,
+            onExecute = {
+                activity.startActivity(
+                    com.termux.app.activities.TermuxStylingActivity.newIntent(
+                        activity,
+                        com.termux.app.styling.StylingTab.BACKGROUND
+                    )
+                )
+            }
         ))
         out.add(PaletteItem(
             id = "act-settings",

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +74,8 @@ internal fun MainSettingsContent(
     appVersion: String,
     navigation: TermuxSettingsNavigationCallbacks,
     onNavigateRoute: (SettingsRoute) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    corePrefs: TermuxCorePreferencesState = TermuxCorePreferencesState()
 ) {
     Column(
         modifier = modifier
@@ -92,6 +94,13 @@ internal fun MainSettingsContent(
                 icon = Icons.Default.Palette,
                 title = stringResource(R.string.settings_styling_title),
                 onClick = navigation.onOpenStyling
+            )
+            SettingsRowDivider()
+            SettingsItemRow(
+                icon = Icons.Default.Wallpaper,
+                title = stringResource(R.string.settings_background_title),
+                subtitle = backgroundSettingsSummary(corePrefs),
+                onClick = navigation.onOpenBackgroundStyling
             )
             SettingsRowDivider()
             SettingsItemRow(
@@ -177,7 +186,9 @@ internal fun TermuxAppearanceSettingsContent(
     corePrefs: TermuxCorePreferencesState,
     callbacks: TermuxCoreSettingsCallbacks,
     onPickTarget: (AppearancePickerTarget) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenStyling: () -> Unit = {},
+    onOpenBackgroundStyling: () -> Unit = {}
 ) {
     val props = corePrefs.properties
     Column(
@@ -228,6 +239,24 @@ internal fun TermuxAppearanceSettingsContent(
                 subtitle = stringResource(R.string.settings_margin_adjustment_desc),
                 checked = corePrefs.terminalMarginAdjustment,
                 onCheckedChange = callbacks.onToggleTerminalMarginAdjustment
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SettingsSectionHeader(title = stringResource(R.string.settings_section_theme_background))
+        SettingsGroupCard {
+            SettingsItemRow(
+                icon = Icons.Default.Palette,
+                title = stringResource(R.string.settings_styling_title),
+                onClick = onOpenStyling
+            )
+            SettingsRowDivider()
+            SettingsItemRow(
+                icon = Icons.Default.Wallpaper,
+                title = stringResource(R.string.settings_background_title),
+                subtitle = backgroundSettingsSummary(corePrefs),
+                onClick = onOpenBackgroundStyling
             )
         }
 
@@ -293,6 +322,18 @@ internal fun TermuxAppearanceSettingsContent(
 
         Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun backgroundSettingsSummary(corePrefs: TermuxCorePreferencesState): String = when {
+    corePrefs.hasPortraitBackground && corePrefs.hasLandscapeBackground ->
+        stringResource(R.string.settings_background_summary_both, corePrefs.backgroundOpacityPercent)
+    corePrefs.hasPortraitBackground ->
+        stringResource(R.string.settings_background_summary_portrait, corePrefs.backgroundOpacityPercent)
+    corePrefs.hasLandscapeBackground ->
+        stringResource(R.string.settings_background_summary_landscape, corePrefs.backgroundOpacityPercent)
+    else ->
+        stringResource(R.string.settings_background_summary_none, corePrefs.backgroundOpacityPercent)
 }
 
 @Composable

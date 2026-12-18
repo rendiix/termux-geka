@@ -96,6 +96,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private volatile TermuxPaneIpcServer mPaneIpcServer;
     private volatile SplitPaneState mSplitPaneState;
     private static volatile SplitPaneState sLastSplitPaneState;
+    private volatile SplitPaneState mPreZoomSplitPaneState;
+    private static volatile SplitPaneState sLastPreZoomSplitPaneState;
 
 
     /** The full implementation of the {@link TerminalSessionClient} interface to be used by {@link TerminalSession}
@@ -151,6 +153,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 }
             }
             mSplitPaneState = hydrated;
+        }
+        if (mPreZoomSplitPaneState == null) {
+            mPreZoomSplitPaneState = sLastPreZoomSplitPaneState;
         }
 
         runStartForeground();
@@ -233,6 +238,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
         unsetTermuxTerminalSessionClient();
         mSplitPaneState = null;
+        mPreZoomSplitPaneState = null;
 
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
@@ -241,6 +247,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             killAllTermuxExecutionCommands();
         if (mWantsToStop || isTermuxSessionsEmpty()) {
             sLastSplitPaneState = null;
+            sLastPreZoomSplitPaneState = null;
             persistSplitPaneStateToPreferences(null, false);
         }
 
@@ -255,7 +262,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
         Logger.logDebug(LOG_TAG, "onTaskRemoved");
-        SplitPaneState state = getSavedSplitPaneState();
+        SplitPaneState preZoom = getSavedPreZoomSplitPaneState();
+        SplitPaneState state = (preZoom != null && preZoom.isSplitMode()) ? preZoom : getSavedSplitPaneState();
         if (state != null) {
             persistSplitPaneStateToPreferences(state, true);
         }
@@ -341,6 +349,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Process action to stop service. */
     private void actionStopService() {
         mWantsToStop = true;
+        setSavedPreZoomSplitPaneState(null);
         setSavedSplitPaneState(null, true);
         killAllTermuxExecutionCommands();
         requestStopService();
@@ -1046,11 +1055,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 setCurrentStoredTerminalSession(newTerminalSession);
                 if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(newTerminalSession);
-                } else if (newTerminalSession.mHandle != null) {
-                    SplitPaneState saved = getSavedSplitPaneState();
-                    if (saved != null) {
-                        setSavedSplitPaneState(SplitPaneLayoutEngine.selectSession(saved, newTerminalSession.mHandle));
-                    }
+                } else {
+                    selectSessionInSavedSplitState(newTerminalSession.mHandle);
                 }
                 startTermuxActivity();
                 break;
@@ -1063,11 +1069,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 setCurrentStoredTerminalSession(newTerminalSession);
                 if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(newTerminalSession);
-                } else if (newTerminalSession.mHandle != null) {
-                    SplitPaneState saved = getSavedSplitPaneState();
-                    if (saved != null) {
-                        setSavedSplitPaneState(SplitPaneLayoutEngine.selectSession(saved, newTerminalSession.mHandle));
-                    }
+                } else {
+                    selectSessionInSavedSplitState(newTerminalSession.mHandle);
                 }
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_DONT_OPEN_ACTIVITY:
@@ -1450,6 +1453,24 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return current;
     }
 
+    @Nullable
+    public SplitPaneState getSavedPreZoomSplitPaneState() {
+        SplitPaneState current = mPreZoomSplitPaneState;
+        if (current != null) {
+            return current;
+        }
+        current = sLastPreZoomSplitPaneState;
+        if (current != null) {
+            mPreZoomSplitPaneState = current;
+        }
+        return current;
+    }
+
+    public void setSavedPreZoomSplitPaneState(@Nullable SplitPaneState preZoomState) {
+        mPreZoomSplitPaneState = preZoomState;
+        sLastPreZoomSplitPaneState = preZoomState;
+    }
+
     public void setSavedSplitPaneState(@Nullable SplitPaneState splitPaneState) {
         setSavedSplitPaneState(splitPaneState, false);
     }
@@ -1457,7 +1478,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void setSavedSplitPaneState(@Nullable SplitPaneState splitPaneState, boolean commitToFile) {
         mSplitPaneState = splitPaneState;
         sLastSplitPaneState = splitPaneState;
-        persistSplitPaneStateToPreferences(splitPaneState, commitToFile);
+        SplitPaneState toPersist = splitPaneState;
+        if ((toPersist == null || !toPersist.isSplitMode()) && mPreZoomSplitPaneState != null && mPreZoomSplitPaneState.isSplitMode()) {
+            toPersist = mPreZoomSplitPaneState;
+        }
+        persistSplitPaneStateToPreferences(toPersist, commitToFile);
     }
 
     @Nullable
@@ -1477,22 +1502,62 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         }
     }
 
+    private void selectSessionInSavedSplitState(@Nullable String sessionHandle) {
+        if (sessionHandle == null) return;
+        SplitPaneState preZoom = getSavedPreZoomSplitPaneState();
+        if (preZoom != null && !preZoom.getPaneSessionHandles().contains(sessionHandle)) {
+            setSavedPreZoomSplitPaneState(null);
+        }
+        SplitPaneState saved = getSavedSplitPaneState();
+        if (saved != null) {
+            SplitPaneState next = SplitPaneLayoutEngine.selectSession(saved, sessionHandle);
+            if (next.isSplitMode()) {
+                setSavedPreZoomSplitPaneState(null);
+            }
+            setSavedSplitPaneState(next);
+        } else if (preZoom != null && getSavedPreZoomSplitPaneState() == null) {
+            setSavedSplitPaneState(null);
+        }
+    }
+
     private void pruneSavedSplitPaneState(@Nullable TerminalSession removedSession) {
-        if (mTermuxTerminalSessionActivityClient != null || removedSession == null || removedSession.mHandle == null) {
+        if (removedSession == null || removedSession.mHandle == null) {
             return;
+        }
+        boolean preZoomChanged = false;
+        SplitPaneState preZoom = getSavedPreZoomSplitPaneState();
+        if (preZoom != null && preZoom.getPaneSessionHandles().contains(removedSession.mHandle)) {
+            SplitPaneState prunedPreZoom = SplitPaneLayoutEngine.removeSession(preZoom, removedSession.mHandle, null);
+            setSavedPreZoomSplitPaneState(prunedPreZoom.isSplitMode() ? prunedPreZoom : null);
+            preZoomChanged = true;
         }
         SplitPaneState current = getSavedSplitPaneState();
         if (current == null || !current.getPaneSessionHandles().contains(removedSession.mHandle)) {
+            if (preZoomChanged) {
+                setSavedSplitPaneState(current);
+            }
             return;
         }
+        SplitPaneState updatedPreZoom = getSavedPreZoomSplitPaneState();
         String fallbackHandle = null;
         if (mShellManager != null) {
             synchronized (mShellManager.mTermuxSessions) {
-                for (int i = mShellManager.mTermuxSessions.size() - 1; i >= 0; i--) {
-                    TerminalSession ts = mShellManager.mTermuxSessions.get(i).getTerminalSession();
-                    if (ts != null && ts.mHandle != null && ts.isInputEnabled()) {
-                        fallbackHandle = ts.mHandle;
-                        break;
+                if (updatedPreZoom != null) {
+                    for (String preZoomHandle : updatedPreZoom.getPaneSessionHandles()) {
+                        TerminalSession ts = getTerminalSessionForHandle(preZoomHandle);
+                        if (ts != null && ts.mHandle != null && ts.isInputEnabled()) {
+                            fallbackHandle = ts.mHandle;
+                            break;
+                        }
+                    }
+                }
+                if (fallbackHandle == null) {
+                    for (int i = mShellManager.mTermuxSessions.size() - 1; i >= 0; i--) {
+                        TerminalSession ts = mShellManager.mTermuxSessions.get(i).getTerminalSession();
+                        if (ts != null && ts.mHandle != null && ts.isInputEnabled()) {
+                            fallbackHandle = ts.mHandle;
+                            break;
+                        }
                     }
                 }
                 if (fallbackHandle == null && !mShellManager.mTermuxSessions.isEmpty()) {
@@ -1503,7 +1568,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 }
             }
         }
-        setSavedSplitPaneState(SplitPaneLayoutEngine.removeSession(current, removedSession.mHandle, fallbackHandle));
+        SplitPaneState nextCurrent = SplitPaneLayoutEngine.removeSession(current, removedSession.mHandle, fallbackHandle);
+        if (updatedPreZoom != null) {
+            String nextActiveHandle = nextCurrent.getActiveSessionHandle();
+            if (nextCurrent.isSplitMode()
+                || nextActiveHandle == null
+                || !updatedPreZoom.getPaneSessionHandles().contains(nextActiveHandle)) {
+                setSavedPreZoomSplitPaneState(null);
+            }
+        }
+        setSavedSplitPaneState(nextCurrent);
     }
 
     public boolean wantsToStop() {

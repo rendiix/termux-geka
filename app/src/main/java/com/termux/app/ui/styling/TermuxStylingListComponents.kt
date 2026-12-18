@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.R
 import com.termux.app.styling.ColorFilter
+import com.termux.app.styling.ColorPalettePreview
 import com.termux.app.styling.ColorThemeItem
 import com.termux.app.styling.FontItem
 import com.termux.app.styling.StylingTab
@@ -90,6 +93,13 @@ internal fun StylingTabSwitcher(
                 onClick = { onSelectTab(StylingTab.FONTS) },
                 modifier = Modifier.weight(1f)
             )
+            TabPillButton(
+                label = stringResource(R.string.styling_tab_background),
+                icon = Icons.Default.Wallpaper,
+                selected = selectedTab == StylingTab.BACKGROUND,
+                onClick = { onSelectTab(StylingTab.BACKGROUND) },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -115,21 +125,23 @@ internal fun TabPillButton(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -556,10 +568,129 @@ internal fun EmptyStylingResult(
 }
 
 @Composable
+internal fun CustomActiveStylingRow(
+    title: String,
+    badge: String,
+    previewFontFamily: FontFamily = FontFamily.Monospace,
+    previewPalette: ColorPalettePreview? = null
+) {
+    Surface(
+        shape = RowCardShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+        border = BorderStroke(RowSelectedBorderWidth, MaterialTheme.colorScheme.primary),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                shape = SwatchBoxShape,
+                color = previewPalette?.let { Color(it.background) } ?: MaterialTheme.colorScheme.primary,
+                border = previewPalette?.let {
+                    BorderStroke(SwatchBorderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Aa",
+                        fontFamily = previewFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = previewPalette?.let { Color(it.foreground) } ?: MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                StatusPill(
+                    label = badge,
+                    badgeColor = MaterialTheme.colorScheme.primary
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = stringResource(R.string.styling_active_cd),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ImportStylingActionRow(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RowCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(RowNormalBorderWidth, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RowCardShape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp)
+        ) {
+            Surface(
+                shape = SwatchBoxShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.UploadFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 internal fun ResetStylingDialog(
     onDismiss: () -> Unit,
     onResetColors: () -> Unit,
     onResetFont: () -> Unit,
+    onResetBackground: () -> Unit,
     onResetAll: () -> Unit
 ) {
     ExpressiveDialogSurface(onDismiss = onDismiss) {
@@ -588,7 +719,12 @@ internal fun ResetStylingDialog(
                     onClick = onResetFont
                 )
                 ResetOptionRow(
-                    title = stringResource(R.string.styling_reset_both_title),
+                    title = stringResource(R.string.styling_reset_background_title),
+                    subtitle = stringResource(R.string.styling_reset_background_target),
+                    onClick = onResetBackground
+                )
+                ResetOptionRow(
+                    title = stringResource(R.string.styling_reset_all_title),
                     onClick = onResetAll
                 )
             }

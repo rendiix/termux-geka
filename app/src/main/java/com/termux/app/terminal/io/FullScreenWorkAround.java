@@ -22,9 +22,8 @@ import java.lang.ref.WeakReference;
 public class FullScreenWorkAround {
     private final WeakReference<TermuxActivity> mActivityRef;
     private final View mChildOfContent;
-    private int mUsableHeightPrevious;
     private final Rect mVisibleRect = new Rect();
-    private final ViewGroup.LayoutParams mViewGroupLayoutParams;
+    private final int[] mContainerLocation = new int[2];
     private final ViewTreeObserver.OnGlobalLayoutListener mLayoutListener = this::possiblyResizeChildOfContent;
 
     public static void apply(TermuxActivity activity) {
@@ -38,10 +37,41 @@ public class FullScreenWorkAround {
         new FullScreenWorkAround(activity, child);
     }
 
+    /**
+     * Computes the target height for {@code mChildOfContent} on API < 30 fullscreen devices without
+     * letting top notch/status-bar insets pollute IME occlusion detection, without adding nav bar
+     * height (which pushes Extra Keys row 2 behind the keyboard), and without double-shrinking
+     * when {@code childPaddingBottom} or {@code childBottomMargin} already reserves IME space.
+     */
+    public static int computeTargetChildHeight(int containerTopOnScreen,
+                                               int containerHeight,
+                                               int rootHeight,
+                                               int visibleFrameBottom,
+                                               int childPaddingBottom,
+                                               int childBottomMargin) {
+        if (containerHeight <= 0 || rootHeight <= 0 || visibleFrameBottom <= 0) {
+            return ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+        int containerBottomOnScreen = containerTopOnScreen + containerHeight;
+        int bottomOcclusion = containerBottomOnScreen - visibleFrameBottom;
+        if (bottomOcclusion <= (rootHeight / 4)) {
+            return ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+        int alreadyReservedBottom = Math.max(0, childPaddingBottom) + Math.max(0, childBottomMargin);
+        int remainingOcclusion = bottomOcclusion - alreadyReservedBottom;
+        if (remainingOcclusion <= 0) {
+            return ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+        int targetHeight = containerHeight - remainingOcclusion;
+        if (targetHeight <= 0 || targetHeight >= containerHeight) {
+            return ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+        return targetHeight;
+    }
+
     private FullScreenWorkAround(TermuxActivity activity, View childOfContent) {
         mActivityRef = new WeakReference<>(activity);
         mChildOfContent = childOfContent;
-        mViewGroupLayoutParams = mChildOfContent.getLayoutParams();
         mChildOfContent.getViewTreeObserver().addOnGlobalLayoutListener(mLayoutListener);
         mChildOfContent.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -65,39 +95,52 @@ public class FullScreenWorkAround {
         });
     }
 
-    private void possiblyResizeChildOfContent() {
+    void possiblyResizeChildOfContent() {
         TermuxActivity activity = mActivityRef.get();
         if (activity == null || !activity.isVisible()) return;
-        if (!mChildOfContent.isAttachedToWindow() || mViewGroupLayoutParams == null) return;
+        ViewGroup.LayoutParams layoutParams = mChildOfContent.getLayoutParams();
+        if (!mChildOfContent.isAttachedToWindow() || layoutParams == null) return;
+        boolean inMultiWindow = activity.isInMultiWindowMode();
+        if (inMultiWindow || activity.getProperties() == null
+            || !activity.getProperties().isUsingFullScreen()
+            || !activity.getProperties().isUsingFullScreenWorkAround()) {
+            if (layoutParams.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                mChildOfContent.requestLayout();
+            }
+            return;
+        }
         View rootView = mChildOfContent.getRootView();
         if (rootView == null) return;
-        int usableHeightNow = computeUsableHeight();
-        if (usableHeightNow != mUsableHeightPrevious) {
-            int usableHeightSansKeyboard = rootView.getHeight();
-            int heightDifference = usableHeightSansKeyboard - usableHeightNow;
-            if (heightDifference > (usableHeightSansKeyboard / 4)) {
-                // keyboard probably just became visible
+        int rootHeight = rootView.getHeight();
+        if (rootHeight <= 0) return;
 
-                // ensures that usable layout space does not extend behind the
-                // soft keyboard, causing the extra keys to not be visible
-                mViewGroupLayoutParams.height = (usableHeightSansKeyboard - heightDifference) + getNavBarHeight();
-            } else {
-                // keyboard probably just became hidden
-                mViewGroupLayoutParams.height = usableHeightSansKeyboard;
-            }
-            mChildOfContent.requestLayout();
-            mUsableHeightPrevious = usableHeightNow;
-        }
-    }
-
-    private int getNavBarHeight() {
-        TermuxActivity activity = mActivityRef.get();
-        return activity != null ? activity.getNavBarHeight() : 0;
-    }
-
-    private int computeUsableHeight() {
         mChildOfContent.getWindowVisibleDisplayFrame(mVisibleRect);
-        return (mVisibleRect.bottom - mVisibleRect.top);
+
+        // Measure against the constant parent container (android.R.id.content) so shrinking
+        // mChildOfContent does not feed back into containerHeight on subsequent layout passes.
+        View containerView = (mChildOfContent.getParent() instanceof View)
+            ? (View) mChildOfContent.getParent()
+            : rootView;
+        int containerHeight = containerView.getHeight() > 0 ? containerView.getHeight() : rootHeight;
+        containerView.getLocationOnScreen(mContainerLocation);
+
+        int childBottomMargin = (layoutParams instanceof ViewGroup.MarginLayoutParams)
+            ? ((ViewGroup.MarginLayoutParams) layoutParams).bottomMargin
+            : 0;
+
+        int targetHeight = computeTargetChildHeight(
+            mContainerLocation[1],
+            containerHeight,
+            rootHeight,
+            mVisibleRect.bottom,
+            mChildOfContent.getPaddingBottom(),
+            childBottomMargin
+        );
+        if (layoutParams.height != targetHeight) {
+            layoutParams.height = targetHeight;
+            mChildOfContent.requestLayout();
+        }
     }
 
 }

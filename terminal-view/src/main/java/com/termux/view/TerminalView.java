@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -98,6 +99,7 @@ public final class TerminalView extends View {
     private final Paint mProgressBarPaint = new Paint();
     private float mLineSpacingMultiplier = 1.0f;
     private boolean mFontLigaturesEnabled = true;
+    private int mBackgroundAlpha = 255;
 
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
@@ -954,6 +956,7 @@ public final class TerminalView extends View {
                 mFontLigaturesEnabled);
             mRenderer.transferGraphicsFrom(oldRenderer);
         }
+        mRenderer.setBackgroundAlpha(mBackgroundAlpha);
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
         removeCallbacks(mDeferredResizeRunnable);
         // Resize grid synchronously with the new renderer so glyphs and columns stay aligned on every frame.
@@ -982,9 +985,34 @@ public final class TerminalView extends View {
         }
         mRenderer = new TerminalRenderer(textSize, regular, bold, italic, boldItalic, thin,
             mLineSpacingMultiplier, mFontLigaturesEnabled);
+        mRenderer.setBackgroundAlpha(mBackgroundAlpha);
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
         updateSize();
         invalidate();
+    }
+
+    public void setBackgroundOpacityPercent(int opacityPercent) {
+        int clamped = Math.max(0, Math.min(100, opacityPercent));
+        setBackgroundAlpha(Math.round(clamped * 255f / 100f));
+    }
+
+    public void setBackgroundAlpha(int alpha) {
+        int clamped = Math.max(0, Math.min(255, alpha));
+        boolean changed = (mBackgroundAlpha != clamped);
+        mBackgroundAlpha = clamped;
+        if (mRenderer != null) {
+            if (mRenderer.getBackgroundAlpha() != clamped) {
+                changed = true;
+            }
+            mRenderer.setBackgroundAlpha(clamped);
+        }
+        if (changed) {
+            invalidate();
+        }
+    }
+
+    public int getBackgroundAlpha() {
+        return mBackgroundAlpha;
     }
 
     public void setTypographyOptions(float lineSpacingMultiplier, boolean fontLigaturesEnabled) {
@@ -1014,7 +1042,7 @@ public final class TerminalView extends View {
 
     @Override
     public boolean isOpaque() {
-        return true;
+        return mBackgroundAlpha >= 255;
     }
 
     /**
@@ -2131,7 +2159,11 @@ public final class TerminalView extends View {
     protected void onDraw(Canvas canvas) {
         if (mEmulator == null) {
             stopTextBlinker();
-            canvas.drawColor(0XFF000000);
+            if (mBackgroundAlpha >= 255) {
+                canvas.drawColor(0XFF000000);
+            } else if (mBackgroundAlpha > 0) {
+                canvas.drawColor(mBackgroundAlpha << 24, PorterDuff.Mode.SRC_OVER);
+            }
         } else {
             int[] sel = mDefaultSelectors;
             boolean blockSelection = false;
@@ -2154,7 +2186,11 @@ public final class TerminalView extends View {
                     mRenderer.renderCursor(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
                 }
             } else {
-                canvas.drawColor(0XFF000000);
+                if (mBackgroundAlpha >= 255) {
+                    canvas.drawColor(0XFF000000);
+                } else if (mBackgroundAlpha > 0) {
+                    canvas.drawColor(mBackgroundAlpha << 24, PorterDuff.Mode.SRC_OVER);
+                }
             }
 
             renderTextSelection();

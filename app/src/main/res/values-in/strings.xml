@@ -476,7 +476,6 @@
     <string name="styling_reset_colors_target">OLED Black</string>
     <string name="styling_reset_font_title">Setel Ulang Font Terminal</string>
     <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
-    <string name="styling_reset_both_title">Setel Ulang Warna &amp; Font</string>
     <string name="styling_error_apply_color">Gagal menerapkan tema warna: %1$s</string>
     <string name="styling_error_apply_font">Gagal menerapkan font: %1$s</string>
     <string name="styling_error_load">Gagal memuat tema dan font: %1$s</string>
@@ -487,6 +486,39 @@
     <string name="styling_import_font_cd">Impor font (.ttf / .otf)</string>
     <string name="styling_import_color_success">Skema warna khusus berhasil diimpor</string>
     <string name="styling_import_font_success">Font khusus berhasil diimpor</string>
+    <string name="styling_tab_background">Latar</string>
+    <string name="styling_import_color_action">Impor Tema Warna (.properties)</string>
+    <string name="styling_import_font_action">Impor Font Khusus (.ttf / .otf)</string>
+    <string name="styling_bg_opacity_title">Opasitas Latar Belakang</string>
+    <string name="styling_bg_opacity_value">%1$d%%</string>
+    <string name="styling_bg_opacity_hint_no_image">Pilih gambar potret atau lanskap di bawah agar opasitas terlihat</string>
+    <string name="styling_bg_picture_section">Gambar Latar Belakang</string>
+    <string name="styling_bg_picture_scope_note">Diterapkan penuh pada kanvas terminal (tidak berulang per panel)</string>
+    <string name="styling_bg_portrait_title">Gambar Potret</string>
+    <string name="styling_bg_landscape_title">Gambar Lanskap</string>
+    <string name="styling_bg_status_custom">Gambar khusus aktif</string>
+    <string name="styling_bg_status_not_set">Belum diatur</string>
+    <string name="styling_bg_status_fallback_portrait">Belum diatur (pakai gambar potret)</string>
+    <string name="styling_bg_status_fallback_landscape">Belum diatur (pakai gambar lanskap)</string>
+    <string name="styling_bg_pick">Pilih</string>
+    <string name="styling_bg_change">Ganti</string>
+    <string name="styling_bg_remove">Hapus</string>
+    <string name="styling_bg_preview_portrait">Potret</string>
+    <string name="styling_bg_preview_landscape">Lanskap</string>
+    <string name="styling_bg_import_portrait_success">Gambar latar potret disimpan</string>
+    <string name="styling_bg_import_landscape_success">Gambar latar lanskap disimpan</string>
+    <string name="styling_bg_removed_portrait">Gambar latar potret dihapus</string>
+    <string name="styling_bg_removed_landscape">Gambar latar lanskap dihapus</string>
+    <string name="styling_error_apply_background">Gagal menyimpan gambar latar: %1$s</string>
+    <string name="styling_reset_background_title">Setel Ulang Latar &amp; Opasitas</string>
+    <string name="styling_reset_background_target" formatted="false">Hapus gambar &amp; opasitas 100%</string>
+    <string name="styling_reset_all_title">Setel Ulang Semua Tampilan</string>
+    <string name="settings_section_theme_background">Tema, Font &amp; Latar Belakang</string>
+    <string name="settings_background_title">Gambar Latar &amp; Opasitas</string>
+    <string name="settings_background_summary_none">Opasitas %1$d%% • Tanpa gambar</string>
+    <string name="settings_background_summary_portrait">Opasitas %1$d%% • Potret</string>
+    <string name="settings_background_summary_landscape">Opasitas %1$d%% • Lanskap</string>
+    <string name="settings_background_summary_both">Opasitas %1$d%% • Potret &amp; Lanskap</string>
 
     <!-- Extra Keys Editor -->
     <string name="extra_keys_settings_title">Editor Extra Keys</string>

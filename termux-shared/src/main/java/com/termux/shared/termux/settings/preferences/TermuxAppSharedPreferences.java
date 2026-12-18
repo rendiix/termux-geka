@@ -659,4 +659,30 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setInt(mSharedPreferences, TERMUX_APP.KEY_TERMINAL_LINE_SPACING, DataUtils.clamp(value, 100, 150), false);
     }
 
+    public int getTerminalBackgroundOpacityPercent() {
+        int val = SharedPreferenceUtils.getInt(
+            mSharedPreferences,
+            TERMUX_APP.KEY_TERMINAL_BACKGROUND_OPACITY,
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY
+        );
+        return DataUtils.clamp(
+            val,
+            TERMUX_APP.MIN_TERMINAL_BACKGROUND_OPACITY,
+            TERMUX_APP.MAX_TERMINAL_BACKGROUND_OPACITY
+        );
+    }
+
+    public void setTerminalBackgroundOpacityPercent(int value) {
+        SharedPreferenceUtils.setInt(
+            mSharedPreferences,
+            TERMUX_APP.KEY_TERMINAL_BACKGROUND_OPACITY,
+            DataUtils.clamp(
+                value,
+                TERMUX_APP.MIN_TERMINAL_BACKGROUND_OPACITY,
+                TERMUX_APP.MAX_TERMINAL_BACKGROUND_OPACITY
+            ),
+            false
+        );
+    }
+
 }

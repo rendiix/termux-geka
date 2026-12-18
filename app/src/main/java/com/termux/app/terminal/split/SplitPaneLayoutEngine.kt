@@ -276,23 +276,23 @@ object SplitPaneLayoutEngine {
             }
 
             if (handles.size > desiredCount) {
-                val trimmed = ArrayList<String>(desiredCount)
+                val keepSet = LinkedHashSet<String>(desiredCount)
                 val priority = listOfNotNull(
                     if (!focusTarget) previousActiveHandle else null,
                     targetHandle,
                     handles.firstOrNull()
                 ).distinct()
                 for (h in priority) {
-                    if (h in handles && h !in trimmed && trimmed.size < desiredCount) {
-                        trimmed.add(h)
+                    if (h in handles && keepSet.size < desiredCount) {
+                        keepSet.add(h)
                     }
                 }
                 for (h in handles) {
-                    if (h !in trimmed && trimmed.size < desiredCount) {
-                        trimmed.add(h)
+                    if (keepSet.size < desiredCount) {
+                        keepSet.add(h)
                     }
                 }
-                finalHandles = trimmed
+                finalHandles = handles.filter { it in keepSet }
             } else {
                 finalHandles = handles.toList()
             }
@@ -312,10 +312,13 @@ object SplitPaneLayoutEngine {
             previousActiveHandle?.let { finalHandles.indexOf(it) }?.takeIf { it >= 0 } ?: 0
         }
 
+        val keepRatios = effectivePreset == currentState.preset
         return SplitPaneState(
             preset = effectivePreset,
             paneSessionHandles = finalHandles,
-            activeSlotIndex = activeSlot
+            activeSlotIndex = activeSlot,
+            primaryRatio = if (keepRatios) currentState.primaryRatio else Float.NaN,
+            secondaryRatio = if (keepRatios) currentState.secondaryRatio else Float.NaN
         )
     }
 
@@ -328,6 +331,9 @@ object SplitPaneLayoutEngine {
         if (handlesToRemove.isEmpty()) return state
         val previousActiveHandle = state.activeSessionHandle
         val remaining = state.paneSessionHandles.filter { it.isNotEmpty() && it !in handlesToRemove }
+        if (remaining.size == state.paneSessionHandles.size) {
+            return state
+        }
         if (remaining.isEmpty()) {
             val safeFallback = fallbackHandle?.takeIf { it.isNotEmpty() && it !in handlesToRemove }
             return SplitPaneState(
@@ -386,14 +392,15 @@ object SplitPaneLayoutEngine {
             validHandles.size == candidate.preset.slotCount -> candidate.preset
             else -> SplitLayoutPreset.downgradeForPaneCount(validHandles.size, candidate.preset)
         }
+        val boundedHandles = validHandles.take(effectivePreset.slotCount)
         val activeIndex = candidate.activeSessionHandle
-            ?.let { validHandles.indexOf(it) }
+            ?.let { boundedHandles.indexOf(it) }
             ?.takeIf { it >= 0 }
-            ?: candidate.activeSlotIndex.coerceIn(0, validHandles.lastIndex)
+            ?: candidate.activeSlotIndex.coerceIn(0, boundedHandles.lastIndex)
         val keepRatios = effectivePreset == candidate.preset
         return SplitPaneState(
             preset = effectivePreset,
-            paneSessionHandles = validHandles,
+            paneSessionHandles = boundedHandles,
             activeSlotIndex = activeIndex,
             primaryRatio = if (keepRatios) candidate.primaryRatio else Float.NaN,
             secondaryRatio = if (keepRatios) candidate.secondaryRatio else Float.NaN
@@ -442,6 +449,7 @@ object SplitPaneLayoutEngine {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
+            .take(4)
             .toList()
         if (handles.isEmpty()) return null
         val primary = if (isV2) parseRatio(parts[4]) else Float.NaN

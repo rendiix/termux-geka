@@ -19,6 +19,9 @@ data class TermuxCorePreferencesState(
     val boldAsBright: Boolean = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BOLD_AS_BRIGHT,
     val fontLigatures: Boolean = TERMUX_APP.DEFAULT_VALUE_TERMINAL_FONT_LIGATURES,
     val lineSpacingPercent: Int = TERMUX_APP.DEFAULT_VALUE_TERMINAL_LINE_SPACING,
+    val backgroundOpacityPercent: Int = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY,
+    val hasPortraitBackground: Boolean = false,
+    val hasLandscapeBackground: Boolean = false,
     val properties: TermuxRuntimePropertiesState = TermuxRuntimePropertiesState()
 )
 
@@ -124,6 +127,7 @@ data class TermuxSplitPaneSettingsCallbacks(
 data class TermuxSettingsNavigationCallbacks(
     val onNavigateBack: () -> Unit = {},
     val onOpenStyling: () -> Unit = {},
+    val onOpenBackgroundStyling: () -> Unit = {},
     val onOpenExtraKeysEditor: () -> Unit = {},
     val onBackupConfig: () -> Unit = {},
     val onRestoreConfig: () -> Unit = {},

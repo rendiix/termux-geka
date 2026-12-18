@@ -70,6 +70,7 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         fun readTranscriptTail(handle: String, lines: Int, joined: Boolean): String? =
             readTranscript(handle, lines, joined)
         fun getSnapshotVersion(handle: String): Long = 0L
+        fun isSessionRunning(handle: String): Boolean = true
         fun applySplitOptions(
             preset: SplitLayoutPreset?,
             autoSplit: Boolean,
@@ -413,8 +414,8 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                 .append(s.index).append('\t')
                 .append(s.pid).append('\t')
                 .append(status).append('\t')
-                .append(s.name.ifEmpty { "-" }).append('\t')
-                .append(s.title.ifEmpty { "-" }).append('\t')
+                .append(sanitizeTsvCell(s.name).ifEmpty { "-" }).append('\t')
+                .append(sanitizeTsvCell(s.title).ifEmpty { "-" }).append('\t')
                 .append(s.handle).append('\n')
         }
         PaneIpcHttpCodec.writeResponse(output, 200, "text/plain; charset=utf-8", sb.toString())
@@ -430,11 +431,11 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
 
         val ctrlParam = query["ctrl"]?.trim()?.lowercase(Locale.ROOT)
         val payload = if (!ctrlParam.isNullOrEmpty()) {
-            val ch = ctrlParam[0]
-            if (ch !in 'a'..'z') {
+            if (ctrlParam.length != 1 || ctrlParam[0] !in 'a'..'z') {
                 PaneIpcHttpCodec.writeResponse(output, 400, "text/plain; charset=utf-8", "Invalid ctrl key: $ctrlParam\n")
                 return
             }
+            val ch = ctrlParam[0]
             ((ch.code - 'a'.code) + 1).toChar().toString()
         } else {
             val appendEnter = query["enter"] != "0"
@@ -758,8 +759,9 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
         var lastSnapVersion = -1L
 
         while (running.get() && System.nanoTime() < deadlineNs) {
+            val sessionStillRunning = bridge.isSessionRunning(target.handle)
             val snapVer = bridge.getSnapshotVersion(target.handle)
-            if (snapVer != 0L && snapVer == lastSnapVersion) {
+            if (sessionStillRunning && snapVer != 0L && snapVer == lastSnapVersion) {
                 pollDelayMs = (pollDelayMs + 50L).coerceAtMost(250L)
             } else {
                 val text = bridge.readTranscriptTail(target.handle, 2000, true)
@@ -772,11 +774,21 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                 }
                 val textLen = text.length
                 val textHash = text.hashCode()
-                if (textLen != lastTranscriptLen || textHash != lastTranscriptHash) {
+                if (!sessionStillRunning || textLen != lastTranscriptLen || textHash != lastTranscriptHash) {
                     lastTranscriptLen = textLen
                     lastTranscriptHash = textHash
                     pollDelayMs = 50L
-                    val parsed = extractMarkedOutput(text, startMarker, endPrefix, endSuffix)
+                    var parsed = extractMarkedOutput(text, startMarker, endPrefix, endSuffix)
+                    if (parsed != null && parsed.exitCode != null && !text.contains(startMarker)) {
+                        val fullText = bridge.readTranscript(target.handle, 2000, true)
+                        if (fullText != null) {
+                            extractMarkedOutput(fullText, startMarker, endPrefix, endSuffix)?.let { fullParsed ->
+                                if (fullParsed.exitCode != null) {
+                                    parsed = fullParsed
+                                }
+                            }
+                        }
+                    }
                     if (parsed != null) {
                         captured = parsed.output
                         exitCode = parsed.exitCode
@@ -784,6 +796,10 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
                     }
                 } else {
                     pollDelayMs = (pollDelayMs + 50L).coerceAtMost(250L)
+                }
+                if (!sessionStillRunning) {
+                    PaneIpcHttpCodec.writeResponse(output, 409, "text/plain; charset=utf-8", "Target session closed or unavailable\n")
+                    return
                 }
             }
             val remainingMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
@@ -859,11 +875,13 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
 
             PANE_REGEX.matchEntire(target)?.let { match ->
                 val paneNum = match.groupValues[1].toInt()
-                sessions.firstOrNull { it.paneNumber == paneNum }?.let { return it }
+                return sessions.firstOrNull { it.paneNumber == paneNum }
+                    ?: sessions.firstOrNull { it.name.equals(target, ignoreCase = true) }
             }
 
             target.toIntOrNull()?.let { idx ->
-                sessions.firstOrNull { it.index == idx }?.let { return it }
+                return sessions.firstOrNull { it.index == idx }
+                    ?: sessions.firstOrNull { it.name.equals(target, ignoreCase = true) }
             }
 
             sessions.firstOrNull { it.handle == target }?.let { return it }
@@ -872,6 +890,23 @@ class TermuxPaneIpcServer @JvmOverloads constructor(
             return sessions.firstOrNull {
                 it.name.contains(target, ignoreCase = true) || it.title.contains(target, ignoreCase = true)
             }
+        }
+
+        private fun sanitizeTsvCell(raw: String): String {
+            if (raw.isEmpty()) return ""
+            var needsClean = false
+            for (ch in raw) {
+                if (ch == '\t' || ch == '\r' || ch == '\n') {
+                    needsClean = true
+                    break
+                }
+            }
+            if (!needsClean) return raw
+            val sb = StringBuilder(raw.length)
+            for (ch in raw) {
+                sb.append(if (ch == '\t' || ch == '\r' || ch == '\n') ' ' else ch)
+            }
+            return sb.toString().trim()
         }
 
         @JvmStatic

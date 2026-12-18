@@ -54,14 +54,34 @@ class TermuxPaneIpcServerTest {
         var lastFocused: String? = null
         var lastCreateOrEnsureRequest: PaneIpcBridge.CreateOrEnsureRequest? = null
         var simulateRunEcho = false
+        var simulateRunExitMidFlight = false
+        var simulateRunScrolledTail = false
         private var nextHandleSeq = 4
 
         @Synchronized
         override fun listSessions(): List<SessionInfo> = sessions.toList()
 
+        @Synchronized
+        override fun isSessionRunning(handle: String): Boolean =
+            sessions.any { it.handle == handle && it.isRunning }
+
         override fun sendText(handle: String, text: String): Boolean {
             sentPayloads.add(handle to text)
-            if (simulateRunEcho && text.contains("'__TP_S_'")) {
+            if (simulateRunExitMidFlight && text.contains("'__TP_S_'")) {
+                synchronized(this) {
+                    val idx = sessions.indexOfFirst { it.handle == handle }
+                    if (idx >= 0) {
+                        sessions[idx] = sessions[idx].copy(isRunning = false)
+                    }
+                }
+                return true
+            }
+            if (simulateRunScrolledTail && text.contains("'__TP_S_'")) {
+                val id = Regex("'__TP_S_'\\s+'([a-f0-9]+)'").find(text)?.groupValues?.getOrNull(1)
+                if (id != null) {
+                    transcripts[handle] = "__TP_S_${id}__\nfirst-line\nlast-line\n__TP_E_${id}:7__\n"
+                }
+            } else if (simulateRunEcho && text.contains("'__TP_S_'")) {
                 val id = Regex("'__TP_S_'\\s+'([a-f0-9]+)'").find(text)?.groupValues?.getOrNull(1)
                 if (id != null) {
                     val startM = "__TP_S_${id}__"
@@ -74,6 +94,15 @@ class TermuxPaneIpcServerTest {
 
         override fun readTranscript(handle: String, lines: Int, joined: Boolean): String? =
             transcripts[handle]
+
+        override fun readTranscriptTail(handle: String, lines: Int, joined: Boolean): String? {
+            val full = transcripts[handle] ?: return null
+            if (simulateRunScrolledTail && full.contains("__TP_E_")) {
+                // Simulate start marker having scrolled out of the tail window while end marker remains
+                return full.substringAfter("first-line\n")
+            }
+            return full
+        }
 
         override fun applySplitOptions(
             preset: SplitLayoutPreset?,
@@ -776,5 +805,144 @@ class TermuxPaneIpcServerTest {
             assertEquals("youtube ensure CLI failed: $out2", 0, p2.waitFor())
             assertEquals("https://cdn.googlevideo.com/resolved.mp4", fakeBridge.lastCreateOrEnsureRequest?.execCommand)
         }
+    }
+
+    @Test
+    fun targetResolutionCtrlValidationTsvSanitizationAndRunResilience() {
+        // 1. Nonexistent P4 or numeric index 9 must NOT substring-match titles containing "p4" or "9"
+        fakeBridge.sessions[0] = fakeBridge.sessions[0].copy(
+            name = "work\tname\n",
+            title = "~/app4/python9\tdir\r\n"
+        )
+        assertEquals(404, http("POST", "/v1/send?target=P4", body = "oops").first)
+        assertEquals(404, http("POST", "/v1/send?target=9", body = "oops").first)
+
+        // 2. TSV list output must sanitize tabs and newlines so every row keeps 7 columns
+        val (listCode, listBody, _) = http("GET", "/v1/list")
+        assertEquals(200, listCode)
+        val rows = listBody.trimEnd('\n').split('\n')
+        assertEquals(4, rows.size) // header + 3 sessions
+        for (row in rows) {
+            assertEquals("TSV row should have 7 columns: $row", 7, row.split('\t').size)
+        }
+
+        // 3. Multi-character ctrl key must be rejected with 400 (never silently send Ctrl+C)
+        val payloadsBefore = fakeBridge.sentPayloads.size
+        assertEquals(400, http("POST", "/v1/send?target=P2&ctrl=clear").first)
+        assertEquals(400, http("POST", "/v1/send?target=P2&ctrl=cc").first)
+        assertEquals(payloadsBefore, fakeBridge.sentPayloads.size)
+
+        // 4. /v1/run recovers immediately when startMarker scrolled out of tail window
+        fakeBridge.simulateRunScrolledTail = true
+        val (scrollCode, scrollBody, scrollHeaders) = http("POST", "/v1/run?target=P2&timeout=5", body = "big-output")
+        fakeBridge.simulateRunScrolledTail = false
+        assertEquals(200, scrollCode)
+        assertEquals("7", scrollHeaders["x-termux-exit-code"])
+        assertEquals("first-line\nlast-line\n", scrollBody)
+
+        // 5. /v1/run returns 409 immediately if target session exits mid-command (no 5s timeout hang)
+        fakeBridge.simulateRunExitMidFlight = true
+        val t0 = System.nanoTime()
+        val (exitCode, _, _) = http("POST", "/v1/run?target=P2&timeout=5", body = "exit 0")
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+        fakeBridge.simulateRunExitMidFlight = false
+        assertEquals(409, exitCode)
+        assertTrue("Expected immediate 409 on session exit, took ${elapsedMs}ms", elapsedMs < 2000L)
+    }
+
+    @Test
+    fun cliScript_handlesMultiLineYtdlpFailingYtdlpPipedRunLiteralDashAndCustomIfs() {
+        val cliFile = File(prefixDir, "bin/termux-pane")
+        val bashPath = listOf("/data/data/com.termux/files/usr/bin/bash", "/bin/bash", "/usr/bin/bash")
+            .firstOrNull { File(it).canExecute() } ?: return
+        val workDir = File(prefixDir, "work_cli_edge").apply { mkdirs() }
+        val fakeBin = File(prefixDir, "fakebin_edge").apply { mkdirs() }
+
+        // 1. Multi-line yt-dlp output (previously triggered SIGPIPE 141 under pipefail + head -n1)
+        val fakeYtdlp = File(fakeBin, "yt-dlp").apply {
+            writeText(
+                "#!$bashPath\necho 'https://cdn.example.com/video.mp4'\n" +
+                    "for i in \$(seq 1 200); do echo \"https://cdn.example.com/audio-\$i.m4a\"; done\n",
+                StandardCharsets.UTF_8
+            )
+            setExecutable(true)
+        }
+        assertTrue(fakeYtdlp.canExecute())
+        val p1 = ProcessBuilder(
+            bashPath, cliFile.absolutePath,
+            "ensure", "--name", "yt-multi", "--url", "https://youtu.be/multiLine"
+        ).apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            environment()["PATH"] = "${fakeBin.absolutePath}:${System.getenv("PATH") ?: ""}"
+            redirectErrorStream(true)
+        }.start()
+        val out1 = p1.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("multi-line yt-dlp CLI failed: $out1", 0, p1.waitFor())
+        assertEquals("https://cdn.example.com/video.mp4", fakeBridge.lastCreateOrEnsureRequest?.execCommand)
+
+        // 2. Failing yt-dlp (exit 1) must fall back to original URL instead of aborting under set -e
+        fakeYtdlp.writeText("#!$bashPath\nexit 1\n", StandardCharsets.UTF_8)
+        val p2 = ProcessBuilder(
+            bashPath, cliFile.absolutePath,
+            "ensure", "--name", "yt-fail", "--url", "https://youtu.be/fallbackUrl"
+        ).apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            environment()["PATH"] = "${fakeBin.absolutePath}:${System.getenv("PATH") ?: ""}"
+            redirectErrorStream(true)
+        }.start()
+        val out2 = p2.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("failing yt-dlp CLI failed: $out2", 0, p2.waitFor())
+        assertEquals("https://youtu.be/fallbackUrl", fakeBridge.lastCreateOrEnsureRequest?.execCommand)
+
+        // 3. `echo cmd | termux-pane run P2` works without requiring `-` argument
+        fakeBridge.simulateRunEcho = true
+        val p3 = ProcessBuilder(bashPath, cliFile.absolutePath, "run", "P2").apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            redirectErrorStream(true)
+        }.start()
+        p3.outputStream.use { it.write("echo from-stdin\n".toByteArray(StandardCharsets.UTF_8)) }
+        val out3 = p3.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("piped run CLI failed: $out3", 0, p3.waitFor())
+        assertTrue(out3.contains("hello from pane 2"))
+        fakeBridge.simulateRunEcho = false
+
+        // 4. `send P2 -- -` sends literal "-" (not stdin) and custom IFS does not break "$*"
+        val p4 = ProcessBuilder(bashPath, cliFile.absolutePath, "send", "P2", "--", "-", "arg2").apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            environment()["IFS"] = ":"
+            redirectErrorStream(true)
+        }.start()
+        val out4 = p4.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("send -- literal dash failed: $out4", 0, p4.waitFor())
+        assertEquals("h2" to "- arg2\r", fakeBridge.sentPayloads.last())
+
+        // 5. `write P2 -- -` writes literal "-" instead of reading stdin
+        val p5 = ProcessBuilder(bashPath, cliFile.absolutePath, "write", "P2", "--", "-").apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            redirectErrorStream(true)
+        }.start()
+        val out5 = p5.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("write -- literal dash failed: $out5", 0, p5.waitFor())
+        assertEquals("-", fakeBridge.directWrites["h2"]?.last()?.first)
+
+        // 6. Multibyte UTF-8 (emoji, accents, CJK) in --name/--title/--url must round-trip cleanly
+        val p6 = ProcessBuilder(
+            bashPath, cliFile.absolutePath,
+            "ensure", "--name", "🔥 Logs", "--title", "café 日本語", "--url", "vidéo 1.mp4"
+        ).apply {
+            directory(workDir)
+            environment()["PREFIX"] = prefixDir.absolutePath
+            redirectErrorStream(true)
+        }.start()
+        val out6 = p6.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+        assertEquals("UTF-8 urlencode CLI failed: $out6", 0, p6.waitFor())
+        assertEquals("🔥 Logs", fakeBridge.lastCreateOrEnsureRequest?.name)
+        assertEquals("café 日本語", fakeBridge.lastCreateOrEnsureRequest?.title)
+        assertEquals("${workDir.canonicalPath}/vidéo 1.mp4", fakeBridge.lastCreateOrEnsureRequest?.execCommand)
     }
 }

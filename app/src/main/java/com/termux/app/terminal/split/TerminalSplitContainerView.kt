@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.isVisible
 import com.termux.R
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.terminal.TerminalSession
@@ -80,10 +81,13 @@ class TerminalSplitContainerView @JvmOverloads constructor(
     private var paletteFgColor: Int = Color.WHITE
     private var paletteAccentColor: Int = Color.CYAN
     private var hasAppliedPalette: Boolean = false
+    private var backgroundAlpha: Int = 255
     private var isZoomedSingle: Boolean = false
     private var unzoomPill: TextView? = null
     private val unzoomPillDrawable = GradientDrawable()
     private var singleMediaPaneView: MediaPaneView? = null
+    private var singleMediaSessionHandle: String? = null
+    private val savedMediaStates = LinkedHashMap<String, MediaPaneView.PlaybackState>()
     private var isMediaLifecyclePaused: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -208,10 +212,16 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 targetPill.visibility = View.VISIBLE
                 applyUnzoomPillPalette()
             } else {
-                pill?.visibility = View.GONE
+                pill?.let {
+                    it.visibility = View.GONE
+                    (it.parent as? ViewGroup)?.removeView(it)
+                }
             }
         } else {
-            pill?.visibility = View.GONE
+            pill?.let {
+                it.visibility = View.GONE
+                (it.parent as? ViewGroup)?.removeView(it)
+            }
         }
     }
 
@@ -285,6 +295,20 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         applyPaletteToPanes()
     }
 
+    fun setBackgroundAlpha(alpha: Int) {
+        val clamped = alpha.coerceIn(0, 255)
+        val changed = (backgroundAlpha != clamped)
+        backgroundAlpha = clamped
+        for (view in viewPool) {
+            view.setBackgroundAlpha(clamped)
+        }
+        if (changed) {
+            applyPaletteToPanes()
+        }
+    }
+
+    fun getBackgroundAlpha(): Int = backgroundAlpha
+
     fun applyLayout(
         preset: SplitLayoutPreset,
         sessions: List<TerminalSession>,
@@ -353,6 +377,31 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         return assignedViews
     }
 
+    fun clearMediaPlaybackState(sessionHandle: String?) {
+        if (!sessionHandle.isNullOrEmpty()) {
+            savedMediaStates.remove(sessionHandle)
+        }
+    }
+
+    private fun saveMediaState(handle: String?, state: MediaPaneView.PlaybackState?) {
+        if (handle.isNullOrEmpty() || state == null) return
+        savedMediaStates.remove(handle)
+        savedMediaStates[handle] = state
+        while (savedMediaStates.size > 16) {
+            val oldestKey = savedMediaStates.keys.firstOrNull() ?: break
+            savedMediaStates.remove(oldestKey)
+        }
+    }
+
+    private fun consumeSavedMediaState(handle: String?, source: String?): MediaPaneView.PlaybackState? {
+        if (handle.isNullOrEmpty()) return null
+        val normalized = source?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val saved = savedMediaStates[handle] ?: return null
+        if (saved.source != normalized) return null
+        savedMediaStates.remove(handle)
+        return saved
+    }
+
     fun syncMediaPanes(sessions: List<TerminalSession>) {
         if (currentPreset == SplitLayoutPreset.SINGLE || paneHosts.isEmpty()) {
             for (host in hostPool.values) {
@@ -361,11 +410,22 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             val singleSession = sessions.firstOrNull()
             val singleView = activeSlotViews.firstOrNull() ?: primaryTerminalView
             if (singleSession != null && singleSession.isMediaMode) {
-                val mp = singleMediaPaneView ?: MediaPaneView(context).also {
+                val previousHandle = singleMediaSessionHandle
+                val existingMp = singleMediaPaneView
+                if (existingMp != null && previousHandle != null && previousHandle != singleSession.mHandle) {
+                    saveMediaState(previousHandle, existingMp.capturePlaybackState())
+                    existingMp.release()
+                }
+                val mp = existingMp ?: MediaPaneView(context).also {
                     if (isMediaLifecyclePaused) {
                         it.pauseForLifecycle()
                     }
                     singleMediaPaneView = it
+                }
+                singleMediaSessionHandle = singleSession.mHandle
+                val savedState = consumeSavedMediaState(singleSession.mHandle, singleSession.mediaSource)
+                if (savedState != null) {
+                    mp.restorePlaybackState(savedState)
                 }
                 if (mp.parent !== this) {
                     (mp.parent as? ViewGroup)?.removeView(mp)
@@ -381,31 +441,45 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 mp.bindSource(singleSession.mediaSource)
             } else {
                 singleMediaPaneView?.let { mp ->
+                    saveMediaState(singleMediaSessionHandle, mp.capturePlaybackState())
                     mp.release()
                     (mp.parent as? ViewGroup)?.removeView(mp)
                 }
                 singleMediaPaneView = null
+                singleMediaSessionHandle = null
                 singleView?.visibility = View.VISIBLE
             }
             return
         }
 
         singleMediaPaneView?.let { mp ->
+            saveMediaState(singleMediaSessionHandle, mp.capturePlaybackState())
             mp.release()
             (mp.parent as? ViewGroup)?.removeView(mp)
         }
         singleMediaPaneView = null
+        singleMediaSessionHandle = null
 
-        val activeHosts = IdentityHashMap<PaneHostView, Boolean>(paneHosts.size)
+        val assignedMediaByHost = IdentityHashMap<PaneHostView, TerminalSession?>(paneHosts.size)
         for (i in paneHosts.indices) {
             val host = paneHosts[i]
-            activeHosts[host] = true
             val session = sessions.getOrNull(i)
-            host.bindMediaSession(if (session != null && session.isMediaMode) session else null)
+            assignedMediaByHost[host] = if (session != null && session.isMediaMode) session else null
         }
+        // Pass 1: capture & release any host whose media session is removed or reassigned so
+        // PlaybackState is saved before another slot consumes it (e.g., pane swap or slot shift).
         for (host in hostPool.values) {
-            if (!activeHosts.containsKey(host)) {
+            val targetMedia = assignedMediaByHost[host]
+            if (targetMedia == null || !host.isBoundToMediaHandle(targetMedia.mHandle)) {
                 host.bindMediaSession(null)
+            }
+        }
+        // Pass 2: bind each visible media pane host after all captures are complete.
+        for (i in paneHosts.indices) {
+            val host = paneHosts[i]
+            val targetMedia = assignedMediaByHost[host]
+            if (targetMedia != null) {
+                host.bindMediaSession(targetMedia)
             }
         }
     }
@@ -432,9 +506,11 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             (mp.parent as? ViewGroup)?.removeView(mp)
         }
         singleMediaPaneView = null
+        singleMediaSessionHandle = null
         for (host in hostPool.values) {
             host.bindMediaSession(null)
         }
+        savedMediaStates.clear()
     }
 
     fun setActiveSlot(slotIndex: Int, titles: List<String> = lastTitles) {
@@ -534,6 +610,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             view.defaultFocusHighlightEnabled = false
         }
         view.isVerticalScrollBarEnabled = true
+        view.setBackgroundAlpha(backgroundAlpha)
         return view
     }
 
@@ -569,6 +646,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         detachAllPooledViews()
 
         if (preset == SplitLayoutPreset.SINGLE || views.size <= 1) {
+            splitGridLayout?.resetToSingle()
             val singleView = views.firstOrNull() ?: primaryTerminalView ?: return
             (singleView.parent as? ViewGroup)?.removeView(singleView)
             addView(
@@ -643,6 +721,11 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         private var dragMoved: Boolean = false
         private var lastDividerTapIdx: Int = -1
         private var lastDividerTapUptimeMs: Long = 0L
+        private var lastDividerTapX: Float = 0f
+        private var lastDividerTapY: Float = 0f
+        private val doubleTapSlopSq: Float = ViewConfiguration.get(context).scaledDoubleTapSlop.let {
+            it.toFloat() * it.toFloat()
+        }
         private val dividerHitRadiusPx = (14f * density).toInt()
         private val dividers = Array(3) {
             View(context).apply {
@@ -683,6 +766,23 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
         }
 
+        private fun resetDividerTapHistory() {
+            lastDividerTapIdx = -1
+            lastDividerTapUptimeMs = 0L
+            lastDividerTapX = 0f
+            lastDividerTapY = 0f
+        }
+
+        fun resetToSingle() {
+            removeAllViews()
+            gridPreset = SplitLayoutPreset.SINGLE
+            paneCount = 0
+            dividerCount = 0
+            pendingDividerIdx = -1
+            draggingDividerIdx = -1
+            resetDividerTapHistory()
+        }
+
         fun configure(preset: SplitLayoutPreset, hosts: List<PaneHostView>) {
             val presetChanged = (preset != gridPreset)
             removeAllViews()
@@ -692,6 +792,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
             pendingDividerIdx = -1
             draggingDividerIdx = -1
+            resetDividerTapHistory()
             paneCount = hosts.size
             for (i in 0 until paneCount) {
                 addView(hosts[i])
@@ -724,27 +825,41 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         }
 
         fun applyRatios(primary: Float, secondary: Float) {
-            var updated = false
+            var nextPrimary = primaryRatio
+            var nextSecondary = secondaryRatio
             if (primary.isFinite()) {
-                val clamped = primary.coerceIn(0.18f, 0.82f)
-                if (clamped != primaryRatio) {
-                    primaryRatio = clamped
-                    updated = true
-                }
+                nextPrimary = primary.coerceIn(0.18f, 0.82f)
             }
             if (secondary.isFinite()) {
-                val clamped = secondary.coerceIn(0.18f, 0.82f)
-                if (clamped != secondaryRatio) {
-                    secondaryRatio = clamped
-                    updated = true
-                }
+                nextSecondary = secondary.coerceIn(0.18f, 0.82f)
             }
-            if (updated) {
+            if (gridPreset == SplitLayoutPreset.SPLIT_3_ROWS || gridPreset == SplitLayoutPreset.SPLIT_3_COLS) {
+                nextPrimary = nextPrimary.coerceIn(0.18f, 0.64f)
+                nextSecondary = nextSecondary.coerceIn((nextPrimary + 0.18f).coerceAtMost(0.82f), 0.82f)
+            }
+            if (nextPrimary != primaryRatio || nextSecondary != secondaryRatio) {
+                primaryRatio = nextPrimary
+                secondaryRatio = nextSecondary
                 requestLayout()
             }
         }
 
+        private fun isPointOnInteractivePaneControl(x: Float, y: Float): Boolean {
+            val xi = x.toInt()
+            val yi = y.toInt()
+            for (i in 0 until paneCount) {
+                val host = getChildAt(i) as? PaneHostView ?: continue
+                if (xi >= host.left && xi < host.right && yi >= host.top && yi < host.bottom) {
+                    return host.isTouchOnInteractiveControl(x - host.left, y - host.top)
+                }
+            }
+            return false
+        }
+
         private fun findDividerAt(x: Float, y: Float): Int {
+            if (isPointOnInteractivePaneControl(x, y)) {
+                return -1
+            }
             val xi = x.toInt()
             val yi = y.toInt()
             var bestIdx = -1
@@ -768,71 +883,180 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             return bestIdx
         }
 
+        private fun isDividerDragThresholdMet(divIdx: Int, dx: Float, dy: Float): Boolean {
+            if (divIdx !in 0 until dividerCount) return false
+            val r = divRects[divIdx]
+            return if (r.width() >= r.height()) {
+                dy > touchSlop && dy >= dx
+            } else {
+                dx > touchSlop && dx >= dy
+            }
+        }
+
+        private fun isParallelScrollThresholdMet(divIdx: Int, dx: Float, dy: Float): Boolean {
+            if (divIdx !in 0 until dividerCount) return false
+            val r = divRects[divIdx]
+            return if (r.width() >= r.height()) {
+                dx > touchSlop && dx > dy
+            } else {
+                dy > touchSlop && dy > dx
+            }
+        }
+
+        private fun handleDividerTapUp(divIdx: Int, eventTime: Long, x: Float, y: Float) {
+            val deltaMs = eventTime - lastDividerTapUptimeMs
+            val dx = x - lastDividerTapX
+            val dy = y - lastDividerTapY
+            if (lastDividerTapIdx == divIdx
+                && deltaMs in 0L..320L
+                && (dx * dx + dy * dy) <= doubleTapSlopSq
+            ) {
+                resetRatiosForPreset(gridPreset)
+                resetDividerTapHistory()
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                requestLayout()
+                dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
+            } else {
+                lastDividerTapIdx = divIdx
+                lastDividerTapUptimeMs = eventTime
+                lastDividerTapX = x
+                lastDividerTapY = y
+            }
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pendingDividerIdx = findDividerAt(ev.x, ev.y)
+                    if (pendingDividerIdx < 0) {
+                        resetDividerTapHistory()
+                    }
                     dragDownX = ev.x
                     dragDownY = ev.y
                     dragMoved = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    pendingDividerIdx = -1
+                    resetDividerTapHistory()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (pendingDividerIdx >= 0) {
                         val dx = abs(ev.x - dragDownX)
                         val dy = abs(ev.y - dragDownY)
-                        if (dx > touchSlop || dy > touchSlop) {
+                        if (isDividerDragThresholdMet(pendingDividerIdx, dx, dy)) {
                             dragMoved = true
                             draggingDividerIdx = pendingDividerIdx
+                            resetDividerTapHistory()
                             dividers.getOrNull(draggingDividerIdx)?.setBackgroundColor(paletteAccentColor)
                             parent?.requestDisallowInterceptTouchEvent(true)
                             return true
+                        } else if (isParallelScrollThresholdMet(pendingDividerIdx, dx, dy)) {
+                            pendingDividerIdx = -1
+                            resetDividerTapHistory()
                         }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (pendingDividerIdx >= 0 && !dragMoved) {
-                        val now = ev.eventTime
-                        if (lastDividerTapIdx == pendingDividerIdx && (now - lastDividerTapUptimeMs) <= 320L) {
-                            resetRatiosForPreset(gridPreset)
-                            lastDividerTapIdx = -1
-                            lastDividerTapUptimeMs = 0L
-                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            requestLayout()
-                            dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
-                        } else {
-                            lastDividerTapIdx = pendingDividerIdx
-                            lastDividerTapUptimeMs = now
-                        }
+                    if (pendingDividerIdx >= 0 && !dragMoved &&
+                        abs(ev.x - dragDownX) <= touchSlop && abs(ev.y - dragDownY) <= touchSlop
+                    ) {
+                        handleDividerTapUp(pendingDividerIdx, ev.eventTime, ev.x, ev.y)
                     }
                     pendingDividerIdx = -1
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     pendingDividerIdx = -1
+                    resetDividerTapHistory()
                 }
             }
             return super.onInterceptTouchEvent(ev)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            val divIdx = draggingDividerIdx
-            if (divIdx < 0) return super.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    updateRatioFromDrag(divIdx, event.x, event.y)
-                    requestLayout()
-                    return true
+                MotionEvent.ACTION_DOWN -> {
+                    if (pendingDividerIdx < 0) {
+                        pendingDividerIdx = findDividerAt(event.x, event.y)
+                    }
+                    if (pendingDividerIdx >= 0) {
+                        dragDownX = event.x
+                        dragDownY = event.y
+                        dragMoved = false
+                        return true
+                    }
+                    resetDividerTapHistory()
+                    return super.onTouchEvent(event)
                 }
-                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (draggingDividerIdx < 0) {
+                        pendingDividerIdx = -1
+                        resetDividerTapHistory()
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (draggingDividerIdx < 0 && pendingDividerIdx >= 0) {
+                        val dx = abs(event.x - dragDownX)
+                        val dy = abs(event.y - dragDownY)
+                        if (isDividerDragThresholdMet(pendingDividerIdx, dx, dy)) {
+                            dragMoved = true
+                            draggingDividerIdx = pendingDividerIdx
+                            resetDividerTapHistory()
+                            dividers.getOrNull(draggingDividerIdx)?.setBackgroundColor(paletteAccentColor)
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        } else if (isParallelScrollThresholdMet(pendingDividerIdx, dx, dy)) {
+                            pendingDividerIdx = -1
+                            resetDividerTapHistory()
+                        }
+                    }
+                    val divIdx = draggingDividerIdx
+                    if (divIdx >= 0) {
+                        updateRatioFromDrag(divIdx, event.x, event.y)
+                        requestLayout()
+                        return true
+                    }
+                    return pendingDividerIdx >= 0
+                }
+                MotionEvent.ACTION_UP -> {
+                    val divIdx = draggingDividerIdx
+                    if (divIdx >= 0) {
+                        dividers.getOrNull(divIdx)?.setBackgroundColor(normalDividerColor)
+                        draggingDividerIdx = -1
+                        pendingDividerIdx = -1
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
+                        return true
+                    }
+                    if (pendingDividerIdx >= 0) {
+                        if (!dragMoved &&
+                            abs(event.x - dragDownX) <= touchSlop && abs(event.y - dragDownY) <= touchSlop
+                        ) {
+                            handleDividerTapUp(pendingDividerIdx, event.eventTime, event.x, event.y)
+                        }
+                        pendingDividerIdx = -1
+                        return true
+                    }
+                    return super.onTouchEvent(event)
+                }
                 MotionEvent.ACTION_CANCEL -> {
-                    dividers.getOrNull(divIdx)?.setBackgroundColor(normalDividerColor)
-                    draggingDividerIdx = -1
-                    pendingDividerIdx = -1
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
-                    return true
+                    val divIdx = draggingDividerIdx
+                    if (divIdx >= 0) {
+                        dividers.getOrNull(divIdx)?.setBackgroundColor(normalDividerColor)
+                        draggingDividerIdx = -1
+                        pendingDividerIdx = -1
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        dividerRatiosListener?.onRatiosChanged(primaryRatio, secondaryRatio)
+                        return true
+                    }
+                    if (pendingDividerIdx >= 0) {
+                        pendingDividerIdx = -1
+                        resetDividerTapHistory()
+                        return true
+                    }
+                    resetDividerTapHistory()
+                    return super.onTouchEvent(event)
                 }
             }
-            return true
+            return draggingDividerIdx >= 0 || pendingDividerIdx >= 0 || super.onTouchEvent(event)
         }
 
         private fun updateRatioFromDrag(divIdx: Int, x: Float, y: Float) {
@@ -1055,6 +1279,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         private val dropOverlay: FrameLayout
         private val dropLabel: TextView
         private var mediaPaneView: MediaPaneView? = null
+        private var boundMediaSessionHandle: String? = null
         private val headerBgDrawable = GradientDrawable()
         private val borderDrawable = GradientDrawable()
         private val dropPillDrawable = GradientDrawable()
@@ -1072,6 +1297,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         private var tapMoved: Boolean = false
         private var tapStartedOnHeader: Boolean = false
         private val headerHitRect = Rect()
+        private val controlHitRect = Rect()
 
         init {
             clipChildren = true
@@ -1323,12 +1549,30 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         }
 
         private fun isTouchInsideHeader(x: Float, y: Float): Boolean {
-            if (headerBar.visibility != View.VISIBLE || headerBar.width <= 0 || headerBar.height <= 0) {
+            if (!headerBar.isVisible || headerBar.width <= 0 || headerBar.height <= 0) {
                 return false
             }
             headerHitRect.set(0, 0, headerBar.width, headerBar.height)
             offsetDescendantRectToMyCoords(headerBar, headerHitRect)
+            headerHitRect.offset(headerBar.translationX.toInt(), headerBar.translationY.toInt())
             return headerHitRect.contains(x.toInt(), y.toInt())
+        }
+
+        fun isTouchOnInteractiveControl(x: Float, y: Float): Boolean {
+            if (isToolbarTargetVisible && isTouchInsideHeader(x, y)) {
+                return true
+            }
+            val mp = mediaPaneView
+            if (mp != null && mp.isVisible && mp.width > 0 && mp.height > 0) {
+                controlHitRect.set(0, 0, mp.width, mp.height)
+                offsetDescendantRectToMyCoords(mp, controlHitRect)
+                val xi = x.toInt()
+                val yi = y.toInt()
+                if (controlHitRect.contains(xi, yi)) {
+                    return mp.isPointInControlsBar(x - controlHitRect.left, y - controlHitRect.top)
+                }
+            }
+            return false
         }
 
         fun reattachTerminalViewIfNeeded() {
@@ -1342,13 +1586,27 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             )
         }
 
+        fun isBoundToMediaHandle(handle: String?): Boolean =
+            !handle.isNullOrEmpty() && boundMediaSessionHandle == handle
+
         fun bindMediaSession(session: TerminalSession?) {
             if (session != null && session.isMediaMode) {
-                val mp = mediaPaneView ?: MediaPaneView(context).also {
+                val previousHandle = boundMediaSessionHandle
+                val existingMp = mediaPaneView
+                if (existingMp != null && previousHandle != null && previousHandle != session.mHandle) {
+                    saveMediaState(previousHandle, existingMp.capturePlaybackState())
+                    existingMp.release()
+                }
+                val mp = existingMp ?: MediaPaneView(context).also {
                     if (isMediaLifecyclePaused) {
                         it.pauseForLifecycle()
                     }
                     mediaPaneView = it
+                }
+                boundMediaSessionHandle = session.mHandle
+                val savedState = consumeSavedMediaState(session.mHandle, session.mediaSource)
+                if (savedState != null) {
+                    mp.restorePlaybackState(savedState)
                 }
                 if (mp.parent !== contentColumn) {
                     (mp.parent as? ViewGroup)?.removeView(mp)
@@ -1362,11 +1620,13 @@ class TerminalSplitContainerView @JvmOverloads constructor(
                 mp.bindSource(session.mediaSource)
             } else {
                 mediaPaneView?.let { mp ->
+                    saveMediaState(boundMediaSessionHandle, mp.capturePlaybackState())
                     mp.release()
                     mp.visibility = View.GONE
                     (mp.parent as? ViewGroup)?.removeView(mp)
                 }
                 mediaPaneView = null
+                boundMediaSessionHandle = null
                 terminalView.visibility = View.VISIBLE
             }
         }
@@ -1603,6 +1863,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
         fun applyPalette(bgColor: Int, fgColor: Int, accentColor: Int) {
             val isFloating = currentStyle == TERMUX_APP.SPLIT_PANE_TOOLBAR_STYLE_TRANSPARENT
+            val hasTranslucentBackground = backgroundAlpha < 255
             val baseHeaderBg = if (isPaneActive) {
                 ColorUtils.blendARGB(bgColor, accentColor, 0.18f)
             } else {
@@ -1611,14 +1872,16 @@ class TerminalSplitContainerView @JvmOverloads constructor(
 
             if (isFloating) {
                 headerBgDrawable.cornerRadius = 10f * density
-                headerBgDrawable.setColor(ColorUtils.setAlphaComponent(baseHeaderBg, 165))
+                val floatingAlpha = if (hasTranslucentBackground) minOf(165, maxOf(120, backgroundAlpha)) else 165
+                headerBgDrawable.setColor(ColorUtils.setAlphaComponent(baseHeaderBg, floatingAlpha))
                 headerBgDrawable.setStroke(
                     maxOf(1, (0.8f * density).toInt()),
                     ColorUtils.setAlphaComponent(if (isPaneActive) accentColor else fgColor, 90)
                 )
             } else {
                 headerBgDrawable.cornerRadius = 0f
-                val bgAlpha = if (currentVisibility == TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE) 238 else 255
+                val solidAlpha = if (currentVisibility == TERMUX_APP.SPLIT_PANE_TOOLBAR_VISIBILITY_AUTO_HIDE) 238 else 255
+                val bgAlpha = if (hasTranslucentBackground) minOf(solidAlpha, maxOf(148, backgroundAlpha)) else solidAlpha
                 headerBgDrawable.setColor(ColorUtils.setAlphaComponent(baseHeaderBg, bgAlpha))
                 headerBgDrawable.setStroke(0, Color.TRANSPARENT)
             }
@@ -1628,7 +1891,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             } else {
                 ColorUtils.setAlphaComponent(fgColor, 50)
             }
-            borderDrawable.setColor(bgColor)
+            borderDrawable.setColor(if (hasTranslucentBackground) Color.TRANSPARENT else bgColor)
             borderDrawable.setStroke(if (isPaneActive) activeBorderPx else inactiveBorderPx, borderColor)
 
             (activeDot.background as? GradientDrawable)?.setColor(

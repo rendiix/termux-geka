@@ -6,7 +6,6 @@ import android.content.ContextWrapper;
 import android.content.res.Configuration;
 import android.graphics.Point;
 import android.graphics.Rect;
-import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -81,11 +80,11 @@ public class ViewUtils {
         if (context instanceof AppCompatActivity) {
             ActionBar actionBar = ((AppCompatActivity) context).getSupportActionBar();
             if (actionBar != null) actionBarHeight = actionBar.getHeight();
-            isInMultiWindowMode = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) && ((AppCompatActivity) context).isInMultiWindowMode();
+            isInMultiWindowMode = ((AppCompatActivity) context).isInMultiWindowMode();
         } else if (context instanceof Activity) {
             android.app.ActionBar actionBar = ((Activity) context).getActionBar();
             if (actionBar != null) actionBarHeight = actionBar.getHeight();
-            isInMultiWindowMode = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) && ((Activity) context).isInMultiWindowMode();
+            isInMultiWindowMode = ((Activity) context).isInMultiWindowMode();
         }
 
         int displayOrientation = getDisplayOrientation(context);
@@ -94,41 +93,41 @@ public class ViewUtils {
         Rect windowAvailableRect;
         windowAvailableRect = new Rect(windowRect.left, windowRect.top + actionBarHeight, windowRect.right, windowRect.bottom);
 
-        // viewRect - holds position of the view in window
-        // (methods as getGlobalVisibleRect, getHitRect, getDrawingRect can return different result,
-        // when partialy visible)
+        // viewRect - holds position of the view in display/screen coordinates to match
+        // windowRect returned by getWindowVisibleDisplayFrame() even when the window origin
+        // is offset by a display cutout (notch letterbox) or multi-window split.
+        // (methods like getGlobalVisibleRect, getHitRect, getDrawingRect can return different
+        // results when partially visible)
         Rect viewRect;
-        final int[] viewsLocationInWindow = new int[2];
-        view.getLocationInWindow(viewsLocationInWindow);
-        int viewLeft = viewsLocationInWindow[0];
-        int viewTop = viewsLocationInWindow[1];
+        final int[] viewsLocationOnScreen = new int[2];
+        view.getLocationOnScreen(viewsLocationOnScreen);
+        int viewLeft = viewsLocationOnScreen[0];
+        int viewTop = viewsLocationOnScreen[1];
 
         if (view_utils_logging_enabled) {
             Logger.logVerbose(LOG_TAG, "getWindowAndViewRects:");
             Logger.logVerbose(LOG_TAG, "windowRect: " + toRectString(windowRect) + ", windowAvailableRect: " + toRectString(windowAvailableRect));
-            Logger.logVerbose(LOG_TAG, "viewsLocationInWindow: " + toPointString(new Point(viewLeft, viewTop)));
+            Logger.logVerbose(LOG_TAG, "viewsLocationOnScreen: " + toPointString(new Point(viewLeft, viewTop)));
             Logger.logVerbose(LOG_TAG, "activitySize: " + toPointString(getDisplaySize(context, true)) +
                 ", displaySize: " + toPointString(getDisplaySize(context, false)) +
                 ", displayOrientation=" + displayOrientation);
         }
 
         if (isInMultiWindowMode) {
+            final int[] viewsLocationInWindow = new int[2];
+            view.getLocationInWindow(viewsLocationInWindow);
+            boolean screenAlreadyOffsetY = viewsLocationOnScreen[1] != viewsLocationInWindow[1];
+            boolean screenAlreadyOffsetX = viewsLocationOnScreen[0] != viewsLocationInWindow[0];
             if (displayOrientation == Configuration.ORIENTATION_PORTRAIT) {
-                // The windowRect.top of the window at the of split screen mode should start right
-                // below the status bar
-                if (statusBarHeight != windowRect.top) {
+                if (!screenAlreadyOffsetY && statusBarHeight != windowRect.top) {
                     if (view_utils_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "Window top does not equal statusBarHeight " + statusBarHeight + " in multi-window portrait mode. Window is possibly bottom app in split screen mode. Adding windowRect.top " + windowRect.top + " to viewTop.");
+                        Logger.logVerbose(LOG_TAG, "Window top does not equal statusBarHeight " + statusBarHeight + " in multi-window portrait mode. Adding windowRect.top " + windowRect.top + " to viewTop.");
                     viewTop += windowRect.top;
-                } else {
-                    if (view_utils_logging_enabled)
-                        Logger.logVerbose(LOG_TAG, "windowRect.top equals statusBarHeight " + statusBarHeight + " in multi-window portrait mode. Window is possibly top app in split screen mode.");
                 }
-
             } else if (displayOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-                // If window is on the right in landscape mode of split screen, the viewLeft actually
-                // starts at windowRect.left instead of 0 returned by getLocationInWindow
-                viewLeft += windowRect.left;
+                if (!screenAlreadyOffsetX) {
+                    viewLeft += windowRect.left;
+                }
             }
         }
 

@@ -137,7 +137,9 @@ public class TerminalToolbarViewPager {
 
         float density = composerRoot.getResources().getDisplayMetrics().density;
 
-        composerRoot.setBackgroundColor(containerBg);
+        composerRoot.setBackgroundColor(
+            Color.alpha(containerBg) < 255 ? Color.TRANSPARENT : containerBg
+        );
 
         View pill = composerRoot.findViewById(R.id.terminal_toolbar_composer_pill);
         if (pill != null) {

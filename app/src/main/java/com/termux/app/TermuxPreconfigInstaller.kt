@@ -13,6 +13,7 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Paths
 
 /**
  * Installs pre-configured theme, properties, standalone Zsh/Powerlevel10k assets,
@@ -44,7 +45,11 @@ internal object TermuxPreconfigInstaller {
             TermuxStylingManager.notifyPropertiesChanged()
         },
         createSymlink: (String, String) -> Unit = { target, linkPath ->
-            Os.symlink(target, linkPath)
+            val link = Paths.get(linkPath)
+            runCatching { Os.symlink(target, linkPath) }
+            if (!Files.isSymbolicLink(link)) {
+                Files.createSymbolicLink(link, Paths.get(target))
+            }
         },
         setExecutable: (File) -> Unit = { file ->
             runCatching { Os.chmod(file.absolutePath, 448) } // 0700
@@ -192,7 +197,9 @@ internal object TermuxPreconfigInstaller {
     }
 
     private fun mapAssetLeafName(name: String): String =
-        if (name.startsWith(DOT_PREFIX)) "." + name.removePrefix(DOT_PREFIX) else name
+        name.split('/').joinToString("/") { segment ->
+            if (segment.startsWith(DOT_PREFIX)) "." + segment.removePrefix(DOT_PREFIX) else segment
+        }
 
     private fun ensureDirectory(dir: File) {
         if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {

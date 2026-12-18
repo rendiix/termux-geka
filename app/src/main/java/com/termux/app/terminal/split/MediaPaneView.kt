@@ -26,11 +26,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.view.isVisible
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -53,11 +57,21 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
     private val seekBar: SeekBar
     private val timeLabel: TextView
 
+    data class PlaybackState(
+        val source: String,
+        val positionMs: Int,
+        val isMuted: Boolean,
+        val isUserPaused: Boolean,
+        val isCompleted: Boolean
+    )
+
     private var boundSource: String? = null
     private var savedSourceForReattach: String? = null
     private var savedResumePositionMs: Int = 0
     private var isLifecyclePaused: Boolean = false
     private var pausedByLifecycle: Boolean = false
+    private var isUserPaused: Boolean = false
+    private var isPlaybackCompleted: Boolean = false
     private var isImageMode: Boolean = false
     private var mediaPlayer: MediaPlayer? = null
     private var videoSurface: Surface? = null
@@ -240,21 +254,62 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
 
     fun getBoundSource(): String? = boundSource
 
+    internal fun isPointInControlsBar(x: Float, y: Float): Boolean {
+        if (!controlsBar.isVisible || controlsBar.width <= 0 || controlsBar.height <= 0) {
+            return false
+        }
+        val xi = x.toInt()
+        val yi = y.toInt()
+        return xi >= controlsBar.left && xi < controlsBar.right &&
+            yi >= controlsBar.top && yi < controlsBar.bottom
+    }
+
+    fun capturePlaybackState(): PlaybackState? {
+        val source = boundSource ?: savedSourceForReattach ?: return null
+        val pos = if (!isImageMode && isPrepared) {
+            safeCurrentPositionMs()
+        } else {
+            savedResumePositionMs
+        }
+        return PlaybackState(
+            source = source,
+            positionMs = pos.coerceAtLeast(0),
+            isMuted = isMuted,
+            isUserPaused = isUserPaused,
+            isCompleted = isPlaybackCompleted
+        )
+    }
+
+    fun restorePlaybackState(state: PlaybackState?) {
+        if (state == null) return
+        savedSourceForReattach = state.source
+        savedResumePositionMs = state.positionMs.coerceAtLeast(0)
+        isMuted = state.isMuted
+        muteBtn.text = if (isMuted) "🔇" else "🔊"
+        applyMuteState()
+        isUserPaused = state.isUserPaused
+        isPlaybackCompleted = state.isCompleted
+    }
+
     fun bindSource(source: String?) {
         val normalized = source?.trim()?.takeIf { it.isNotEmpty() }
         if (normalized == boundSource) return
         if (normalized != savedSourceForReattach) {
             savedResumePositionMs = 0
+            isUserPaused = false
+            isPlaybackCompleted = false
         }
         releasePlayerAndImage()
         boundSource = normalized
         savedSourceForReattach = normalized
         if (normalized == null) {
             pausedByLifecycle = false
+            isUserPaused = false
+            isPlaybackCompleted = false
             showStatus("No media source")
             return
         }
-        pausedByLifecycle = isLifecyclePaused
+        pausedByLifecycle = isLifecyclePaused && !isUserPaused && !isPlaybackCompleted
 
         if (isImageSource(normalized)) {
             isImageMode = true
@@ -283,7 +338,9 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
         }
         val mp = mediaPlayer ?: return
         if (!isPrepared) {
-            pausedByLifecycle = true
+            if (!isUserPaused && !isPlaybackCompleted) {
+                pausedByLifecycle = true
+            }
             playPauseBtn.text = "▶"
             mainHandler.removeCallbacks(progressUpdater)
             mainHandler.removeCallbacks(hideControlsRunnable)
@@ -329,6 +386,10 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
         savedSourceForReattach = null
         savedResumePositionMs = 0
         pausedByLifecycle = false
+        isUserPaused = false
+        isPlaybackCompleted = false
+        isMuted = false
+        muteBtn.text = "🔊"
         releasePlayerAndImage()
     }
 
@@ -386,6 +447,8 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
             } catch (_: Throwable) {
             }
         }
+        videoSurface?.release()
+        videoSurface = null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             (activeAnimatedDrawable as? AnimatedImageDrawable)?.stop()
@@ -441,7 +504,7 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
                 } catch (_: Throwable) {
                 }
             }
-            if (!isLifecyclePaused && !pausedByLifecycle) {
+            if (!isLifecyclePaused && !pausedByLifecycle && !isUserPaused && !isPlaybackCompleted) {
                 try {
                     player.start()
                 } catch (_: Throwable) {
@@ -457,8 +520,15 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
                 updateProgressUi()
             }
         }
+        mp.setOnSeekCompleteListener { player ->
+            if (loadGeneration.get() != gen || mediaPlayer !== player) return@setOnSeekCompleteListener
+            updateProgressUi()
+        }
         mp.setOnCompletionListener { player ->
             if (loadGeneration.get() != gen || mediaPlayer !== player) return@setOnCompletionListener
+            isPlaybackCompleted = true
+            isUserPaused = false
+            pausedByLifecycle = false
             playPauseBtn.text = "▶"
             controlsBar.visibility = View.VISIBLE
             mainHandler.removeCallbacks(progressUpdater)
@@ -467,6 +537,10 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
         mp.setOnErrorListener { player, what, extra ->
             if (loadGeneration.get() != gen || mediaPlayer !== player) return@setOnErrorListener true
             isPrepared = false
+            pausedByLifecycle = false
+            mainHandler.removeCallbacks(progressUpdater)
+            mainHandler.removeCallbacks(hideControlsRunnable)
+            controlsBar.visibility = View.GONE
             showStatus("Media error ($what/$extra)")
             true
         }
@@ -489,6 +563,22 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
             }
             mp.prepareAsync()
         } catch (t: Throwable) {
+            if (mediaPlayer === mp) {
+                mediaPlayer = null
+            }
+            isPrepared = false
+            pausedByLifecycle = false
+            mainHandler.removeCallbacks(progressUpdater)
+            mainHandler.removeCallbacks(hideControlsRunnable)
+            controlsBar.visibility = View.GONE
+            try {
+                mp.setSurface(null)
+            } catch (_: Throwable) {
+            }
+            try {
+                mp.release()
+            } catch (_: Throwable) {
+            }
             showStatus("Cannot play: ${t.message ?: t.javaClass.simpleName}")
         }
     }
@@ -527,10 +617,14 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
         try {
             if (mp.isPlaying) {
                 mp.pause()
+                isUserPaused = true
+                isPlaybackCompleted = false
                 playPauseBtn.text = "▶"
                 mainHandler.removeCallbacks(progressUpdater)
             } else {
                 mp.start()
+                isUserPaused = false
+                isPlaybackCompleted = false
                 playPauseBtn.text = "⏸"
                 mainHandler.removeCallbacks(progressUpdater)
                 mainHandler.post(progressUpdater)
@@ -622,7 +716,8 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
     }
 
     private fun loadImageAsync(source: String, gen: Int) {
-        val t = Thread({
+        imageLoadExecutor.execute {
+            if (loadGeneration.get() != gen) return@execute
             try {
                 val drawable: Drawable?
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -668,7 +763,7 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
                             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeFile(path, opts)
                             var sample = 1
-                            while (opts.outWidth / sample > 2048 || opts.outHeight / sample > 2048) {
+                            while (sample < 1024 && (opts.outWidth / sample > 2048 || opts.outHeight / sample > 2048)) {
                                 sample = sample shl 1
                             }
                             BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -700,13 +795,15 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
                     showStatus("Image error: ${err.message ?: err.javaClass.simpleName}")
                 }
             }
-        }, "TermuxMediaImageLoader")
-        t.isDaemon = true
-        t.start()
+        }
     }
 
     companion object {
         private const val MAX_REMOTE_IMAGE_BYTES = 16 * 1024 * 1024
+        private const val MAX_IMAGE_REDIRECTS = 5
+        private val imageLoadExecutor: ExecutorService = Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "TermuxMediaImageLoader").apply { isDaemon = true }
+        }
         private val IMAGE_EXTENSIONS = setOf(
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "heic", "heif"
         )
@@ -724,7 +821,7 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             var sample = 1
-            while (opts.outWidth / sample > 2048 || opts.outHeight / sample > 2048) {
+            while (sample < 1024 && (opts.outWidth / sample > 2048 || opts.outHeight / sample > 2048)) {
                 sample = sample shl 1
             }
             val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -746,18 +843,73 @@ class MediaPaneView(context: Context) : FrameLayout(context) {
             return out.toByteArray()
         }
 
-        private fun downloadBounded(urlStr: String, maxBytes: Int): ByteArray {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 10000
-                instanceFollowRedirects = true
-            }
-            try {
-                conn.inputStream.use { input ->
-                    return readStreamBounded(input, maxBytes)
+        internal fun resolveRedirectUrl(base: URL, location: String): URL {
+            return when {
+                location.startsWith("?") -> {
+                    val basePath = base.path.ifEmpty { "/" }
+                    URL(base, "$basePath$location")
                 }
-            } finally {
-                conn.disconnect()
+                location.startsWith("#") -> {
+                    val basePath = base.path.ifEmpty { "/" }
+                    val queryPart = if (base.query.isNullOrEmpty()) "" else "?${base.query}"
+                    URL(base, "$basePath$queryPart$location")
+                }
+                else -> URL(base, location)
+            }
+        }
+
+        internal fun downloadBounded(
+            urlStr: String,
+            maxBytes: Int,
+            connectionOpener: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
+        ): ByteArray {
+            var currentUrl = URL(urlStr)
+            var redirects = 0
+            while (true) {
+                val scheme = currentUrl.protocol.lowercase(Locale.ROOT)
+                if (scheme != "http" && scheme != "https") {
+                    throw IOException("Unsupported URL scheme: $scheme")
+                }
+                if (currentUrl.host.isNullOrEmpty()) {
+                    throw IOException("Invalid URL: missing host")
+                }
+                val conn = connectionOpener(currentUrl).apply {
+                    connectTimeout = 5000
+                    readTimeout = 10000
+                    instanceFollowRedirects = false
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307
+                        || code == 308
+                    ) {
+                        if (redirects >= MAX_IMAGE_REDIRECTS) {
+                            throw IOException("Too many redirects")
+                        }
+                        val location = conn.getHeaderField("Location")?.trim()
+                        if (location.isNullOrEmpty()) {
+                            throw IOException("Redirect missing Location header (HTTP $code)")
+                        }
+                        currentUrl = resolveRedirectUrl(currentUrl, location)
+                        redirects++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw IOException("HTTP $code")
+                    }
+                    val contentLength = conn.contentLengthLong
+                    if (contentLength > maxBytes) {
+                        throw IllegalStateException("Image exceeds ${maxBytes / (1024 * 1024)}MB limit")
+                    }
+                    conn.inputStream.use { input ->
+                        return readStreamBounded(input, maxBytes)
+                    }
+                } finally {
+                    conn.disconnect()
+                }
             }
         }
 

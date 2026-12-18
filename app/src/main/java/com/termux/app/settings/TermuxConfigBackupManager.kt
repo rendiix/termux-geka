@@ -37,7 +37,7 @@ object TermuxConfigBackupManager {
         val prefsCount: Int
     )
 
-    private const val MAX_TOTAL_RESTORE_BYTES = 30L * 1024L * 1024L
+    private const val MAX_TOTAL_RESTORE_BYTES = 64L * 1024L * 1024L
 
     private val ALLOWLIST_CONFIG_FILES = listOf(
         "termux.properties",
@@ -46,7 +46,10 @@ object TermuxConfigBackupManager {
         "font-bold.ttf",
         "font-italic.ttf",
         "font-bold-italic.ttf",
-        "font-thin.ttf"
+        "font-thin.ttf",
+        "font-light.ttf",
+        "background-portrait.img",
+        "background-landscape.img"
     )
 
     private val ALLOWLIST_HOME_FILES = listOf(
@@ -199,6 +202,7 @@ object TermuxConfigBackupManager {
         var recognizedEntries = 0
         var reloadedColors = false
         var reloadedFont = false
+        var reloadedBackground = false
 
         ZipInputStream(inputStream.buffered()).use { zip ->
             val buf = ByteArray(16 * 1024)
@@ -227,7 +231,7 @@ object TermuxConfigBackupManager {
                     if (read < 0) break
                     totalBytesRead += read
                     if (totalBytesRead > MAX_TOTAL_RESTORE_BYTES) {
-                        throw IOException("Backup archive exceeds 30 MB limit")
+                        throw IOException("Backup archive exceeds 64 MB limit")
                     }
                     out.write(buf, 0, read)
                 }
@@ -242,6 +246,7 @@ object TermuxConfigBackupManager {
                     filesRestored++
                     if (targetFileName == "colors.properties") reloadedColors = true
                     if (targetFileName.startsWith("font")) reloadedFont = true
+                    if (targetFileName.startsWith("background-")) reloadedBackground = true
                 } else if (targetHomeName != null) {
                     val homeDir = termuxDir.parentFile
                     if (homeDir != null) {
@@ -274,10 +279,19 @@ object TermuxConfigBackupManager {
         if (sendReloadBroadcasts) {
             val appCtx = context.applicationContext ?: context
             if (reloadedColors) {
+                TermuxStylingManager.notifyColorsChanged()
                 sendStyleReloadBroadcast(appCtx, TermuxStylingManager.STYLE_TARGET_COLORS)
             }
             if (reloadedFont) {
+                TermuxStylingManager.notifyFontChanged()
                 sendStyleReloadBroadcast(appCtx, TermuxStylingManager.STYLE_TARGET_FONT)
+            }
+            if (reloadedBackground) {
+                TermuxStylingManager.notifyBackgroundImageChanged()
+                sendStyleReloadBroadcast(appCtx, TermuxStylingManager.STYLE_TARGET_BACKGROUND)
+            } else if (prefsRestored > 0) {
+                TermuxStylingManager.notifyBackgroundChanged()
+                sendStyleReloadBroadcast(appCtx, TermuxStylingManager.STYLE_TARGET_BACKGROUND)
             }
             TermuxStylingManager.notifyExtraKeysChanged()
             TermuxStylingManager.notifyPropertiesChanged()
@@ -336,11 +350,13 @@ object TermuxConfigBackupManager {
         val tmp = File(target.parentFile, ".${target.name}.tmp")
         try {
             FileOutputStream(tmp).use { it.write(data) }
-            if (target.exists() && !target.delete()) {
-                throw IOException("Cannot replace ${target.name}")
-            }
             if (!tmp.renameTo(target)) {
-                throw IOException("Cannot finalize ${target.name}")
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Cannot replace ${target.name}")
+                }
+                if (!tmp.renameTo(target)) {
+                    throw IOException("Cannot finalize ${target.name}")
+                }
             }
         } catch (t: Throwable) {
             tmp.delete()

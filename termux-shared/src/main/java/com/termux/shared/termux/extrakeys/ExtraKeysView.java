@@ -322,6 +322,16 @@ public final class ExtraKeysView extends GridLayout {
         return (lighter + 0.05d) / (darker + 0.05d);
     }
 
+    static int resolveContainerViewBackground(int containerBgColor) {
+        return ((containerBgColor >>> 24) & 0xFF) < 255 ? 0 : containerBgColor;
+    }
+
+    static int resolveTranslucentButtonBackground(int opaqueButtonBg, int containerAlpha) {
+        int clamped = Math.max(0, Math.min(255, containerAlpha));
+        int keyAlpha = (clamped == 0) ? 128 : Math.max(145, Math.min(235, clamped + 45));
+        return (opaqueButtonBg & 0x00FFFFFF) | (keyAlpha << 24);
+    }
+
     /**
      * Synchronizes container, key surface, text, active modifier, and ripple colors with the
      * active terminal background/foreground palette and updates existing child buttons live.
@@ -338,11 +348,16 @@ public final class ExtraKeysView extends GridLayout {
         mLastTerminalFg = terminalFg;
         mLastTerminalCursor = terminalCursor;
         int[] palette = computeToolbarPalette(terminalBg, terminalFg, terminalCursor);
-        mContainerBackgroundColor = palette[0];
+        int bgAlpha = Color.alpha(terminalBg);
+        boolean isTranslucent = bgAlpha < 255;
+        mContainerBackgroundColor = isTranslucent ? terminalBg : palette[0];
+        int buttonBg = isTranslucent
+            ? resolveTranslucentButtonBackground(palette[1], bgAlpha)
+            : palette[1];
         mButtonRippleColor = palette[5];
-        setButtonColors(palette[2], palette[4], palette[1], palette[3]);
+        setButtonColors(palette[2], palette[4], buttonBg, palette[3]);
         refreshCachedTintLists();
-        setBackgroundColor(mContainerBackgroundColor);
+        setBackgroundColor(resolveContainerViewBackground(mContainerBackgroundColor));
 
         int childCount = getChildCount();
         for (int i = 0; i < childCount; i++) {
@@ -403,7 +418,7 @@ public final class ExtraKeysView extends GridLayout {
             isNight ? 0x33FFFFFF : 0x22000000);
 
         setButtonColors(keyText, keyActiveText, keyBg, keyActiveBg);
-        setBackgroundColor(mContainerBackgroundColor);
+        setBackgroundColor(resolveContainerViewBackground(mContainerBackgroundColor));
     }
 
     public int getContainerBackgroundColor() {
@@ -682,7 +697,7 @@ public final class ExtraKeysView extends GridLayout {
         int padH = (int) (3 * density);
         int padV = (int) (2.5f * density);
         setPadding(padH, padV, padH, padV);
-        setBackgroundColor(mContainerBackgroundColor);
+        setBackgroundColor(resolveContainerViewBackground(mContainerBackgroundColor));
         refreshCachedTintLists();
 
         ExtraKeyButton[][] buttons = extraKeysInfo.getMatrix();

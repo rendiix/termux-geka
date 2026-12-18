@@ -227,6 +227,7 @@ class TermuxStylingRepository(
                 }
                 ensureTermuxDir()
                 writeAtomicBytes(File(termuxDir, COLORS_OUTPUT_FILE), rawBytes)
+                TermuxStylingManager.notifyColorsChanged()
                 if (sendReloadBroadcast) {
                     sendStyleReloadBroadcast(TermuxStylingManager.STYLE_TARGET_COLORS)
                 }
@@ -255,6 +256,7 @@ class TermuxStylingRepository(
                 }
                 val typeface = runCatching { Typeface.createFromFile(outFile) }.getOrNull()
                     ?: loadDefaultJetBrainsTypeface()
+                TermuxStylingManager.notifyFontChanged()
                 if (sendReloadBroadcast) {
                     sendStyleReloadBroadcast(TermuxStylingManager.STYLE_TARGET_FONT)
                 }
@@ -289,11 +291,13 @@ class TermuxStylingRepository(
         val tmp = File(target.parentFile, ".${target.name}.tmp")
         try {
             FileOutputStream(tmp).use { it.write(data) }
-            if (target.exists() && !target.delete()) {
-                throw IOException("Cannot replace ${target.name}")
-            }
             if (!tmp.renameTo(target)) {
-                throw IOException("Cannot finalize ${target.name}")
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Cannot replace ${target.name}")
+                }
+                if (!tmp.renameTo(target)) {
+                    throw IOException("Cannot finalize ${target.name}")
+                }
             }
         } catch (t: Throwable) {
             tmp.delete()
@@ -350,7 +354,8 @@ class TermuxStylingRepository(
             "font-bold.ttf",
             "font-italic.ttf",
             "font-bold-italic.ttf",
-            "font-thin.ttf"
+            "font-thin.ttf",
+            "font-light.ttf"
         )
         private val COLOR_KEY_REGEX = Regex(
             "^\\s*(?:background|foreground|cursor|color(?:[0-9]|1[0-5]))\\s*[:=]",

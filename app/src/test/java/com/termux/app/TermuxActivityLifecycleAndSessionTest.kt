@@ -27,6 +27,7 @@ import com.termux.shared.termux.settings.properties.TermuxSharedProperties
 import com.termux.shared.activities.ReportActivity
 import com.termux.shared.models.ReportInfo
 import com.termux.app.terminal.split.SplitLayoutPreset
+import com.termux.app.terminal.split.SplitPaneState
 import com.termux.shared.shell.command.ExecutionCommand
 import com.termux.shared.termux.shell.TermuxShellManager
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
@@ -163,7 +164,8 @@ class TermuxActivityLifecycleAndSessionTest {
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
             assertTrue(activity.properties.isUsingFullScreen)
 
-            // Set an artificial bottomMargin, then apply fullscreen and invoke onGlobalLayout
+            // Set an artificial bottomMargin and top padding, then apply fullscreen and invoke onGlobalLayout
+            rootView.setPadding(0, 72, 0, 48)
             val lp = rootView.layoutParams as ViewGroup.MarginLayoutParams
             lp.setMargins(0, 0, 0, 120)
             rootView.layoutParams = lp
@@ -176,6 +178,8 @@ class TermuxActivityLifecycleAndSessionTest {
             val legacyFullscreenMask = WindowManager.LayoutParams.FLAG_FULLSCREEN
             assertEquals(0, activity.window.attributes.flags and legacyFullscreenMask)
             assertFalse(rootView.fitsSystemWindows)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
             assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 assertEquals(
@@ -1055,6 +1059,674 @@ class TermuxActivityLifecycleAndSessionTest {
             assertEquals(1, service.termuxSessionsSize)
             assertNotNull(service.getTerminalSessionForHandle(firstSession.mHandle))
             assertNull(service.getTerminalSessionForHandle(secondSession.mHandle))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun closeActiveShellPaneNextToMediaPane_focusesRemainingInteractiveShell() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val shell1 = service.getTermuxSession(0)!!.terminalSession!!
+            val mediaTermux = service.createMediaTermuxSession("yt", "https://example.com/a.mp4")!!
+            val mediaSession = mediaTermux.terminalSession!!
+            val shell2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "shell2", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(shell2Termux)
+            val shell2 = shell2Termux.terminalSession!!
+
+            // Layout: slot 0 = shell1 (active), slot 1 = media (inputEnabled=false), slot 2 = shell2
+            activity.applySplitLayout(shell1.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertSame(shell1, activity.currentSession)
+            assertTrue(activity.isSessionVisibleInAnyPane(mediaSession))
+            assertTrue(activity.isSessionVisibleInAnyPane(shell2))
+
+            // Close slot 0 (shell1) -> remaining slots are [media, shell2]; focus MUST land on shell2, not media!
+            activity.closeSplitPane(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity.currentSplitPreset)
+            assertSame("Active session must not be stranded on input-disabled media pane", shell2, activity.currentSession)
+            assertTrue(activity.currentSession!!.isInputEnabled)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun zoomedPane_backPressUnzooms_andClosingHiddenPeerClearsStaleZoom() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity.applySplitLayout(firstSession.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity.currentSplitPreset)
+
+            // Zoom pane 0 -> Back press must unzoom back to 2H instead of finishing Activity!
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+
+            activity.onBackPressedDispatcher.onBackPressed()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse("Back press while zoomed must not finish activity", activity.isFinishing)
+            assertFalse("Back press while zoomed must unzoom", activity.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, activity.currentSplitPreset)
+
+            // Zoom pane 0 again, then close the hidden peer session -> stale zoom must auto-clear!
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+
+            activity.termuxTerminalSessionClient.removeFinishedSession(secondSession)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse("Closing the only hidden peer behind a zoomed pane must clear zoom state", activity.isPaneZoomed)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun saveInstanceState_preservesSplitDividerRatiosBeforeServiceConnected() {
+        val serviceController = Robolectric.buildService(TermuxService::class.java).create()
+        val service = serviceController.get()
+        val s1 = createTestTermuxSession(NoOpSessionClient, "s1", exitCode = 0, pendingPluginResult = false)
+        val s2 = createTestTermuxSession(NoOpSessionClient, "s2", exitCode = 0, pendingPluginResult = false)
+        TermuxShellManager.getShellManager().mTermuxSessions.add(s1)
+        TermuxShellManager.getShellManager().mTermuxSessions.add(s2)
+
+        shadowOf(app).setComponentNameAndServiceForBindService(
+            ComponentName(app, TermuxService::class.java),
+            service.onBind(Intent(app, TermuxService::class.java))
+        )
+
+        val initialSavedState = Bundle().apply {
+            putBoolean("activity_recreated", true)
+            putString("split_preset", SplitLayoutPreset.SPLIT_2_HORIZONTAL.id)
+            putStringArrayList("split_handles", arrayListOf(s1.terminalSession!!.mHandle, s2.terminalSession!!.mHandle))
+            putInt("split_active_slot", 1)
+            putFloat("split_primary_ratio", 0.68f)
+            putFloat("split_secondary_ratio", 0.42f)
+        }
+
+        val activityController = Robolectric.buildActivity(TermuxActivity::class.java).create(initialSavedState)
+        val outState = Bundle()
+        activityController.saveInstanceState(outState)
+
+        assertEquals(0.68f, outState.getFloat("split_primary_ratio", Float.NaN), 0.001f)
+        assertEquals(0.42f, outState.getFloat("split_secondary_ratio", Float.NaN), 0.001f)
+
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+        activityController.pause().stop().destroy()
+        serviceController.destroy()
+    }
+
+    @Test
+    fun paneIpcBridge_mediaEnsureIsIdempotent_writeDirectRejectsMedia_andSplitNoFocusCreatesSplit() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val bridgeField = TermuxService::class.java.getDeclaredField("mPaneIpcBridge")
+            bridgeField.isAccessible = true
+            val bridge = bridgeField.get(service) as TermuxServicePaneIpcBridge
+
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+
+            // 1. ensureSession for media mode must be idempotent even before TerminalView lays out
+            val req1 = com.termux.app.terminal.split.TermuxPaneIpcServer.PaneIpcBridge.CreateOrEnsureRequest(
+                name = "yt-live",
+                mode = "media",
+                splitPreset = SplitLayoutPreset.SPLIT_2_VERTICAL,
+                autoSplit = false,
+                slotIndex = null,
+                focus = false,
+                inputEnabled = false,
+                title = "Video 1",
+                execCommand = "https://example.com/a.mp4"
+            )
+            val created = bridge.ensureSession(req1)
+            assertNotNull(created)
+            assertTrue("Live media session must report running", created!!.isRunning)
+            assertEquals(2, service.termuxSessionsSize)
+
+            val req2 = req1.copy(title = "Video 2", execCommand = "https://example.com/b.mp4")
+            val reused = bridge.ensureSession(req2)
+            assertNotNull(reused)
+            assertEquals("Second ensure on same media name must reuse handle, not duplicate", created.handle, reused!!.handle)
+            assertEquals(2, service.termuxSessionsSize)
+            assertEquals("https://example.com/b.mp4", service.getTerminalSessionForHandle(created.handle)!!.mediaSource)
+
+            // 2. writeDirect must reject media panes
+            assertFalse(bridge.writeDirect(created.handle, "text".toByteArray(), false, null, "bottom"))
+
+            // 3. Close media pane back to SINGLE, then verify split 2v --no-focus (slotIndex=null) still splits!
+            assertEquals(1, bridge.closeSessions(listOf(created.handle)))
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertSame(firstSession, activity.currentSession)
+
+            val applied = bridge.applySplitOptions(
+                SplitLayoutPreset.SPLIT_2_VERTICAL,
+                false,
+                firstSession.mHandle,
+                null,
+                false
+            )
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, applied)
+            assertEquals(2, activity.allVisibleTerminalViews.size)
+            assertSame("split --no-focus must preserve active focus on original session", firstSession, activity.currentSession)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun zoomedPane_survivesActivityRecreationAndUnzoomRestoresSplitAndRatios() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        var recreatedController: ActivityController<TermuxActivity>? = null
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val firstSession = service.getTermuxSession(0)!!.terminalSession!!
+            val secondTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "second", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(secondTermux)
+            val secondSession = secondTermux.terminalSession!!
+
+            activity.applySplitLayout(firstSession.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Set a custom divider ratio via mSplitState / service before zooming
+            val splitStateField = TermuxActivity::class.java.getDeclaredField("mSplitState")
+            splitStateField.isAccessible = true
+            val customState = SplitPaneState(
+                SplitLayoutPreset.SPLIT_2_HORIZONTAL,
+                listOf(firstSession.mHandle, secondSession.mHandle),
+                0,
+                0.34f,
+                Float.NaN
+            )
+            splitStateField.set(activity, customState)
+            service.setSavedSplitPaneState(customState)
+
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+
+            val savedState = Bundle()
+            activityController.pause().saveInstanceState(savedState).stop().destroy()
+            assertNotNull("pre_zoom_split_state must be persisted in Bundle", savedState.getString("pre_zoom_split_state"))
+
+            // Simulate Bundle-only restore by clearing in-memory service saved states
+            service.setSavedPreZoomSplitPaneState(null)
+            service.setSavedSplitPaneState(null)
+
+            val binder = service.onBind(Intent(app, TermuxService::class.java))
+            recreatedController = Robolectric.buildActivity(TermuxActivity::class.java).create(savedState).start().resume().visible()
+            val recreated = recreatedController.get()
+            recreated.onServiceConnected(ComponentName(recreated, TermuxService::class.java), binder)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertEquals(SplitLayoutPreset.SINGLE, recreated.currentSplitPreset)
+            assertTrue("Zoomed state must survive Activity recreation", recreated.isPaneZoomed)
+
+            // Unzooming must restore original 2H split preset AND custom 0.34 ratio
+            recreated.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse(recreated.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SPLIT_2_HORIZONTAL, recreated.currentSplitPreset)
+            val restoredState = splitStateField.get(recreated) as SplitPaneState
+            assertEquals(0.34f, restoredState.primaryRatio, 0.001f)
+            assertEquals(listOf(firstSession.mHandle, secondSession.mHandle), restoredState.paneSessionHandles)
+        } finally {
+            recreatedController?.pause()?.stop()?.destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun onPasteTextFromClipboard_targetsSpecifiedPaneAndNeverFallsBackForHiddenSession() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val activeSession = service.getTermuxSession(0)!!.terminalSession!!
+            val peerTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "peer", exitCode = 0, pendingPluginResult = false)
+            val hiddenTermux = createTestTermuxSession(activity.termuxTerminalSessionClient, "hidden", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(peerTermux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(hiddenTermux)
+            val peerSession = peerTermux.terminalSession!!
+            val hiddenSession = hiddenTermux.terminalSession!!
+
+            activity.applySplitLayout(activeSession.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertSame(activeSession, activity.currentSession)
+
+            val activeView = activity.findTerminalViewForSession(activeSession)!!
+            val peerView = activity.findTerminalViewForSession(peerSession)!!
+            assertNotNull(activeView)
+            assertNotNull(peerView)
+            assertTrue(activeView !== peerView)
+
+            // 1. Pasting to peerSession (inactive visible pane) MUST resolve to peerView, NOT activeView
+            assertSame(peerView, activity.termuxTerminalSessionClient.resolvePasteTargetView(peerSession))
+
+            // 2. Pasting to hiddenSession (not visible in any pane) MUST return null (never fall back to activeView)
+            assertNull(activity.termuxTerminalSessionClient.resolvePasteTargetView(hiddenSession))
+
+            // 3. Pasting with null session resolves to activeView
+            assertSame(activeView, activity.termuxTerminalSessionClient.resolvePasteTargetView(null))
+
+            // 4. Pasting to an input-disabled media/viewer session MUST return null
+            val mediaSession = service.createMediaTermuxSession("clip-media", "https://example.com/v.mp4")!!.terminalSession!!
+            assertNull(activity.termuxTerminalSessionClient.resolvePasteTargetView(mediaSession))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun commandPaletteSplitActions_showAccurateShortcutSubtitles() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val bridge = activity.terminalUiOverlayBridge!!
+            val items = bridge.buildPaletteItems().associateBy { it.id }
+
+            assertEquals("Ctrl+Alt+S", items["act-split-2v"]?.subtitle)
+            assertEquals("Ctrl+Alt+H", items["act-split-2h"]?.subtitle)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedWhileZoomed_hiddenPeerExitsInBackground_clearsPrefsZoomStateAndUnzoomPillOnStart() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            val h2 = h2Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertTrue(activity.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertNotNull("Persisted prefs should hold pre-zoom split state while zoomed", activity.preferences.splitPaneState)
+
+            val splitContainerField = TermuxActivity::class.java.getDeclaredField("mSplitContainer")
+            splitContainerField.isAccessible = true
+            val splitContainer = splitContainerField.get(activity) as ViewGroup
+            assertEquals("Unzoom pill should be attached while zoomed", 2, splitContainer.childCount)
+
+            // Stop Activity and detach client so TermuxService.pruneSavedSplitPaneState() handles background exit
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            service.unsetTermuxTerminalSessionClient(activity.termuxTerminalSessionClient)
+
+            // Hidden peer H2 exits in background while current = SINGLE([H1]) is unaffected
+            service.removeTermuxSession(h2)
+            assertNull("Service pre-zoom state must be cleared when only 1 session remains", service.savedPreZoomSplitPaneState)
+            assertNull("SharedPreferences must be cleared when pre-zoom collapses to single pane", activity.preferences.splitPaneState)
+
+            // Returning to Activity must clear stale mPreZoomSplitState and detach the Unzoom pill
+            activityController.start().resume()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertFalse("Activity must not retain stale zoom state after hidden peer exited", activity.isPaneZoomed)
+            assertEquals("Unzoom pill must be removed on start after zoom cleared", 1, splitContainer.childCount)
+            assertSame(h1, activity.currentSession)
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedWhileZoomed_zoomedSessionExitsWithTwoPeersRemaining_reconcilesPreZoomStateOnStart() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            val h3Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h3", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h3Termux)
+            val h2 = h2Termux.terminalSession!!
+            val h3 = h3Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertTrue(activity.isPaneZoomed)
+            assertSame(h1, activity.currentSession)
+
+            // Stop Activity and detach client so TermuxService prunes zoomed session H1 in background
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            service.unsetTermuxTerminalSessionClient(activity.termuxTerminalSessionClient)
+
+            service.removeTermuxSession(h1)
+            val prunedPreZoom = service.savedPreZoomSplitPaneState
+            assertNotNull("Pre-zoom state should downgrade to 2 panes for remaining H2 and H3", prunedPreZoom)
+            assertEquals(listOf(h2.mHandle, h3.mHandle), prunedPreZoom!!.paneSessionHandles)
+
+            // Returning to Activity takes applyRestoredSplitCandidate(serviceState) and must reconcile mPreZoomSplitState
+            activityController.start().resume()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertSame(h2, activity.currentSession)
+            assertEquals(SplitLayoutPreset.SINGLE, activity.currentSplitPreset)
+            assertTrue("Zoom state must remain active for pruned 2-pane layout", activity.isPaneZoomed)
+
+            val preZoomField = TermuxActivity::class.java.getDeclaredField("mPreZoomSplitState")
+            preZoomField.isAccessible = true
+            val reconciledPreZoom = preZoomField.get(activity) as? SplitPaneState
+            assertNotNull(reconciledPreZoom)
+            assertEquals(listOf(h2.mHandle, h3.mHandle), reconciledPreZoom!!.paneSessionHandles)
+
+            // Unzooming must restore clean 2-pane split of [H2, H3]
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse(activity.isPaneZoomed)
+            assertEquals(SplitLayoutPreset.SPLIT_2_VERTICAL, activity.currentSplitPreset)
+            assertEquals(2, activity.allVisibleTerminalViews.size)
+            assertTrue(activity.isSessionVisibleInAnyPane(h2))
+            assertTrue(activity.isSessionVisibleInAnyPane(h3))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedWhileZoomed_zoomedSessionExitsWithOnePeerRemaining_clearsZoomAndUnzoomPillOnStart() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            val h2 = h2Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_2_VERTICAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+
+            val splitContainerField = TermuxActivity::class.java.getDeclaredField("mSplitContainer")
+            splitContainerField.isAccessible = true
+            val splitContainer = splitContainerField.get(activity) as ViewGroup
+            assertEquals(2, splitContainer.childCount)
+
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            service.unsetTermuxTerminalSessionClient(activity.termuxTerminalSessionClient)
+
+            // Zoomed session H1 exits while only H2 remains
+            service.removeTermuxSession(h1)
+            assertNull(service.savedPreZoomSplitPaneState)
+            assertNull(activity.preferences.splitPaneState)
+
+            activityController.start().resume()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertSame(h2, activity.currentSession)
+            assertFalse("Stale zoom state must be cleared on start when zoomed session exited with 1 peer left", activity.isPaneZoomed)
+            assertEquals("Unzoom pill must be detached", 1, splitContainer.childCount)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedWhileZoomed_clientStillAttachedAndPeerRemovedDirectly_clearsStaleZoomAndPrefsOnStart() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            val h2 = h2Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+
+            val splitContainerField = TermuxActivity::class.java.getDeclaredField("mSplitContainer")
+            splitContainerField.isAccessible = true
+            val splitContainer = splitContainerField.get(activity) as ViewGroup
+            assertEquals(2, splitContainer.childCount)
+
+            // Activity stops (normal Home minimize — client remains attached)
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Hidden peer H2 removed directly in service while activity stopped
+            service.removeTermuxSession(h2)
+
+            // Returning to foreground must validate and clear stale zoom + prefs + unzoom pill
+            activityController.start().resume()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            assertFalse(activity.isPaneZoomed)
+            assertEquals(1, splitContainer.childCount)
+            assertNull(service.savedPreZoomSplitPaneState)
+            assertNull(activity.preferences.splitPaneState)
+            assertSame(h1, activity.currentSession)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun closeSessionsAndReflow_closingZoomedSession_prefersPreZoomPeerOrClearsStaleZoomState() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h0 = service.getTermuxSession(0)!!.terminalSession!!
+            val h1Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h1", exitCode = 0, pendingPluginResult = false)
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            val h3Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h3", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h1Termux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h3Termux)
+            val h1 = h1Termux.terminalSession!!
+            val h2 = h2Termux.terminalSession!!
+            val h3 = h3Termux.terminalSession!!
+
+            // Case A: Split [h1, h2, h3] (while h0 is outside split), zoom h1, close h1 via closeSessionsAndReflow
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_3_TOP_WIDE, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            // Ensure split contains [h1, h2, h3]
+            val applyMethod = TermuxActivity::class.java.getDeclaredMethod("applySplitState", SplitPaneState::class.java, Boolean::class.javaPrimitiveType)
+            applyMethod.isAccessible = true
+            applyMethod.invoke(
+                activity,
+                SplitPaneState(SplitLayoutPreset.SPLIT_3_TOP_WIDE, listOf(h1.mHandle, h2.mHandle, h3.mHandle), 0),
+                true
+            )
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+            assertSame(h1, activity.currentSession)
+
+            // Closing zoomed h1 should fall back to input-enabled pre-zoom peer h2 (not unrelated h0) and keep valid zoom
+            val closed = activity.closeSessionsAndReflow(listOf(h1.mHandle))
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(1, closed)
+            assertSame("Should prefer live input-enabled pre-zoom peer h2 over unrelated h0", h2, activity.currentSession)
+            assertTrue("Zoom should remain valid while h2 is in pruned pre-zoom [h2, h3]", activity.isPaneZoomed)
+
+            // Case B: Unzoom first, make remaining pre-zoom peers non-input-enabled, add h4, split [h4, h2, h3], zoom h4, then close h4
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertFalse(activity.isPaneZoomed)
+            h2.setInputEnabled(false)
+            h3.setInputEnabled(false)
+            val h4Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h4", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h4Termux)
+            val h4 = h4Termux.terminalSession!!
+            applyMethod.invoke(
+                activity,
+                SplitPaneState(SplitLayoutPreset.SPLIT_3_TOP_WIDE, listOf(h4.mHandle, h2.mHandle, h3.mHandle), 0),
+                true
+            )
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(activity.isPaneZoomed)
+
+            val splitContainerField = TermuxActivity::class.java.getDeclaredField("mSplitContainer")
+            splitContainerField.isAccessible = true
+            val splitContainer = splitContainerField.get(activity) as ViewGroup
+            assertEquals(2, splitContainer.childCount)
+
+            // Closing h4 falls back to input-enabled h0 (outside [h2, h3]); zoom, pill, and prefs MUST be cleared!
+            val closed2 = activity.closeSessionsAndReflow(listOf(h4.mHandle))
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(1, closed2)
+            assertSame(h0, activity.currentSession)
+            assertFalse("Zoom must be cleared when fallback session is outside pre-zoom peers", activity.isPaneZoomed)
+            assertEquals("Unzoom pill must be removed when fallback is outside pre-zoom peers", 1, splitContainer.childCount)
+            assertNull(service.savedPreZoomSplitPaneState)
+            assertNull(activity.preferences.splitPaneState)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stoppedWhileZoomed_directServiceRemoval_prunesServiceAndPrefsImmediatelyBeforeOnStart() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            val h2 = h2Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertNotNull(activity.preferences.splitPaneState)
+
+            // Stop Activity without detaching client (normal Home minimize)
+            activityController.pause().stop()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Remove hidden peer directly in service — service & SharedPreferences must prune immediately
+            service.removeTermuxSession(h2)
+            assertNull("Service pre-zoom must prune immediately even when client is still attached", service.savedPreZoomSplitPaneState)
+            assertNull("SharedPreferences must clear immediately before onStart in case process is killed", activity.preferences.splitPaneState)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun restorePreZoomSplitStateIfValid_nullActivityPreZoomWithStaleServicePreZoom_clearsPrefs() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+
+            // Simulate a recreated Activity (activity.mPreZoomSplitState == null) binding to a service
+            // whose saved pre-zoom state references a dead handle and is still persisted in SharedPreferences.
+            val stalePreZoom = SplitPaneState(SplitLayoutPreset.SPLIT_2_HORIZONTAL, listOf(h1.mHandle, "dead-handle"), 0)
+            service.setSavedPreZoomSplitPaneState(stalePreZoom)
+            service.setSavedSplitPaneState(SplitPaneState(SplitLayoutPreset.SINGLE, listOf(h1.mHandle), 0))
+            assertNotNull(activity.preferences.splitPaneState)
+
+            val preZoomField = TermuxActivity::class.java.getDeclaredField("mPreZoomSplitState")
+            preZoomField.isAccessible = true
+            preZoomField.set(activity, null)
+
+            val restorePreZoomMethod = TermuxActivity::class.java.getDeclaredMethod(
+                "restorePreZoomSplitStateIfValid",
+                SplitPaneState::class.java
+            )
+            restorePreZoomMethod.isAccessible = true
+            restorePreZoomMethod.invoke(activity, null)
+
+            assertFalse(activity.isPaneZoomed)
+            assertNull("Stale service pre-zoom state must be cleared", service.savedPreZoomSplitPaneState)
+            assertNull("Stale SharedPreferences must be cleared even when activity mPreZoomSplitState was already null", activity.preferences.splitPaneState)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun detachedService_selectSessionOutsidePreZoom_clearsPreZoomAndPrefs() {
+        val (activityController, serviceController) = createAttachedActivityAndService(initialSessions = 1)
+        try {
+            val activity = activityController.get()
+            val service = serviceController.get()
+            val h1 = service.getTermuxSession(0)!!.terminalSession!!
+            val h2Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h2", exitCode = 0, pendingPluginResult = false)
+            val h3Termux = createTestTermuxSession(activity.termuxTerminalSessionClient, "h3", exitCode = 0, pendingPluginResult = false)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h2Termux)
+            TermuxShellManager.getShellManager().mTermuxSessions.add(h3Termux)
+            val h3 = h3Termux.terminalSession!!
+
+            activity.applySplitLayout(h1.mHandle, SplitLayoutPreset.SPLIT_2_HORIZONTAL, 0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            activity.togglePaneZoom(0)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertNotNull(service.savedPreZoomSplitPaneState)
+            assertNotNull(activity.preferences.splitPaneState)
+
+            // Detach client and invoke background session selection for unrelated h3
+            service.unsetTermuxTerminalSessionClient(activity.termuxTerminalSessionClient)
+            val selectMethod = TermuxService::class.java.getDeclaredMethod("selectSessionInSavedSplitState", String::class.java)
+            selectMethod.isAccessible = true
+            selectMethod.invoke(service, h3.mHandle)
+
+            assertNull("Pre-zoom state must clear when detached service switches to session outside pre-zoom", service.savedPreZoomSplitPaneState)
+            assertNull("SharedPreferences must clear stale pre-zoom split state", activity.preferences.splitPaneState)
+            assertEquals(listOf(h3.mHandle), service.savedSplitPaneState!!.paneSessionHandles)
         } finally {
             activityController.pause().stop().destroy()
             serviceController.destroy()

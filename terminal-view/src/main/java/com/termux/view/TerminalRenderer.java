@@ -173,6 +173,7 @@ public final class TerminalRenderer {
     private int[] mRunUnderlineColor = new int[128];
     final float mLineSpacingMultiplier;
     final boolean mFontLigaturesEnabled;
+    private int mBackgroundAlpha = 255;
 
     private static final int RUN_META_NEXT_BLANK = 1;
     private static final int RUN_META_IS_URL = 2;
@@ -824,6 +825,19 @@ public final class TerminalRenderer {
         render(mEmulator, canvas, topRow, selectionY1, selectionY2, selectionX1, selectionX2, drawCursor, false);
     }
 
+    public void setBackgroundAlpha(int alpha) {
+        mBackgroundAlpha = Math.max(0, Math.min(255, alpha));
+    }
+
+    public int getBackgroundAlpha() {
+        return mBackgroundAlpha;
+    }
+
+    static int resolveCanvasClearColorWithAlpha(int canvasClearColor, int backgroundAlpha) {
+        int clamped = Math.max(0, Math.min(255, backgroundAlpha));
+        return (canvasClearColor & 0x00FFFFFF) | (clamped << 24);
+    }
+
     public void setGraphicsInvalidator(Runnable invalidator) {
         mGraphicsRenderer.setGraphicsInvalidator(invalidator);
     }
@@ -960,7 +974,11 @@ public final class TerminalRenderer {
             ? (mActivePalette[4] ^ (mActivePalette[12] * 31) ^ (mActivePalette[14] * 131))
             : 0;
 
-        canvas.drawColor(canvasClearColor, PorterDuff.Mode.SRC);
+        if (mBackgroundAlpha >= 255) {
+            canvas.drawColor(canvasClearColor, PorterDuff.Mode.SRC);
+        } else if (mBackgroundAlpha > 0) {
+            canvas.drawColor(resolveCanvasClearColorWithAlpha(canvasClearColor, mBackgroundAlpha), PorterDuff.Mode.SRC_OVER);
+        }
 
         final int cellsStartInt = 16;
         if (cellsStartInt + columns * rows * 4 > totalInts) {

@@ -106,11 +106,14 @@ fun TermuxExpressiveSettingsScreen(
                 appVersion = appVersion,
                 navigation = callbacks.navigation,
                 onNavigateRoute = { currentRoute = it },
-                modifier = contentModifier
+                modifier = contentModifier,
+                corePrefs = uiState.corePrefs
             )
             SettingsRoute.APPEARANCE_TERMINAL -> TermuxAppearanceSettingsContent(
                 corePrefs = uiState.corePrefs,
                 callbacks = callbacks.core,
+                onOpenStyling = callbacks.navigation.onOpenStyling,
+                onOpenBackgroundStyling = callbacks.navigation.onOpenBackgroundStyling,
                 onPickTarget = { activeAppearanceTarget = it },
                 modifier = contentModifier
             )
@@ -447,6 +450,7 @@ fun TermuxExpressiveSettingsScreen(
     appVersion: String,
     onNavigateBack: () -> Unit,
     onOpenStyling: () -> Unit,
+    onOpenBackgroundStyling: () -> Unit = {},
     onOpenExtraKeysEditor: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     onOpenAbout: () -> Unit,
@@ -571,6 +575,7 @@ fun TermuxExpressiveSettingsScreen(
             navigation = TermuxSettingsNavigationCallbacks(
                 onNavigateBack = onNavigateBack,
                 onOpenStyling = onOpenStyling,
+                onOpenBackgroundStyling = onOpenBackgroundStyling,
                 onOpenExtraKeysEditor = onOpenExtraKeysEditor,
                 onOpenHelp = onOpenHelp,
                 onOpenAbout = onOpenAbout,

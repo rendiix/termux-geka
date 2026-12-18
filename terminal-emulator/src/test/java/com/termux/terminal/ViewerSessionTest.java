@@ -50,6 +50,12 @@ public class ViewerSessionTest extends TestCase {
         assertFalse(session.isViewerMode());
         assertFalse(session.isInputEnabled());
         assertEquals("https://example.com/a.mp4", session.getMediaSource());
+        assertTrue("Media session should report running even before initializeEmulator", session.isRunning());
+
+        TerminalSession viewerBeforeInit = TerminalSession.createViewerSession(200, false, null);
+        assertTrue("Viewer session should report running even before initializeEmulator", viewerBeforeInit.isRunning());
+        viewerBeforeInit.finishIfRunning();
+        assertFalse(viewerBeforeInit.isRunning());
 
         session.initializeEmulator(40, 10, 0, 0);
         assertTrue(session.isRunning());

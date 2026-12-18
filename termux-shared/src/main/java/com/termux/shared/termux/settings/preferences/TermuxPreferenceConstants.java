@@ -301,6 +301,15 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_TERMINAL_LINE_SPACING = "terminal_line_spacing";
         public static final int DEFAULT_VALUE_TERMINAL_LINE_SPACING = 100;
 
+        /**
+         * Terminal background opacity (0..100%) applied over optional portrait/landscape background picture.
+         */
+        public static final String KEY_TERMINAL_BACKGROUND_OPACITY = "terminal_background_opacity";
+        public static final int MIN_TERMINAL_BACKGROUND_OPACITY = 0;
+        public static final int MAX_TERMINAL_BACKGROUND_OPACITY = 100;
+        public static final int DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY = 100;
+        public static final int DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY_WITH_IMAGE = 75;
+
     }
 
 

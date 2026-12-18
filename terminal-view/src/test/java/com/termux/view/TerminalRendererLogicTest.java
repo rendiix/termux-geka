@@ -329,4 +329,14 @@ public class TerminalRendererLogicTest {
             View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL,
             TerminalView.Api35FrameRateHelper.resolveCategory(true, true)));
     }
+
+    @Test
+    public void testResolveCanvasClearColorWithAlpha() {
+        int color = 0xFF1A2B3C;
+        Assert.assertEquals(0x001A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, 0));
+        Assert.assertEquals(0x801A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, 128));
+        Assert.assertEquals(0xFF1A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, 255));
+        Assert.assertEquals(0x001A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, -42));
+        Assert.assertEquals(0xFF1A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, 999));
+    }
 }

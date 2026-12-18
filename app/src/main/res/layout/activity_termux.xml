@@ -16,6 +16,13 @@
         android:layout_marginVertical="0dp"
         android:orientation="vertical">
 
+        <com.termux.app.terminal.TerminalBackgroundView
+            android:id="@+id/terminal_background_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            android:importantForAccessibility="no" />
+
         <androidx.drawerlayout.widget.DrawerLayout
             android:id="@+id/drawer_layout"
             android:layout_width="match_parent"

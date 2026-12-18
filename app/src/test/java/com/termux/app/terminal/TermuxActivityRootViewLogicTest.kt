@@ -1,5 +1,7 @@
 package com.termux.app.terminal
 
+import android.view.ViewGroup
+import com.termux.app.terminal.io.FullScreenWorkAround
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -48,5 +50,65 @@ class TermuxActivityRootViewLogicTest {
         assertEquals(120, TermuxActivityRootView.computeTargetBottomMargin(120, 0, 2000, true, false))
         assertEquals(120, TermuxActivityRootView.computeTargetBottomMargin(120, 2000, 0, true, false))
         assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(-10, 0, 2000, true, false))
+    }
+
+    @Test
+    fun computeTargetBottomMargin_mitigatesPhysicalDisplayOverflowWhenImeHiddenWithoutSwipeBackBounce() {
+        // Normal phone in fullscreen with IME hidden: container fits within display (2400 <= 2400)
+        // Even if windowAvailableBottom lags at 1500 during swipe-back IME dismissal, or stale margin=96 is present, margin clears to 0
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(0, 1500, 2400, 2400, 2400, false, false))
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(176, 1500, 2224, 2400, 2400, false, false))
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(96, 2400, 2400, 2400, 2400, false, false))
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(176, 1500, 2400, 2400, 2400, false, true))
+
+        // Cleanly letterboxed below notch (window [0, 104, 1080, 2400]): containerBottomOnScreen == 2400 -> 0 margin
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(0, 2400, 2400, 2400, 2400, false, false))
+
+        // Broken OEM notch shift pushes container 104px past physical displayBottom (2504 > 2400):
+        // margin reconciles to 104px so lower Extra Keys row is pulled back on screen
+        assertEquals(104, TermuxActivityRootView.computeTargetBottomMargin(0, 2400, 2504, 2504, 2400, false, false))
+
+        // Fixed-point stability once 104px margin brings bottomSpaceViewBottom == 2400 while container stays at 2504
+        assertEquals(104, TermuxActivityRootView.computeTargetBottomMargin(104, 2400, 2400, 2504, 2400, false, false))
+
+        // Leaving fullscreen restores normal container geometry (containerBottomOnScreen == 2400) -> resets cleanly to 0
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(104, 2400, 2296, 2400, 2400, false, false))
+    }
+
+    @Test
+    fun computePhysicalDisplayOverflow_subtractsRootPaddingBottomWithoutDoubleCounting() {
+        assertEquals(0, TermuxActivityRootView.computePhysicalDisplayOverflow(2400, 2400, 0))
+        assertEquals(104, TermuxActivityRootView.computePhysicalDisplayOverflow(2504, 2400, 0))
+        assertEquals(56, TermuxActivityRootView.computePhysicalDisplayOverflow(2504, 2400, 48))
+        assertEquals(0, TermuxActivityRootView.computePhysicalDisplayOverflow(2504, 2400, 104))
+        assertEquals(0, TermuxActivityRootView.computePhysicalDisplayOverflow(2504, 2400, 132))
+
+        // 8-arg overload respects rootPaddingBottom when IME is hidden (and during IME hide animation)
+        assertEquals(56, TermuxActivityRootView.computeTargetBottomMargin(0, 2400, 2456, 2504, 2400, 48, false, false))
+        assertEquals(0, TermuxActivityRootView.computeTargetBottomMargin(104, 2400, 2372, 2504, 2400, 132, false, false))
+        assertEquals(104, TermuxActivityRootView.computeTargetBottomMargin(104, 1500, 2400, 2504, 2400, 0, false, true))
+    }
+
+    @Test
+    fun fullScreenWorkAround_computeTargetChildHeight_handlesNotchImePaddingAndOemShift() {
+        val matchParent = ViewGroup.LayoutParams.MATCH_PARENT
+
+        // Top notch (104px) with IME hidden -> MATCH_PARENT
+        assertEquals(matchParent, FullScreenWorkAround.computeTargetChildHeight(0, 2400, 2400, 2400, 0, 0))
+
+        // Top notch (104px) + IME 800px ALREADY reserved by paddingBottom=800 -> MUST stay MATCH_PARENT (no double shrink!)
+        assertEquals(matchParent, FullScreenWorkAround.computeTargetChildHeight(0, 2400, 2400, 1600, 800, 0))
+
+        // Top notch (104px) + IME 800px NOT reserved by paddingBottom (paddingBottom=0) -> shrink to 1600
+        assertEquals(1600, FullScreenWorkAround.computeTargetChildHeight(0, 2400, 2400, 1600, 0, 0))
+
+        // Letterboxed below notch (containerTop=104, containerHeight=2296, bottom=2400) + IME 800px, paddingBottom=0 -> 1496
+        assertEquals(1496, FullScreenWorkAround.computeTargetChildHeight(104, 2296, 2296, 1600, 0, 0))
+
+        // Broken OEM notch shift (containerTop=104, containerHeight=2400, bottom=2504) + IME paddingBottom=800 -> 2296 (104+2296-800 == 1600)
+        assertEquals(2296, FullScreenWorkAround.computeTargetChildHeight(104, 2400, 2400, 1600, 800, 0))
+
+        // Partial IME padding (680) + existing bottomMargin (120) already covers 800px occlusion -> MATCH_PARENT
+        assertEquals(matchParent, FullScreenWorkAround.computeTargetChildHeight(0, 2400, 2400, 1600, 680, 120))
     }
 }

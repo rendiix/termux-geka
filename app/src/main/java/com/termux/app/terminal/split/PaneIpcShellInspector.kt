@@ -222,7 +222,16 @@ internal object PaneIpcShellInspector {
         endSuffix: String
     ): TermuxPaneIpcServer.Companion.MarkedOutput? {
         val startIdx = transcript.lastIndexOf(startMarker)
-        if (startIdx < 0) return null
+        if (startIdx < 0) {
+            val endIdx = transcript.lastIndexOf(endPrefix)
+            if (endIdx < 0) return null
+            val codeStart = endIdx + endPrefix.length
+            val suffixIdx = transcript.indexOf(endSuffix, codeStart)
+            if (suffixIdx < 0) return null
+            val rc = transcript.substring(codeStart, suffixIdx).trim().toIntOrNull() ?: return null
+            val body = transcript.substring(0, endIdx).trimEnd('\r', '\n')
+            return TermuxPaneIpcServer.Companion.MarkedOutput(body, rc)
+        }
         var contentStart = startIdx + startMarker.length
         if (contentStart < transcript.length && transcript[contentStart] == '\r') contentStart++
         if (contentStart < transcript.length && transcript[contentStart] == '\n') contentStart++

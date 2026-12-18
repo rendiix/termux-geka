@@ -477,7 +477,6 @@
     <string name="styling_reset_colors_target">OLED Black</string>
     <string name="styling_reset_font_title">Reset Terminal Font</string>
     <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
-    <string name="styling_reset_both_title">Reset Colors &amp; Font</string>
     <string name="styling_error_apply_color">Failed to apply color theme: %1$s</string>
     <string name="styling_error_apply_font">Failed to apply font: %1$s</string>
     <string name="styling_error_load">Failed to load themes &amp; fonts: %1$s</string>
@@ -488,6 +487,39 @@
     <string name="styling_import_font_cd">Import font (.ttf / .otf)</string>
     <string name="styling_import_color_success">Imported custom color scheme</string>
     <string name="styling_import_font_success">Imported custom font</string>
+    <string name="styling_tab_background">Background</string>
+    <string name="styling_import_color_action">Import Color Theme (.properties)</string>
+    <string name="styling_import_font_action">Import Custom Font (.ttf / .otf)</string>
+    <string name="styling_bg_opacity_title">Background Opacity</string>
+    <string name="styling_bg_opacity_value">%1$d%%</string>
+    <string name="styling_bg_opacity_hint_no_image">Choose a portrait or landscape picture below to see opacity in effect</string>
+    <string name="styling_bg_picture_section">Background Picture</string>
+    <string name="styling_bg_picture_scope_note">Applies once across the full terminal canvas (not repeated per split pane)</string>
+    <string name="styling_bg_portrait_title">Portrait Picture</string>
+    <string name="styling_bg_landscape_title">Landscape Picture</string>
+    <string name="styling_bg_status_custom">Custom picture set</string>
+    <string name="styling_bg_status_not_set">Not set</string>
+    <string name="styling_bg_status_fallback_portrait">Not set (uses portrait picture)</string>
+    <string name="styling_bg_status_fallback_landscape">Not set (uses landscape picture)</string>
+    <string name="styling_bg_pick">Choose</string>
+    <string name="styling_bg_change">Change</string>
+    <string name="styling_bg_remove">Remove</string>
+    <string name="styling_bg_preview_portrait">Portrait</string>
+    <string name="styling_bg_preview_landscape">Landscape</string>
+    <string name="styling_bg_import_portrait_success">Portrait background picture saved</string>
+    <string name="styling_bg_import_landscape_success">Landscape background picture saved</string>
+    <string name="styling_bg_removed_portrait">Portrait background picture removed</string>
+    <string name="styling_bg_removed_landscape">Landscape background picture removed</string>
+    <string name="styling_error_apply_background">Failed to save background picture: %1$s</string>
+    <string name="styling_reset_background_title">Reset Background &amp; Opacity</string>
+    <string name="styling_reset_background_target" formatted="false">Clear pictures &amp; set 100% opacity</string>
+    <string name="styling_reset_all_title">Reset All Styling</string>
+    <string name="settings_section_theme_background">Theme, Font &amp; Background</string>
+    <string name="settings_background_title">Background Picture &amp; Opacity</string>
+    <string name="settings_background_summary_none">%1$d%% opacity • No picture</string>
+    <string name="settings_background_summary_portrait">%1$d%% opacity • Portrait</string>
+    <string name="settings_background_summary_landscape">%1$d%% opacity • Landscape</string>
+    <string name="settings_background_summary_both">%1$d%% opacity • Portrait &amp; Landscape</string>
 
     <!-- Extra Keys Editor -->
     <string name="extra_keys_settings_title">Extra Keys Editor</string>

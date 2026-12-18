@@ -29,7 +29,7 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     private final TermuxService mService;
     private final Handler mMainHandler;
     private final AtomicBoolean mDestroyed;
-    private volatile String mLastCreateFailureReason;
+    private final ThreadLocal<String> mLastCreateFailureReason = new ThreadLocal<>();
     private final Set<CountDownLatch> mActiveMainSyncLatches =
         Collections.newSetFromMap(new ConcurrentHashMap<>());
 
@@ -157,6 +157,12 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     }
 
     @Override
+    public boolean isSessionRunning(@NonNull String handle) {
+        TerminalSession ts = mService.getTerminalSessionForHandle(handle);
+        return ts != null && ts.isRunning();
+    }
+
+    @Override
     public SplitLayoutPreset applySplitOptions(@Nullable SplitLayoutPreset preset,
                                                boolean autoSplit,
                                                @Nullable String targetHandle,
@@ -174,9 +180,17 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
             if (handle == null) return null;
             if (!autoSplit && preset != null && focus && slotIndex != null) {
                 int clamped = Math.max(0, Math.min(slotIndex, preset.getSlotCount() - 1));
-                activity.applySplitLayout(handle, preset, clamped);
+                activity.applySplitLayout(handle, preset, clamped, true);
             } else {
                 activity.applyPanePlacement(handle, preset, autoSplit, slotIndex, focus);
+                if (!autoSplit && preset != null && preset != SplitLayoutPreset.SINGLE
+                    && activity.getCurrentSplitPreset().getSlotCount() < preset.getSlotCount()) {
+                    int existingSlot = activity.getSplitPaneSlotForHandle(handle);
+                    int resolvedSlot = slotIndex != null
+                        ? Math.max(0, Math.min(slotIndex, preset.getSlotCount() - 1))
+                        : (existingSlot >= 0 ? Math.min(existingSlot, preset.getSlotCount() - 1) : 0);
+                    activity.applySplitLayout(handle, preset, resolvedSlot, focus);
+                }
             }
             return activity.getCurrentSplitPreset();
         }, null);
@@ -202,65 +216,71 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
     @Override
     @Nullable
     public String getLastCreateFailureReason() {
-        return mLastCreateFailureReason;
+        return mLastCreateFailureReason.get();
     }
 
     @Override
     public SessionInfo createSession(@NonNull CreateOrEnsureRequest request) {
-        return runOnMainSync(() -> {
-            mLastCreateFailureReason = null;
-            TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
-            TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
-            if (activity == null) {
-                mLastCreateFailureReason = "Termux activity is not active";
-                return null;
-            }
-            if (mService.getTermuxSessionsSize() >= TermuxTerminalSessionActivityClient.getMaxSessions()) {
-                mLastCreateFailureReason = "Maximum session limit (" + TermuxTerminalSessionActivityClient.getMaxSessions() + ") reached";
-                return null;
-            }
-            TerminalSession.SessionMode mode = TerminalSession.SessionMode.fromWireName(request.getMode());
-            TerminalSession created = client.createSessionWithOptions(
-                mode,
-                request.getInputEnabled(),
-                request.getRemainOnExit(),
-                request.getName(),
-                request.getTitle(),
-                request.getExecCommand(),
-                false
+        AtomicReference<String> failureReason = new AtomicReference<>(null);
+        SessionInfo result = runOnMainSync(() -> createSessionOnMain(request, failureReason), null);
+        mLastCreateFailureReason.set(failureReason.get());
+        return result;
+    }
+
+    @Nullable
+    private SessionInfo createSessionOnMain(@NonNull CreateOrEnsureRequest request,
+                                            @NonNull AtomicReference<String> failureReason) {
+        TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
+        TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
+        if (activity == null) {
+            failureReason.set("Termux activity is not active");
+            return null;
+        }
+        if (mService.getTermuxSessionsSize() >= TermuxTerminalSessionActivityClient.getMaxSessions()) {
+            failureReason.set("Maximum session limit (" + TermuxTerminalSessionActivityClient.getMaxSessions() + ") reached");
+            return null;
+        }
+        TerminalSession.SessionMode mode = TerminalSession.SessionMode.fromWireName(request.getMode());
+        TerminalSession created = client.createSessionWithOptions(
+            mode,
+            request.getInputEnabled(),
+            request.getRemainOnExit(),
+            request.getName(),
+            request.getTitle(),
+            request.getExecCommand(),
+            false
+        );
+        if (created == null) {
+            failureReason.set("Failed to create session (limit reached or unavailable)");
+            return null;
+        }
+        if (request.getSplitPreset() != null || request.getAutoSplit() || request.getSlotIndex() != null) {
+            activity.applyPanePlacement(
+                created.mHandle,
+                request.getSplitPreset(),
+                request.getAutoSplit(),
+                request.getSlotIndex(),
+                request.getFocus()
             );
-            if (created == null) {
-                mLastCreateFailureReason = "Failed to create session (limit reached or unavailable)";
-                return null;
+        } else if (request.getFocus() && created.isInputEnabled()) {
+            client.setCurrentSession(created);
+        } else {
+            if (!created.isMediaMode() && created.getEmulator() == null && !created.isExited()) {
+                created.initializeEmulator(80, 24, 0, 0);
             }
-            if (request.getSplitPreset() != null || request.getAutoSplit() || request.getSlotIndex() != null) {
-                activity.applyPanePlacement(
-                    created.mHandle,
-                    request.getSplitPreset(),
-                    request.getAutoSplit(),
-                    request.getSlotIndex(),
-                    request.getFocus()
-                );
-            } else if (request.getFocus() && created.isInputEnabled()) {
-                client.setCurrentSession(created);
-            } else {
-                if (created.getEmulator() == null && !created.isExited()) {
-                    created.initializeEmulator(80, 24, 0, 0);
-                }
-                created.setForeground(false);
-            }
-            return findSessionInfo(created.mHandle);
-        }, null);
+            created.setForeground(false);
+        }
+        return findSessionInfo(created.mHandle);
     }
 
     @Override
     public SessionInfo ensureSession(@NonNull CreateOrEnsureRequest request) {
-        return runOnMainSync(() -> {
-            mLastCreateFailureReason = null;
+        AtomicReference<String> failureReason = new AtomicReference<>(null);
+        SessionInfo result = runOnMainSync(() -> {
             TermuxTerminalSessionActivityClient client = mService.getTermuxTerminalSessionActivityClient();
             TermuxActivity activity = (client != null && client.isActivityActive()) ? client.getActivity() : null;
             if (activity == null) {
-                mLastCreateFailureReason = "Termux activity is not active";
+                failureReason.set("Termux activity is not active");
                 return null;
             }
 
@@ -282,9 +302,10 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                 if (request.getTitle() != null && !request.getTitle().trim().isEmpty()) {
                     existing.setExplicitTitle(request.getTitle().trim());
                 }
+                boolean mediaSourceUpdated = false;
                 if (existing.isMediaMode() && request.getExecCommand() != null && !request.getExecCommand().trim().isEmpty()) {
                     existing.setMediaSource(request.getExecCommand().trim());
-                    activity.refreshMediaPanes();
+                    mediaSourceUpdated = true;
                 }
                 if (request.getSplitPreset() != null || request.getAutoSplit()
                     || request.getSlotIndex() != null || !activity.isSessionVisibleInAnyPane(existing)) {
@@ -295,15 +316,22 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                         request.getSlotIndex(),
                         request.getFocus()
                     );
-                } else if (request.getFocus() && existing.isInputEnabled()) {
-                    int slot = activity.getSplitPaneSlotForHandle(existing.mHandle);
-                    if (slot >= 0) activity.focusSplitPane(slot);
+                } else {
+                    if (mediaSourceUpdated) {
+                        activity.refreshMediaPanes();
+                    }
+                    if (request.getFocus() && existing.isInputEnabled()) {
+                        int slot = activity.getSplitPaneSlotForHandle(existing.mHandle);
+                        if (slot >= 0) activity.focusSplitPane(slot);
+                    }
                 }
                 return findSessionInfo(existing.mHandle);
             }
 
-            return createSession(request);
+            return createSessionOnMain(request, failureReason);
         }, null);
+        mLastCreateFailureReason.set(failureReason.get());
+        return result;
     }
 
     @Override
@@ -313,7 +341,7 @@ final class TermuxServicePaneIpcBridge implements TermuxPaneIpcServer.PaneIpcBri
                                @Nullable String title,
                                @NonNull String scrollMode) {
         TerminalSession ts = mService.getTerminalSessionForHandle(handle);
-        if (ts == null || ts.isExited()) return false;
+        if (ts == null || ts.isExited() || ts.isMediaMode()) return false;
         if (ts.getEmulator() == null) {
             boolean initialized = runOnMainSync(() -> {
                 if (ts.getEmulator() == null && !ts.isExited()) {

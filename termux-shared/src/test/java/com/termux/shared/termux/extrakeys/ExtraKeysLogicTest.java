@@ -84,4 +84,31 @@ public class ExtraKeysLogicTest {
         Assert.assertTrue(ExtraKeysView.contrastRatio(lowContrast[4], lowContrast[3]) >= 4.5d);
     }
 
+    @Test
+    public void testResolveTranslucentButtonBackground() {
+        int base = 0xFF2B2930;
+        int atZero = ExtraKeysView.resolveTranslucentButtonBackground(base, 0);
+        Assert.assertEquals(128, (atZero >>> 24) & 0xFF);
+        Assert.assertEquals(base & 0x00FFFFFF, atZero & 0x00FFFFFF);
+
+        int atHalf = ExtraKeysView.resolveTranslucentButtonBackground(base, 128);
+        Assert.assertEquals(173, (atHalf >>> 24) & 0xFF);
+
+        int atHigh = ExtraKeysView.resolveTranslucentButtonBackground(base, 240);
+        Assert.assertEquals(235, (atHigh >>> 24) & 0xFF);
+    }
+
+    @Test
+    public void testResolveContainerViewBackground() {
+        // Translucent container colors must resolve to transparent (0) so ExtraKeysView never double-paints over ViewPager
+        Assert.assertEquals(0, ExtraKeysView.resolveContainerViewBackground(0x001E1E2E));
+        Assert.assertEquals(0, ExtraKeysView.resolveContainerViewBackground(0x801E1E2E));
+        Assert.assertEquals(0, ExtraKeysView.resolveContainerViewBackground(0xFE1E1E2E));
+
+        // Opaque container colors must be preserved verbatim
+        Assert.assertEquals(0xFF1E1E2E, ExtraKeysView.resolveContainerViewBackground(0xFF1E1E2E));
+        Assert.assertEquals(0xFFFFFFFF, ExtraKeysView.resolveContainerViewBackground(0xFFFFFFFF));
+        Assert.assertEquals(0xFF000000, ExtraKeysView.resolveContainerViewBackground(0xFF000000));
+    }
+
 }

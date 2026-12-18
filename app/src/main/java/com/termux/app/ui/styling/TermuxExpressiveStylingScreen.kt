@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.termux.R
+import com.termux.app.styling.BackgroundOrientation
 import com.termux.app.styling.STYLING_CUSTOM_ID
 import com.termux.app.styling.StylingTab
 import com.termux.app.ui.components.ExpressiveDialogSurface
@@ -76,6 +77,41 @@ fun TermuxExpressiveStylingScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importCustomFont(uri)
+    }
+
+    val portraitBgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBackgroundImage(uri, BackgroundOrientation.PORTRAIT)
+    }
+
+    val landscapeBgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBackgroundImage(uri, BackgroundOrientation.LANDSCAPE)
+    }
+
+    val launchImportColor = {
+        colorImportLauncher.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+    }
+    val launchImportFont = {
+        fontImportLauncher.launch(
+            arrayOf(
+                "font/ttf",
+                "font/otf",
+                "application/x-font-ttf",
+                "application/x-font-opentype",
+                "application/octet-stream",
+                "*/*"
+            )
+        )
+    }
+    val launchPickBackground: (BackgroundOrientation) -> Unit = { orientation ->
+        if (orientation == BackgroundOrientation.PORTRAIT) {
+            portraitBgLauncher.launch(arrayOf("image/*"))
+        } else {
+            landscapeBgLauncher.launch(arrayOf("image/*"))
+        }
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -110,24 +146,26 @@ fun TermuxExpressiveStylingScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            if (state.selectedTab == StylingTab.COLORS) {
-                                colorImportLauncher.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
-                            } else {
-                                fontImportLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"))
-                            }
-                        },
-                        enabled = !state.isLoading && !state.isApplying
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.UploadFile,
-                            contentDescription = if (state.selectedTab == StylingTab.COLORS) {
-                                stringResource(R.string.styling_import_color_cd)
-                            } else {
-                                stringResource(R.string.styling_import_font_cd)
-                            }
-                        )
+                    if (state.selectedTab != StylingTab.BACKGROUND) {
+                        IconButton(
+                            onClick = {
+                                if (state.selectedTab == StylingTab.COLORS) {
+                                    launchImportColor()
+                                } else {
+                                    launchImportFont()
+                                }
+                            },
+                            enabled = !state.isLoading && !state.isApplying
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.UploadFile,
+                                contentDescription = if (state.selectedTab == StylingTab.COLORS) {
+                                    stringResource(R.string.styling_import_color_cd)
+                                } else {
+                                    stringResource(R.string.styling_import_font_cd)
+                                }
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { showResetDialog = true },
@@ -170,7 +208,9 @@ fun TermuxExpressiveStylingScreen(
                             colorLabel = state.previewColorLabel,
                             fontLabel = state.previewFontLabel,
                             isCustomColor = state.activeColorId == STYLING_CUSTOM_ID,
-                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID
+                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID,
+                            backgroundBitmap = state.activePreviewBitmap,
+                            backgroundOpacityPercent = state.backgroundState.opacityPercent
                         )
                     } else {
                         TerminalLivePreviewCard(
@@ -179,7 +219,12 @@ fun TermuxExpressiveStylingScreen(
                             colorLabel = state.previewColorLabel,
                             fontLabel = state.previewFontLabel,
                             isCustomColor = state.activeColorId == STYLING_CUSTOM_ID,
-                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID
+                            isCustomFont = state.activeFontId == STYLING_CUSTOM_ID,
+                            backgroundBitmap = state.activePreviewBitmap,
+                            backgroundOpacityPercent = state.backgroundState.opacityPercent,
+                            previewOrientation = state.previewOrientation,
+                            showOrientationToggle = state.backgroundState.hasAnyImage || state.selectedTab == StylingTab.BACKGROUND,
+                            onSelectPreviewOrientation = viewModel::selectPreviewOrientation
                         )
                     }
 
@@ -193,7 +238,8 @@ fun TermuxExpressiveStylingScreen(
                     onSelectTab = viewModel::selectTab
                 )
 
-                val showSearchField = state.selectedTab == StylingTab.COLORS || state.allFonts.size > 2
+                val showSearchField = state.selectedTab == StylingTab.COLORS ||
+                    (state.selectedTab == StylingTab.FONTS && state.allFonts.size > 2)
                 if (showSearchField) {
                     Spacer(modifier = Modifier.height(8.dp))
 
@@ -222,8 +268,13 @@ fun TermuxExpressiveStylingScreen(
                     state = state,
                     onSelectColor = viewModel::selectColor,
                     onOpenColorLicense = viewModel::openColorLicense,
+                    onImportColor = launchImportColor,
                     onSelectFont = viewModel::selectFont,
                     onOpenFontLicense = viewModel::openFontLicense,
+                    onImportFont = launchImportFont,
+                    onOpacityChange = viewModel::updateBackgroundOpacity,
+                    onPickBackground = launchPickBackground,
+                    onClearBackground = viewModel::clearBackgroundImage,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -240,6 +291,10 @@ fun TermuxExpressiveStylingScreen(
             onResetFont = {
                 showResetDialog = false
                 viewModel.resetFontToDefault()
+            },
+            onResetBackground = {
+                showResetDialog = false
+                viewModel.resetBackgroundToDefault()
             },
             onResetAll = {
                 showResetDialog = false
@@ -282,8 +337,13 @@ private fun StylingItemsList(
     state: StylingUiState,
     onSelectColor: (com.termux.app.styling.ColorThemeItem) -> Unit,
     onOpenColorLicense: (com.termux.app.styling.ColorThemeItem) -> Unit,
+    onImportColor: () -> Unit,
     onSelectFont: (com.termux.app.styling.FontItem) -> Unit,
     onOpenFontLicense: (com.termux.app.styling.FontItem) -> Unit,
+    onImportFont: () -> Unit,
+    onOpacityChange: (Int) -> Unit,
+    onPickBackground: (BackgroundOrientation) -> Unit,
+    onClearBackground: (BackgroundOrientation) -> Unit,
     modifier: Modifier = Modifier
 ) {
     when {
@@ -307,6 +367,16 @@ private fun StylingItemsList(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = modifier.fillMaxWidth()
                 ) {
+                    if (state.activeColorId == STYLING_CUSTOM_ID) {
+                        item(key = "custom_color_active", contentType = "custom_color") {
+                            CustomActiveStylingRow(
+                                title = stringResource(R.string.styling_custom_color_file),
+                                badge = stringResource(R.string.styling_custom_color),
+                                previewFontFamily = state.previewFontFamily,
+                                previewPalette = state.previewPalette
+                            )
+                        }
+                    }
                     items(
                         items = state.filteredColors,
                         key = { it.id },
@@ -319,11 +389,19 @@ private fun StylingItemsList(
                             onLicenseClick = onOpenColorLicense
                         )
                     }
+                    item(key = "import_custom_color", contentType = "action") {
+                        ImportStylingActionRow(
+                            label = stringResource(R.string.styling_import_color_action),
+                            enabled = !state.isApplying,
+                            onClick = onImportColor
+                        )
+                    }
                 }
             }
         }
-        else -> {
-            if (state.filteredFonts.isEmpty()) {
+        state.selectedTab == StylingTab.FONTS -> {
+            val displayedFonts = if (state.allFonts.size > 2) state.filteredFonts else state.allFonts
+            if (displayedFonts.isEmpty()) {
                 EmptyStylingResult(
                     message = stringResource(R.string.styling_empty_fonts),
                     modifier = modifier
@@ -334,8 +412,17 @@ private fun StylingItemsList(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = modifier.fillMaxWidth()
                 ) {
+                    if (state.activeFontId == STYLING_CUSTOM_ID) {
+                        item(key = "custom_font_active", contentType = "custom_font") {
+                            CustomActiveStylingRow(
+                                title = stringResource(R.string.styling_custom_font_file),
+                                badge = stringResource(R.string.styling_custom_font),
+                                previewFontFamily = state.previewFontFamily
+                            )
+                        }
+                    }
                     items(
-                        items = state.filteredFonts,
+                        items = displayedFonts,
                         key = { it.id },
                         contentType = { "font" }
                     ) { item ->
@@ -346,8 +433,27 @@ private fun StylingItemsList(
                             onLicenseClick = onOpenFontLicense
                         )
                     }
+                    item(key = "import_custom_font", contentType = "action") {
+                        ImportStylingActionRow(
+                            label = stringResource(R.string.styling_import_font_action),
+                            enabled = !state.isApplying,
+                            onClick = onImportFont
+                        )
+                    }
                 }
             }
+        }
+        else -> {
+            BackgroundStylingTabContent(
+                backgroundState = state.backgroundState,
+                portraitBitmap = state.portraitPreviewBitmap,
+                landscapeBitmap = state.landscapePreviewBitmap,
+                isBusy = state.isApplying,
+                onOpacityChange = onOpacityChange,
+                onPickImage = onPickBackground,
+                onClearImage = onClearBackground,
+                modifier = modifier
+            )
         }
     }
 }

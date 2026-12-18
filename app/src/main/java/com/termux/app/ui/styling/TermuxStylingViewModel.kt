@@ -1,12 +1,15 @@
 package com.termux.app.ui.styling
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.termux.R
+import com.termux.app.styling.BackgroundImageState
+import com.termux.app.styling.BackgroundOrientation
 import com.termux.app.styling.ColorFilter
 import com.termux.app.styling.ColorPalettePreview
 import com.termux.app.styling.ColorThemeItem
@@ -14,7 +17,9 @@ import com.termux.app.styling.FontItem
 import com.termux.app.styling.STYLING_CUSTOM_ID
 import com.termux.app.styling.STYLING_DEFAULT_ID
 import com.termux.app.styling.StylingTab
+import com.termux.app.styling.TermuxBackgroundRepository
 import com.termux.app.styling.TermuxStylingRepository
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.terminal.TerminalColorScheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,17 +58,36 @@ data class StylingUiState(
     val previewFontLabel: String = TermuxStylingRepository.DEFAULT_FONT_LABEL,
     val isApplyingColor: Boolean = false,
     val isApplyingFont: Boolean = false,
+    val isApplyingBackground: Boolean = false,
+    val backgroundState: BackgroundImageState = BackgroundImageState(),
+    val portraitPreviewBitmap: Bitmap? = null,
+    val landscapePreviewBitmap: Bitmap? = null,
+    val previewOrientation: BackgroundOrientation = BackgroundOrientation.PORTRAIT,
     val licenseDialogTitle: String? = null,
     val licenseDialogContent: String? = null,
     val statusMessage: String? = null
 ) {
     val isApplying: Boolean
-        get() = isApplyingColor || isApplyingFont
+        get() = isApplyingColor || isApplyingFont || isApplyingBackground
+
+    val activePreviewBitmap: Bitmap?
+        get() = when (previewOrientation) {
+            BackgroundOrientation.PORTRAIT -> portraitPreviewBitmap ?: landscapePreviewBitmap
+            BackgroundOrientation.LANDSCAPE -> landscapePreviewBitmap ?: portraitPreviewBitmap
+        }
 }
 
-class TermuxStylingViewModel(application: Application) : AndroidViewModel(application) {
+class TermuxStylingViewModel internal constructor(
+    application: Application,
+    private val repository: TermuxStylingRepository,
+    private val backgroundRepository: TermuxBackgroundRepository
+) : AndroidViewModel(application) {
 
-    private val repository = TermuxStylingRepository(application)
+    constructor(application: Application) : this(
+        application = application,
+        repository = TermuxStylingRepository(application),
+        backgroundRepository = TermuxBackgroundRepository(application)
+    )
 
     private val _uiState = MutableStateFlow(StylingUiState())
     val uiState: StateFlow<StylingUiState> = _uiState.asStateFlow()
@@ -76,6 +100,7 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     private data class PendingColorApply(val seq: Long, val item: ColorThemeItem)
     private data class PendingFontApply(val seq: Long, val item: FontItem)
 
+    private var initialTabApplied: Boolean = false
     private var persistedColorId: String = STYLING_DEFAULT_ID
     private var persistedPalette: ColorPalettePreview = DEFAULT_PALETTE_PREVIEW
     private var persistedColorLabel: String = TermuxStylingRepository.DEFAULT_COLOR_LABEL
@@ -85,13 +110,29 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
 
     private val colorReqSeq = AtomicLong(0L)
     private val fontReqSeq = AtomicLong(0L)
+    private val opacityReqSeq = AtomicLong(0L)
     private val colorApplyChannel = Channel<PendingColorApply>(Channel.CONFLATED)
     private val fontApplyChannel = Channel<PendingFontApply>(Channel.CONFLATED)
+    private val opacityBroadcastChannel = Channel<Long>(Channel.CONFLATED)
 
     init {
         startColorApplyConsumer()
         startFontApplyConsumer()
+        startOpacityApplyConsumer()
         loadInitialData()
+    }
+
+    private fun startOpacityApplyConsumer() {
+        viewModelScope.launch {
+            for (seq in opacityBroadcastChannel) {
+                if (opacityReqSeq.get() != seq) continue
+                withContext(Dispatchers.IO) {
+                    if (opacityReqSeq.get() == seq) {
+                        backgroundRepository.sendBackgroundReloadBroadcast()
+                    }
+                }
+            }
+        }
     }
 
     private fun startColorApplyConsumer() {
@@ -187,17 +228,24 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
 
     private fun loadInitialData() {
         viewModelScope.launch {
+            val opacitySeqBeforeLoad = opacityReqSeq.get()
             try {
                 coroutineScope {
                     val colorsDeferred = async { repository.loadColorThemes() }
                     val fontsDeferred = async { repository.loadFonts() }
                     val activeColorDeferred = async { repository.detectActiveColorId() }
                     val activeFontDeferred = async { repository.detectActiveFontId() }
+                    val bgStateDeferred = async { backgroundRepository.loadState() }
+                    val portraitBmpDeferred = async { backgroundRepository.loadPreviewBitmap(BackgroundOrientation.PORTRAIT) }
+                    val landscapeBmpDeferred = async { backgroundRepository.loadPreviewBitmap(BackgroundOrientation.LANDSCAPE) }
 
                     val colors = colorsDeferred.await()
                     val fonts = fontsDeferred.await()
                     val activeColorId = activeColorDeferred.await()
                     val activeFontId = activeFontDeferred.await()
+                    val bgState = bgStateDeferred.await()
+                    val portraitBmp = portraitBmpDeferred.await()
+                    val landscapeBmp = landscapeBmpDeferred.await()
                     defaultColorTheme = colors.firstOrNull { it.isDefault }
 
                     val activeColorItem = colors.firstOrNull { it.id == activeColorId }
@@ -252,6 +300,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                         } else {
                             state.filteredColors
                         }
+                        val resolvedBgState = if (opacityReqSeq.get() != opacitySeqBeforeLoad) {
+                            bgState.copy(opacityPercent = state.backgroundState.opacityPercent)
+                        } else {
+                            bgState
+                        }
                         state.copy(
                             isLoading = false,
                             totalColorCount = colors.size,
@@ -263,7 +316,15 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
                             previewPalette = initialPalette,
                             previewFontFamily = previewFamily,
                             previewColorLabel = initialColorLabel,
-                            previewFontLabel = initialFontLabel
+                            previewFontLabel = initialFontLabel,
+                            backgroundState = resolvedBgState,
+                            portraitPreviewBitmap = portraitBmp,
+                            landscapePreviewBitmap = landscapeBmp,
+                            previewOrientation = if (!bgState.hasPortraitImage && bgState.hasLandscapeImage) {
+                                BackgroundOrientation.LANDSCAPE
+                            } else {
+                                BackgroundOrientation.PORTRAIT
+                            }
                         )
                     }
                 }
@@ -284,8 +345,191 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun applyInitialTabIfUnset(tab: StylingTab?) {
+        if (initialTabApplied) return
+        initialTabApplied = true
+        if (tab != null) {
+            selectTab(tab)
+        }
+    }
+
     fun selectTab(tab: StylingTab) {
+        initialTabApplied = true
         _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun selectPreviewOrientation(orientation: BackgroundOrientation) {
+        _uiState.update { it.copy(previewOrientation = orientation) }
+    }
+
+    fun updateBackgroundOpacity(percent: Int) {
+        val clamped = percent.coerceIn(
+            TERMUX_APP.MIN_TERMINAL_BACKGROUND_OPACITY,
+            TERMUX_APP.MAX_TERMINAL_BACKGROUND_OPACITY
+        )
+        val seq = opacityReqSeq.incrementAndGet()
+        _uiState.update { state ->
+            if (state.backgroundState.opacityPercent == clamped) {
+                state
+            } else {
+                state.copy(backgroundState = state.backgroundState.copy(opacityPercent = clamped))
+            }
+        }
+        // Persist immediately on the main thread so pressing Back never drops the update and
+        // background IO cannot overwrite SharedPreferences with a stale value; send reload
+        // broadcast asynchronously via conflated channel.
+        backgroundRepository.setOpacityPercent(clamped, sendReloadBroadcast = false)
+        opacityBroadcastChannel.trySend(seq)
+    }
+
+    fun importBackgroundImage(uri: Uri, orientation: BackgroundOrientation) {
+        viewModelScope.launch {
+            val hadAnyImageBefore = _uiState.value.backgroundState.hasAnyImage
+            val opacitySeqBefore = opacityReqSeq.get()
+            _uiState.update { it.copy(isApplyingBackground = true) }
+            val result = backgroundRepository.importBackgroundImage(uri, orientation)
+            val app = getApplication<Application>()
+            result.fold(
+                onSuccess = { previewBmp ->
+                    val refreshed = backgroundRepository.loadState()
+                    val shouldAutoDrop = !hadAnyImageBefore
+                        && opacityReqSeq.get() == opacitySeqBefore
+                        && _uiState.value.backgroundState.opacityPercent >= TERMUX_APP.MAX_TERMINAL_BACKGROUND_OPACITY
+                    val autoAppliedOpacity = if (shouldAutoDrop) {
+                        val seq = opacityReqSeq.incrementAndGet()
+                        val defaultWithImage = backgroundRepository.setOpacityPercent(
+                            TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY_WITH_IMAGE,
+                            sendReloadBroadcast = false
+                        )
+                        opacityBroadcastChannel.trySend(seq)
+                        defaultWithImage
+                    } else {
+                        null
+                    }
+                    val msgRes = if (orientation == BackgroundOrientation.PORTRAIT) {
+                        R.string.styling_bg_import_portrait_success
+                    } else {
+                        R.string.styling_bg_import_landscape_success
+                    }
+                    _uiState.update { state ->
+                        val resolvedOpacity = autoAppliedOpacity ?: state.backgroundState.opacityPercent
+                        state.copy(
+                            isApplyingBackground = false,
+                            backgroundState = refreshed.copy(opacityPercent = resolvedOpacity),
+                            portraitPreviewBitmap = if (orientation == BackgroundOrientation.PORTRAIT) previewBmp else state.portraitPreviewBitmap,
+                            landscapePreviewBitmap = if (orientation == BackgroundOrientation.LANDSCAPE) previewBmp else state.landscapePreviewBitmap,
+                            previewOrientation = orientation,
+                            statusMessage = app.getString(msgRes)
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isApplyingBackground = false,
+                            statusMessage = app.getString(
+                                R.string.styling_error_apply_background,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearBackgroundImage(orientation: BackgroundOrientation) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingBackground = true) }
+            val result = backgroundRepository.clearBackgroundImage(orientation)
+            val app = getApplication<Application>()
+            result.fold(
+                onSuccess = {
+                    val refreshed = backgroundRepository.loadState()
+                    val msgRes = if (orientation == BackgroundOrientation.PORTRAIT) {
+                        R.string.styling_bg_removed_portrait
+                    } else {
+                        R.string.styling_bg_removed_landscape
+                    }
+                    _uiState.update { state ->
+                        val nextPreviewOri = when {
+                            orientation == BackgroundOrientation.PORTRAIT && refreshed.hasLandscapeImage -> BackgroundOrientation.LANDSCAPE
+                            orientation == BackgroundOrientation.LANDSCAPE && refreshed.hasPortraitImage -> BackgroundOrientation.PORTRAIT
+                            else -> state.previewOrientation
+                        }
+                        state.copy(
+                            isApplyingBackground = false,
+                            backgroundState = refreshed.copy(opacityPercent = state.backgroundState.opacityPercent),
+                            portraitPreviewBitmap = if (orientation == BackgroundOrientation.PORTRAIT) null else state.portraitPreviewBitmap,
+                            landscapePreviewBitmap = if (orientation == BackgroundOrientation.LANDSCAPE) null else state.landscapePreviewBitmap,
+                            previewOrientation = nextPreviewOri,
+                            statusMessage = app.getString(msgRes)
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isApplyingBackground = false,
+                            statusMessage = app.getString(
+                                R.string.styling_error_apply_background,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun resetBackgroundToDefault() {
+        if (_uiState.value.isLoading) return
+        val resetSeq = opacityReqSeq.incrementAndGet()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingBackground = true) }
+            val result = backgroundRepository.resetBackgroundToDefaults()
+            val app = getApplication<Application>()
+            result.fold(
+                onSuccess = {
+                    val userAdjustedDuringReset = opacityReqSeq.get() != resetSeq
+                    if (userAdjustedDuringReset) {
+                        val latestUserOpacity = _uiState.value.backgroundState.opacityPercent
+                        val seq = opacityReqSeq.incrementAndGet()
+                        backgroundRepository.setOpacityPercent(latestUserOpacity, sendReloadBroadcast = false)
+                        opacityBroadcastChannel.trySend(seq)
+                    }
+                    _uiState.update { state ->
+                        val resolvedOpacity = if (userAdjustedDuringReset) {
+                            state.backgroundState.opacityPercent
+                        } else {
+                            TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY
+                        }
+                        state.copy(
+                            isApplyingBackground = false,
+                            backgroundState = BackgroundImageState(
+                                hasPortraitImage = false,
+                                hasLandscapeImage = false,
+                                opacityPercent = resolvedOpacity
+                            ),
+                            portraitPreviewBitmap = null,
+                            landscapePreviewBitmap = null,
+                            previewOrientation = BackgroundOrientation.PORTRAIT
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isApplyingBackground = false,
+                            statusMessage = app.getString(
+                                R.string.styling_error_apply_background,
+                                err.localizedMessage ?: app.getString(R.string.common_error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun updateSearch(query: String) {
@@ -426,9 +670,11 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
         if (_uiState.value.isLoading) return
         resetColorsToDefault()
         resetFontToDefault()
+        resetBackgroundToDefault()
     }
 
     fun importCustomColorScheme(uri: Uri) {
+        colorReqSeq.incrementAndGet()
         viewModelScope.launch {
             _uiState.update { it.copy(isApplyingColor = true) }
             val result = repository.importCustomColorScheme(uri)
@@ -465,6 +711,7 @@ class TermuxStylingViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun importCustomFont(uri: Uri) {
+        fontReqSeq.incrementAndGet()
         viewModelScope.launch {
             _uiState.update { it.copy(isApplyingFont = true) }
             val result = repository.importCustomFont(uri)

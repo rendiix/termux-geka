@@ -9,13 +9,18 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +34,7 @@ import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
+import com.termux.app.terminal.io.FullScreenWorkAround;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -39,7 +45,9 @@ import com.termux.shared.data.DataUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
 import com.termux.app.activities.SettingsActivity;
+import com.termux.app.styling.TermuxBackgroundRepository;
 import com.termux.app.styling.TermuxStylingManager;
+import com.termux.app.terminal.TerminalBackgroundView;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.app.settings.TermuxPropertiesRepository;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -70,6 +78,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.ViewCompat;
@@ -121,6 +130,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private SplitLayoutPreset mPendingSplitPreset;
     private ArrayList<String> mPendingSplitHandles;
     private int mPendingSplitActiveSlot = 0;
+    private float mPendingSplitPrimaryRatio = Float.NaN;
+    private float mPendingSplitSecondaryRatio = Float.NaN;
+    private SplitPaneState mPendingPreZoomSplitState = null;
     private boolean mBroadcastInputEnabled = false;
     private final TerminalView.InputMirror mBroadcastInputMirror = new TerminalView.InputMirror() {
         @Override
@@ -229,8 +241,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private long mAppliedFontGeneration = -1L;
     private long mAppliedExtraKeysGeneration = -1L;
     private long mAppliedPropertiesGeneration = -1L;
+    private long mAppliedBackgroundGeneration = -1L;
+    private long mAppliedBackgroundImageGeneration = -1L;
+    private TerminalBackgroundView mTerminalBackgroundView;
+    private int mLastBackgroundOrientation = Configuration.ORIENTATION_UNDEFINED;
+    private boolean mHasActiveBackgroundImage = false;
+    private int mActiveBackgroundAlpha = 255;
+    private String mLoadedBackgroundFilePath = null;
+    private long mLoadedBackgroundFileStamp = 0L;
+    private final AtomicInteger mBackgroundLoadGeneration = new AtomicInteger(0);
+    private static final ExecutorService sBackgroundLoadExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TermuxBgLoader");
+        t.setDaemon(true);
+        return t;
+    });
     private boolean mLastImeVisibleInFullscreen = false;
     private boolean mAppliedFullscreenPadding = false;
+    private final Rect mLastFullscreenPadding = new Rect();
     private SplitPaneState mPreZoomSplitState = null;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
@@ -238,6 +265,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private static final String ARG_SPLIT_PRESET = "split_preset";
     private static final String ARG_SPLIT_HANDLES = "split_handles";
     private static final String ARG_SPLIT_ACTIVE_SLOT = "split_active_slot";
+    private static final String ARG_SPLIT_PRIMARY_RATIO = "split_primary_ratio";
+    private static final String ARG_SPLIT_SECONDARY_RATIO = "split_secondary_ratio";
+    private static final String ARG_PRE_ZOOM_SPLIT_STATE = "pre_zoom_split_state";
 
     private static final String LOG_TAG = "TermuxActivity";
 
@@ -253,7 +283,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 mPendingSplitPreset = SplitLayoutPreset.fromId(savedPresetId);
                 mPendingSplitHandles = savedInstanceState.getStringArrayList(ARG_SPLIT_HANDLES);
                 mPendingSplitActiveSlot = savedInstanceState.getInt(ARG_SPLIT_ACTIVE_SLOT, 0);
+                mPendingSplitPrimaryRatio = savedInstanceState.getFloat(ARG_SPLIT_PRIMARY_RATIO, Float.NaN);
+                mPendingSplitSecondaryRatio = savedInstanceState.getFloat(ARG_SPLIT_SECONDARY_RATIO, Float.NaN);
             }
+            mPendingPreZoomSplitState = SplitPaneLayoutEngine.deserializeState(
+                savedInstanceState.getString(ARG_PRE_ZOOM_SPLIT_STATE)
+            );
         }
 
         // Delete ReportInfo serialized object files from cache older than 14 days
@@ -294,6 +329,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     if (mTerminalView != null) {
                         mTerminalView.resetCursorBlinker();
                     }
+                } else if (isPaneZoomed()) {
+                    togglePaneZoom(0);
                 } else {
                     finishActivityIfNotFinishing();
                 }
@@ -322,18 +359,109 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxActivityRootView.setActivity(this);
             mTermuxActivityRootView.setOnApplyWindowInsetsListener((v, insets) -> {
                 WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
-                TermuxActivityRootView.setStatusBarHeight(compat.getInsets(WindowInsetsCompat.Type.statusBars()).top);
-                mNavBarHeight = compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()).bottom;
+                int statusBarTop;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    statusBarTop = Math.max(
+                        compat.getInsets(WindowInsetsCompat.Type.statusBars()).top,
+                        compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
+                    );
+                    mNavBarHeight = compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()).bottom;
+                } else {
+                    @SuppressWarnings("deprecation")
+                    int sysTop = compat.getSystemWindowInsetTop();
+                    @SuppressWarnings("deprecation")
+                    int stableTop = compat.getStableInsetTop();
+                    @SuppressWarnings("deprecation")
+                    int stableBottom = compat.getStableInsetBottom();
+                    statusBarTop = Math.max(sysTop, stableTop);
+                    mNavBarHeight = stableBottom;
+                }
+                TermuxActivityRootView.setStatusBarHeight(statusBarTop);
 
                 Insets ime = compat.getInsets(WindowInsetsCompat.Type.ime());
                 boolean imeVisible = compat.isVisible(WindowInsetsCompat.Type.ime()) || ime.bottom > 0;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    mTermuxActivityRootView.setImeVisible(imeVisible);
-                }
+                boolean isFullScreen = mProperties != null && mProperties.isUsingFullScreen();
 
-                if (mProperties != null && mProperties.isUsingFullScreen()) {
-                    Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-                    if (mLastImeVisibleInFullscreen && !imeVisible) {
+                if (isFullScreen) {
+                    int imeBottom;
+                    boolean effectiveImeVisible;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        imeBottom = ime.bottom;
+                        effectiveImeVisible = imeVisible;
+                    } else {
+                        @SuppressWarnings("deprecation")
+                        int sysBottom = compat.getSystemWindowInsetBottom();
+                        @SuppressWarnings("deprecation")
+                        int stableBottom = Math.max(mNavBarHeight, compat.getStableInsetBottom());
+                        imeBottom = (sysBottom > stableBottom) ? sysBottom : 0;
+                        effectiveImeVisible = imeBottom > 0;
+                    }
+
+                    Insets cutout;
+                    androidx.core.view.DisplayCutoutCompat directCutout = compat.getDisplayCutout();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
+                        if (directCutout != null
+                            && cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
+                            cutout = Insets.of(
+                                directCutout.getSafeInsetLeft(),
+                                directCutout.getSafeInsetTop(),
+                                directCutout.getSafeInsetRight(),
+                                directCutout.getSafeInsetBottom()
+                            );
+                        }
+                    } else if (directCutout != null) {
+                        // On API 28-29, WindowInsetsCompat.getInsets(Type.displayCutout()) reads stale
+                        // mRootWindowInsets.getDisplayCutout() instead of the incoming WindowInsets.
+                        cutout = Insets.of(
+                            directCutout.getSafeInsetLeft(),
+                            directCutout.getSafeInsetTop(),
+                            directCutout.getSafeInsetRight(),
+                            directCutout.getSafeInsetBottom()
+                        );
+                    } else {
+                        // On API < 30, a null DisplayCutout on the incoming WindowInsets means no cutout
+                        // applies (do not fall back to compat.getInsets(Type.displayCutout()), which
+                        // reads stale mRootWindowInsets.getDisplayCutout() on API 28-29).
+                        cutout = Insets.NONE;
+                    }
+                    int navLeft = 0;
+                    int navTop = 0;
+                    int navRight = 0;
+                    int navBottom = 0;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Insets visibleNav = compat.getInsets(WindowInsetsCompat.Type.navigationBars());
+                        navLeft = visibleNav.left;
+                        navTop = visibleNav.top;
+                        navRight = visibleNav.right;
+                        navBottom = visibleNav.bottom;
+                        if (compat.isVisible(WindowInsetsCompat.Type.navigationBars())) {
+                            Insets stableNav = compat.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
+                            navLeft = Math.max(navLeft, stableNav.left);
+                            navTop = Math.max(navTop, stableNav.top);
+                            navRight = Math.max(navRight, stableNav.right);
+                            navBottom = Math.max(navBottom, stableNav.bottom);
+                        }
+                        Insets caption = compat.getInsets(WindowInsetsCompat.Type.captionBar());
+                        navTop = Math.max(navTop, caption.top);
+                    }
+
+                    Rect pad = TermuxActivityRootView.computeFullscreenPadding(
+                        cutout.left, cutout.top, cutout.right, cutout.bottom,
+                        navLeft, navTop, navRight, navBottom,
+                        imeBottom
+                    );
+                    mLastFullscreenPadding.set(pad);
+                    if (v.getPaddingLeft() != pad.left
+                        || v.getPaddingTop() != pad.top
+                        || v.getPaddingRight() != pad.right
+                        || v.getPaddingBottom() != pad.bottom) {
+                        v.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+                    }
+                    // Apply root padding BEFORE setImeVisible so physical-overflow reconciliation sees
+                    // the updated bottom padding rather than stale IME padding.
+                    mTermuxActivityRootView.setImeVisible(effectiveImeVisible);
+                    if (mLastImeVisibleInFullscreen && !effectiveImeVisible) {
                         v.post(() -> {
                             if (!isFinishing() && !isDestroyed() && mIsVisible
                                 && mProperties != null && mProperties.isUsingFullScreen()) {
@@ -341,18 +469,26 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                             }
                         });
                     }
-                    mLastImeVisibleInFullscreen = imeVisible;
+                    mLastImeVisibleInFullscreen = effectiveImeVisible;
                     mAppliedFullscreenPadding = true;
-                    if (v.getPaddingLeft() != cutout.left
-                        || v.getPaddingTop() != cutout.top
-                        || v.getPaddingRight() != cutout.right
-                        || v.getPaddingBottom() != ime.bottom) {
-                        v.setPadding(cutout.left, cutout.top, cutout.right, ime.bottom);
-                    }
                     android.view.WindowInsets consumed = WindowInsetsCompat.CONSUMED.toWindowInsets();
-                    return consumed != null ? consumed : insets;
+                    if (consumed != null) {
+                        return consumed;
+                    }
+                    @SuppressWarnings("deprecation")
+                    android.view.WindowInsets fallback = insets.consumeSystemWindowInsets().consumeStableInsets();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        @SuppressWarnings("deprecation")
+                        android.view.WindowInsets cutoutConsumed = fallback.consumeDisplayCutout();
+                        fallback = cutoutConsumed;
+                    }
+                    return fallback;
                 } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        mTermuxActivityRootView.setImeVisible(imeVisible);
+                    }
                     mLastImeVisibleInFullscreen = false;
+                    mLastFullscreenPadding.setEmpty();
                     if (mAppliedFullscreenPadding) {
                         mAppliedFullscreenPadding = false;
                         if (v.getPaddingLeft() != 0
@@ -471,6 +607,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 mExtraKeysView.requestLayout();
             }
         }
+        if (newConfig.orientation != mLastBackgroundOrientation) {
+            mLastBackgroundOrientation = newConfig.orientation;
+            reloadTerminalBackground(false, newConfig);
+        }
+        if (mProperties != null && mProperties.isUsingFullScreen()) {
+            hideSystemBarsForFullscreen();
+            if (mTermuxActivityRootView != null) {
+                ViewCompat.requestApplyInsets(mTermuxActivityRootView);
+            }
+        }
     }
 
     @Override
@@ -486,9 +632,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         SplitPaneState stateToPersist = resolveSplitStateForPersistence();
         if (!stateToPersist.getPaneSessionHandles().isEmpty()) {
             if (mTermuxService != null) {
+                mTermuxService.setSavedPreZoomSplitPaneState(mPreZoomSplitState);
                 mTermuxService.setSavedSplitPaneState(stateToPersist, true);
             } else if (mPreferences != null) {
-                mPreferences.setSplitPaneState(stateToPersist.isSplitMode() ? SplitPaneLayoutEngine.serializeState(stateToPersist) : null, true);
+                SplitPaneState prefState = (!stateToPersist.isSplitMode() && mPreZoomSplitState != null && mPreZoomSplitState.isSplitMode())
+                    ? mPreZoomSplitState : stateToPersist;
+                mPreferences.setSplitPaneState(prefState.isSplitMode() ? SplitPaneLayoutEngine.serializeState(prefState) : null, true);
             }
         }
 
@@ -558,6 +707,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mSplitContainer.releaseAllMediaPanes();
             mSplitContainer.setListener(null);
         }
+        mBackgroundLoadGeneration.incrementAndGet();
+        if (mTerminalBackgroundView != null) {
+            mTerminalBackgroundView.setOnAspectOrientationChangedListener(null);
+            mTerminalBackgroundView.clearBitmap();
+        }
 
         if (mIsInvalidState) return;
 
@@ -587,6 +741,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         savedInstanceState.putString(ARG_SPLIT_PRESET, stateToSave.getPreset().getId());
         savedInstanceState.putStringArrayList(ARG_SPLIT_HANDLES, new ArrayList<>(stateToSave.getPaneSessionHandles()));
         savedInstanceState.putInt(ARG_SPLIT_ACTIVE_SLOT, stateToSave.getActiveSlotIndex());
+        savedInstanceState.putFloat(ARG_SPLIT_PRIMARY_RATIO, stateToSave.getPrimaryRatio());
+        savedInstanceState.putFloat(ARG_SPLIT_SECONDARY_RATIO, stateToSave.getSecondaryRatio());
+        SplitPaneState preZoomToSave = mPreZoomSplitState != null ? mPreZoomSplitState : mPendingPreZoomSplitState;
+        String serializedPreZoom = (preZoomToSave != null && preZoomToSave.isSplitMode())
+            ? SplitPaneLayoutEngine.serializeState(preZoomToSave)
+            : null;
+        if (serializedPreZoom != null) {
+            savedInstanceState.putString(ARG_PRE_ZOOM_SPLIT_STATE, serializedPreZoom);
+        }
     }
 
 
@@ -882,8 +1045,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mTermuxTerminalViewClient = new TermuxTerminalViewClient(this, mTermuxTerminalSessionActivityClient);
 
         // Set termux terminal view and split container
+        mTerminalBackgroundView = findViewById(R.id.terminal_background_view);
+        mLastBackgroundOrientation = getResources().getConfiguration().orientation;
+        if (mTerminalBackgroundView != null) {
+            mTerminalBackgroundView.setOnAspectOrientationChangedListener(isLandscape -> {
+                Configuration cfg = getResources().getConfiguration();
+                if (cfg == null || cfg.orientation == Configuration.ORIENTATION_UNDEFINED) {
+                    reloadTerminalBackground(false, null);
+                }
+            });
+        }
         mSplitContainer = findViewById(R.id.terminal_split_container);
         if (mSplitContainer != null) {
+            mSplitContainer.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (mHasActiveBackgroundImage && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
+                    updateTerminalBackgroundMarginScrim();
+                }
+            });
             mSplitContainer.setListener(new TerminalSplitContainerView.Listener() {
                 @Override
                 public void onConfigureNewTerminalView(@NonNull TerminalView view) {
@@ -941,7 +1119,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mAppliedFontGeneration = TermuxStylingManager.getFontGeneration();
             mAppliedExtraKeysGeneration = TermuxStylingManager.getExtraKeysGeneration();
             mAppliedPropertiesGeneration = TermuxStylingManager.getPropertiesGeneration();
+            mAppliedBackgroundGeneration = TermuxStylingManager.getBackgroundGeneration();
+            mAppliedBackgroundImageGeneration = TermuxStylingManager.getBackgroundImageGeneration();
         }
+        reloadTerminalBackground(true);
     }
 
     private void setTermuxSessionsListView() {
@@ -1004,20 +1185,148 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxActivityBottomSpaceView.setBackgroundColor(bg);
         }
         ViewPager vp = getTerminalToolbarViewPager();
+        int toolbarBg = (mHasActiveBackgroundImage && mActiveBackgroundAlpha < 255)
+            ? ColorUtils.setAlphaComponent(bg, mActiveBackgroundAlpha)
+            : bg;
         if (vp != null) {
-            vp.setBackgroundColor(bg);
+            vp.setBackgroundColor(toolbarBg);
             View extraKeysRoot = vp.findViewById(R.id.terminal_toolbar_extra_keys_root);
             if (extraKeysRoot != null) {
-                extraKeysRoot.setBackgroundColor(bg);
+                extraKeysRoot.setBackgroundColor(
+                    (mHasActiveBackgroundImage && mActiveBackgroundAlpha < 255) ? Color.TRANSPARENT : bg
+                );
             }
         }
         if (mExtraKeysView != null) {
-            mExtraKeysView.applyTerminalPalette(bg, fg, cursor);
+            mExtraKeysView.applyTerminalPalette(toolbarBg, fg, cursor);
         }
         if (mSplitContainer != null) {
             mSplitContainer.updatePalette(bg, fg, cursor);
         }
+        updateTerminalBackgroundMarginScrim(bg);
         TerminalToolbarViewPager.applyComposerThemeColors(this);
+    }
+
+    @androidx.annotation.VisibleForTesting
+    public static boolean resolveIsLandscapeOrientation(int configOrientation, int fallbackWidth, int fallbackHeight) {
+        if (configOrientation == Configuration.ORIENTATION_LANDSCAPE) return true;
+        if (configOrientation == Configuration.ORIENTATION_PORTRAIT) return false;
+        return fallbackWidth > 0 && fallbackHeight > 0 && fallbackWidth > fallbackHeight;
+    }
+
+    private boolean resolveIsLandscapeForBackground(@Nullable Configuration config) {
+        Configuration cfg = config != null ? config : getResources().getConfiguration();
+        int orientation = cfg != null ? cfg.orientation : Configuration.ORIENTATION_UNDEFINED;
+        int fallbackW = 0;
+        int fallbackH = 0;
+        if (orientation == Configuration.ORIENTATION_UNDEFINED) {
+            View decor = getWindow() != null ? getWindow().getDecorView() : null;
+            if (decor != null && decor.getWidth() > 0 && decor.getHeight() > 0) {
+                fallbackW = decor.getWidth();
+                fallbackH = decor.getHeight();
+            } else if (mTerminalBackgroundView != null) {
+                fallbackW = mTerminalBackgroundView.getWidth();
+                fallbackH = mTerminalBackgroundView.getHeight();
+            }
+        }
+        return resolveIsLandscapeOrientation(orientation, fallbackW, fallbackH);
+    }
+
+    private void applyEffectiveBackgroundAlpha(int alpha) {
+        int clamped = Math.max(0, Math.min(255, alpha));
+        mActiveBackgroundAlpha = clamped;
+        if (mSplitContainer != null) {
+            mSplitContainer.setBackgroundAlpha(clamped);
+        }
+        for (TerminalView view : getAllPooledTerminalViews()) {
+            view.setBackgroundAlpha(clamped);
+        }
+    }
+
+    private void updateTerminalBackgroundMarginScrim() {
+        TerminalSession session = getCurrentSession();
+        int[] paletteSrc = (session != null && session.getEmulator() != null)
+            ? session.getEmulator().mColors.mCurrentColors
+            : TerminalColors.COLOR_SCHEME.mDefaultColors;
+        if (paletteSrc == null || paletteSrc.length <= TextStyle.COLOR_INDEX_BACKGROUND) return;
+        updateTerminalBackgroundMarginScrim(0xFF000000 | paletteSrc[TextStyle.COLOR_INDEX_BACKGROUND]);
+    }
+
+    private void updateTerminalBackgroundMarginScrim(int opaqueBgColor) {
+        if (mTerminalBackgroundView == null) return;
+        if (!mHasActiveBackgroundImage || mSplitContainer == null || mActiveBackgroundAlpha <= 0) {
+            mTerminalBackgroundView.setOuterMarginScrim(Color.TRANSPARENT, 0, 0, 0, 0, 0);
+            return;
+        }
+        int scrimColor = ColorUtils.setAlphaComponent(opaqueBgColor, mActiveBackgroundAlpha);
+        DrawerLayout drawer = getDrawer();
+        int areaBottom = drawer != null && drawer.getBottom() > 0 ? drawer.getBottom() : mSplitContainer.getBottom();
+        mTerminalBackgroundView.setOuterMarginScrim(
+            scrimColor,
+            mSplitContainer.getLeft(),
+            mSplitContainer.getTop(),
+            mSplitContainer.getRight(),
+            mSplitContainer.getBottom(),
+            areaBottom
+        );
+    }
+
+    public void reloadTerminalBackground(boolean force) {
+        reloadTerminalBackground(force, null);
+    }
+
+    private void reloadTerminalBackground(boolean force, @Nullable Configuration config) {
+        if (mIsInvalidState || mTerminalBackgroundView == null) return;
+        final boolean isLandscape = resolveIsLandscapeForBackground(config);
+        final int opacityPercent = mPreferences != null
+            ? mPreferences.getTerminalBackgroundOpacityPercent()
+            : com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY;
+        final File bgFile = TermuxBackgroundRepository.resolveBackgroundFile(TermuxConstants.TERMUX_DATA_HOME_DIR, isLandscape);
+
+        if (bgFile == null) {
+            mBackgroundLoadGeneration.incrementAndGet();
+            mLoadedBackgroundFilePath = null;
+            mLoadedBackgroundFileStamp = 0L;
+            mHasActiveBackgroundImage = false;
+            mTerminalBackgroundView.clearBitmap();
+            applyEffectiveBackgroundAlpha(255);
+            syncToolbarWithTerminalColors();
+            return;
+        }
+
+        final String filePath = bgFile.getAbsolutePath();
+        final long fileStamp = bgFile.lastModified() * 31L + bgFile.length();
+        if (!force
+                && filePath.equals(mLoadedBackgroundFilePath)
+                && fileStamp == mLoadedBackgroundFileStamp
+                && mTerminalBackgroundView.getBackgroundBitmap() != null) {
+            mHasActiveBackgroundImage = true;
+            applyEffectiveBackgroundAlpha(TermuxBackgroundRepository.resolveEffectiveAlpha(opacityPercent, true));
+            syncToolbarWithTerminalColors();
+            return;
+        }
+
+        final int reqGen = mBackgroundLoadGeneration.incrementAndGet();
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int maxEdgePx = Math.max(1080, Math.min(2560, Math.max(dm.widthPixels, dm.heightPixels)));
+
+        sBackgroundLoadExecutor.execute(() -> {
+            Bitmap decoded = TermuxBackgroundRepository.decodeFileBounded(bgFile, maxEdgePx);
+            runOnUiThread(() -> {
+                if (reqGen != mBackgroundLoadGeneration.get() || isFinishing() || isDestroyed() || mTerminalBackgroundView == null) {
+                    return;
+                }
+                int latestOpacity = mPreferences != null
+                    ? mPreferences.getTerminalBackgroundOpacityPercent()
+                    : opacityPercent;
+                mLoadedBackgroundFilePath = decoded != null ? filePath : null;
+                mLoadedBackgroundFileStamp = decoded != null ? fileStamp : 0L;
+                mHasActiveBackgroundImage = (decoded != null);
+                mTerminalBackgroundView.setBackgroundBitmap(decoded);
+                applyEffectiveBackgroundAlpha(TermuxBackgroundRepository.resolveEffectiveAlpha(latestOpacity, mHasActiveBackgroundImage));
+                syncToolbarWithTerminalColors();
+            });
+        });
     }
 
     private int computeExtraKeysToolbarHeightPx() {
@@ -1213,6 +1522,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (latestExtraKeysGen != mAppliedExtraKeysGeneration) {
             reloadExtraKeys();
         }
+        long latestBgGen = TermuxStylingManager.getBackgroundGeneration();
+        long latestBgImgGen = TermuxStylingManager.getBackgroundImageGeneration();
+        int currentOrientation = getResources().getConfiguration().orientation;
+        boolean bgImageChanged = latestBgImgGen != mAppliedBackgroundImageGeneration;
+        if (latestBgGen != mAppliedBackgroundGeneration || bgImageChanged || currentOrientation != mLastBackgroundOrientation) {
+            mLastBackgroundOrientation = currentOrientation;
+            reloadTerminalBackground(bgImageChanged);
+            mAppliedBackgroundGeneration = latestBgGen;
+            mAppliedBackgroundImageGeneration = latestBgImgGen;
+        }
         syncSplitPanePreferences();
 
         if (mPreferences != null) {
@@ -1250,6 +1569,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             reloadProperties();
             if (mProperties != null) {
                 applyFullscreenMode(mProperties.isUsingFullScreen());
+                setTerminalToolbarHeight();
                 setMargins();
                 TermuxThemeUtils.setAppNightMode(mProperties.getNightMode());
                 AppCompatActivityUtils.setNightMode(this, NightMode.getAppNightMode().getName(), true);
@@ -1274,8 +1594,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void updateMarginAdjustmentListenerState() {
-        if (mPreferences != null && mPreferences.isTerminalMarginAdjustmentEnabled()
-            && (mProperties == null || !mProperties.isUsingFullScreen())) {
+        if (mPreferences != null && mPreferences.isTerminalMarginAdjustmentEnabled()) {
             addTermuxActivityRootViewGlobalLayoutListener();
         } else {
             removeTermuxActivityRootViewGlobalLayoutListener();
@@ -1367,17 +1686,33 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
             hideSystemBarsForFullscreen();
             if (mTermuxActivityRootView != null) {
+                int targetLeft = mAppliedFullscreenPadding ? mLastFullscreenPadding.left : 0;
+                int targetTop = mAppliedFullscreenPadding ? mLastFullscreenPadding.top : 0;
+                int targetRight = mAppliedFullscreenPadding ? mLastFullscreenPadding.right : 0;
+                int targetBottom = mAppliedFullscreenPadding ? mLastFullscreenPadding.bottom : 0;
                 mTermuxActivityRootView.setFitsSystemWindows(false);
-                removeTermuxActivityRootViewGlobalLayoutListener();
-                ViewGroup.LayoutParams lp = mTermuxActivityRootView.getLayoutParams();
-                if (lp instanceof ViewGroup.MarginLayoutParams && ((ViewGroup.MarginLayoutParams) lp).bottomMargin != 0) {
-                    ((ViewGroup.MarginLayoutParams) lp).setMargins(0, 0, 0, 0);
-                    mTermuxActivityRootView.setLayoutParams(lp);
+                mAppliedFullscreenPadding = true;
+                if (mTermuxActivityRootView.getPaddingLeft() != targetLeft
+                    || mTermuxActivityRootView.getPaddingTop() != targetTop
+                    || mTermuxActivityRootView.getPaddingRight() != targetRight
+                    || mTermuxActivityRootView.getPaddingBottom() != targetBottom) {
+                    mTermuxActivityRootView.setPadding(targetLeft, targetTop, targetRight, targetBottom);
                 }
+                if (!mLastImeVisibleInFullscreen) {
+                    mTermuxActivityRootView.setImeVisible(false);
+                }
+                ViewCompat.requestApplyInsets(decorView);
                 ViewCompat.requestApplyInsets(mTermuxActivityRootView);
+            }
+            if (mProperties != null && mProperties.isUsingFullScreenWorkAround()) {
+                FullScreenWorkAround.apply(this);
+            }
+            if (mIsVisible) {
+                updateMarginAdjustmentListenerState();
             }
         } else {
             mLastImeVisibleInFullscreen = false;
+            mLastFullscreenPadding.setEmpty();
             WindowCompat.setDecorFitsSystemWindows(window, true);
             window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1390,10 +1725,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 mAppliedFullscreenPadding = false;
                 mTermuxActivityRootView.setPadding(0, 0, 0, 0);
                 mTermuxActivityRootView.setFitsSystemWindows(true);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    mTermuxActivityRootView.clearImeVisibleState();
+                }
+                ViewCompat.requestApplyInsets(decorView);
                 ViewCompat.requestApplyInsets(mTermuxActivityRootView);
             }
-            if (mIsVisible && mPreferences != null && mPreferences.isTerminalMarginAdjustmentEnabled()) {
-                addTermuxActivityRootViewGlobalLayoutListener();
+            if (mIsVisible) {
+                updateMarginAdjustmentListenerState();
             }
         }
     }
@@ -1617,6 +1956,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalSessionActivityClient != null) {
             mTermuxTerminalSessionActivityClient.applyCurrentTypefacesTo(view);
         }
+        view.setBackgroundAlpha(mActiveBackgroundAlpha);
         androidx.core.view.ViewCompat.setOnReceiveContentListener(
             view,
             new String[]{"image/*"},
@@ -1738,7 +2078,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 for (int i = 0; i < handles.size(); i++) {
                     TerminalSession candidate = mTermuxService.getTerminalSessionForHandle(handles.get(i));
                     if (candidate != null && candidate.isInputEnabled()) {
-                        next = new SplitPaneState(next.getPreset(), handles, i);
+                        next = new SplitPaneState(
+                            next.getPreset(),
+                            handles,
+                            i,
+                            next.getPrimaryRatio(),
+                            next.getSecondaryRatio()
+                        );
                         break;
                     }
                 }
@@ -1770,8 +2116,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     public void applySplitLayout(@NonNull String targetHandle, @NonNull SplitLayoutPreset preset, int slotIndex) {
+        applySplitLayout(targetHandle, preset, slotIndex, true);
+    }
+
+    public void applySplitLayout(@NonNull String targetHandle, @NonNull SplitLayoutPreset preset, int slotIndex, boolean focusTarget) {
         if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) return;
         if (mTermuxService.getTerminalSessionForHandle(targetHandle) == null) return;
+        TerminalSession previousActive = getCurrentSession();
+        String previousActiveHandle = previousActive != null ? previousActive.mHandle : mSplitState.getActiveSessionHandle();
         clearPaneZoomState();
 
         List<String> runningHandles = new ArrayList<>();
@@ -1799,7 +2151,19 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
 
         SplitPaneState newState = SplitPaneLayoutEngine.finalizeWithCreatedHandles(plan, createdHandles);
-        applySplitState(newState, true);
+        if (!focusTarget && previousActiveHandle != null) {
+            int preservedSlot = newState.getPaneSessionHandles().indexOf(previousActiveHandle);
+            if (preservedSlot >= 0 && preservedSlot != newState.getActiveSlotIndex()) {
+                newState = new SplitPaneState(
+                    newState.getPreset(),
+                    newState.getPaneSessionHandles(),
+                    preservedSlot,
+                    newState.getPrimaryRatio(),
+                    newState.getSecondaryRatio()
+                );
+            }
+        }
+        applySplitState(newState, focusTarget);
 
         DrawerLayout drawer = getDrawer();
         if (drawer != null && drawer.isDrawerOpen(GravityCompat.START)) {
@@ -1861,15 +2225,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
         if (toRemove.isEmpty()) return 0;
 
-        String fallbackHandle = null;
-        for (int i = 0; i < allHandles.size(); i++) {
-            String h = allHandles.get(i);
-            if (!toRemove.contains(h)) {
-                fallbackHandle = h;
-                break;
-            }
-        }
-
         boolean affectsVisiblePane = false;
         List<String> paneHandles = mSplitState.getPaneSessionHandles();
         for (int i = 0; i < paneHandles.size(); i++) {
@@ -1878,8 +2233,55 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 break;
             }
         }
+        prunePreZoomSplitState(toRemove);
+        String fallbackHandle = null;
+        if (mPreZoomSplitState != null) {
+            for (String h : mPreZoomSplitState.getPaneSessionHandles()) {
+                if (!toRemove.contains(h)) {
+                    TerminalSession ts = mTermuxService.getTerminalSessionForHandle(h);
+                    if (ts != null && ts.isInputEnabled()) {
+                        fallbackHandle = h;
+                        break;
+                    }
+                }
+            }
+        }
+        if (fallbackHandle == null) {
+            for (int i = 0; i < allHandles.size(); i++) {
+                String h = allHandles.get(i);
+                if (!toRemove.contains(h)) {
+                    TerminalSession ts = mTermuxService.getTerminalSessionForHandle(h);
+                    if (ts != null && ts.isInputEnabled()) {
+                        fallbackHandle = h;
+                        break;
+                    }
+                }
+            }
+        }
+        if (fallbackHandle == null) {
+            for (int i = 0; i < allHandles.size(); i++) {
+                String h = allHandles.get(i);
+                if (!toRemove.contains(h)) {
+                    fallbackHandle = h;
+                    break;
+                }
+            }
+        }
+        if (mSplitContainer != null) {
+            for (String h : toRemove) {
+                mSplitContainer.clearMediaPlaybackState(h);
+            }
+        }
         if (affectsVisiblePane) {
             SplitPaneState nextState = SplitPaneLayoutEngine.removeSessionsAutoLayout(mSplitState, toRemove, fallbackHandle);
+            if (mPreZoomSplitState != null) {
+                String nextActiveHandle = nextState.getActiveSessionHandle();
+                if (nextState.isSplitMode()
+                    || nextActiveHandle == null
+                    || !mPreZoomSplitState.getPaneSessionHandles().contains(nextActiveHandle)) {
+                    clearPaneZoomState();
+                }
+            }
             applySplitState(nextState, false);
         }
 
@@ -2052,10 +2454,68 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return mSplitState.isSplitMode();
     }
 
+    private void setPreZoomSplitState(@Nullable SplitPaneState state) {
+        mPreZoomSplitState = state;
+        if (mTermuxService != null) {
+            mTermuxService.setSavedPreZoomSplitPaneState(state);
+        }
+    }
+
     private void clearPaneZoomState() {
-        mPreZoomSplitState = null;
+        setPreZoomSplitState(null);
         if (mSplitContainer != null) {
             mSplitContainer.setPaneZoomed(false);
+        }
+    }
+
+    public void clearMediaPlaybackState(@Nullable String sessionHandle) {
+        if (mSplitContainer != null && sessionHandle != null && !sessionHandle.isEmpty()) {
+            mSplitContainer.clearMediaPlaybackState(sessionHandle);
+        }
+    }
+
+    public void prunePreZoomSplitState(@Nullable String removedHandle) {
+        if (removedHandle == null || removedHandle.isEmpty()) return;
+        prunePreZoomSplitState(Collections.singleton(removedHandle));
+    }
+
+    private void prunePreZoomSplitState(@Nullable java.util.Set<String> removedHandles) {
+        if (mPreZoomSplitState == null || removedHandles == null || removedHandles.isEmpty()) return;
+        SplitPaneState previousPreZoom = mPreZoomSplitState;
+        List<String> remaining = new ArrayList<>();
+        for (String h : mPreZoomSplitState.getPaneSessionHandles()) {
+            if (h != null && !h.isEmpty() && !removedHandles.contains(h)) {
+                remaining.add(h);
+            }
+        }
+        if (remaining.size() == mPreZoomSplitState.getPaneSessionHandles().size()) {
+            return;
+        }
+        if (remaining.size() <= 1) {
+            clearPaneZoomState();
+            if (!mSplitState.isSplitMode() && mTermuxService != null) {
+                mTermuxService.setSavedSplitPaneState(mSplitState);
+            }
+            return;
+        }
+        SplitLayoutPreset prevPreset = mPreZoomSplitState.getPreset();
+        SplitLayoutPreset nextPreset = remaining.size() == prevPreset.getSlotCount()
+            ? prevPreset
+            : SplitLayoutPreset.downgradeForPaneCount(remaining.size(), prevPreset);
+        String activeHandle = mPreZoomSplitState.getActiveSessionHandle();
+        int nextActive = activeHandle != null ? remaining.indexOf(activeHandle) : -1;
+        if (nextActive < 0) nextActive = 0;
+        boolean keepRatios = nextPreset == prevPreset;
+        setPreZoomSplitState(new SplitPaneState(
+            nextPreset,
+            remaining,
+            nextActive,
+            keepRatios ? mPreZoomSplitState.getPrimaryRatio() : Float.NaN,
+            keepRatios ? mPreZoomSplitState.getSecondaryRatio() : Float.NaN
+        ));
+        if (!java.util.Objects.equals(previousPreZoom, mPreZoomSplitState)
+            && !mSplitState.isSplitMode() && mTermuxService != null) {
+            mTermuxService.setSavedSplitPaneState(mSplitState);
         }
     }
 
@@ -2073,7 +2533,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         List<String> handles = mSplitState.getPaneSessionHandles();
         if (handles.size() <= 1) return;
         int idx = Math.max(0, Math.min(slotIndex, handles.size() - 1));
-        mPreZoomSplitState = mSplitState;
+        setPreZoomSplitState(mSplitState);
         if (mSplitContainer != null) {
             mSplitContainer.setPaneZoomed(true);
         }
@@ -2094,28 +2554,44 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public void onSessionSelected(@NonNull TerminalSession session) {
         if (mTermuxTerminalSessionActivityClient == null || session.mHandle == null) return;
+        if (mPreZoomSplitState != null && !mPreZoomSplitState.getPaneSessionHandles().contains(session.mHandle)) {
+            clearPaneZoomState();
+        }
         SplitPaneState baseState = mSplitState;
+        SplitPaneState pendingPreZoom = null;
         if (baseState.getPaneSessionHandles().isEmpty()) {
+            pendingPreZoom = mPendingPreZoomSplitState;
             SplitPaneState hydrated = resolveRestorableSplitStateCandidate();
             if (hydrated != null) {
                 baseState = hydrated;
                 mPendingSplitPreset = null;
                 mPendingSplitHandles = null;
                 mPendingSplitActiveSlot = 0;
+                mPendingSplitPrimaryRatio = Float.NaN;
+                mPendingSplitSecondaryRatio = Float.NaN;
+                mPendingPreZoomSplitState = null;
             }
         }
         SplitPaneState nextState = SplitPaneLayoutEngine.selectSession(baseState, session.mHandle);
         applySplitState(nextState, false);
+        if (pendingPreZoom != null || (!mSplitState.isSplitMode() && mPreZoomSplitState == null && mTermuxService != null && mTermuxService.getSavedPreZoomSplitPaneState() != null)) {
+            restorePreZoomSplitStateIfValid(pendingPreZoom);
+        }
     }
 
     public void onSessionRemovedFromService(@NonNull TerminalSession finishedSession, @Nullable TerminalSession fallbackSession) {
         if (finishedSession.mHandle == null) return;
+        prunePreZoomSplitState(finishedSession.mHandle);
+        clearMediaPlaybackState(finishedSession.mHandle);
         String fallbackHandle = fallbackSession != null ? fallbackSession.mHandle : null;
         if (!mSplitState.getPaneSessionHandles().contains(finishedSession.mHandle)) {
             if (mSplitState.getPaneSessionHandles().isEmpty() && fallbackHandle != null) {
                 applySplitState(new SplitPaneState(SplitLayoutPreset.SINGLE, Collections.singletonList(fallbackHandle), 0), false);
             }
             return;
+        }
+        if (mPreZoomSplitState != null && (fallbackHandle == null || !mPreZoomSplitState.getPaneSessionHandles().contains(fallbackHandle))) {
+            clearPaneZoomState();
         }
         SplitPaneState nextState = SplitPaneLayoutEngine.removeSession(mSplitState, finishedSession.mHandle, fallbackHandle);
         if (nextState.getPaneSessionHandles().isEmpty()) {
@@ -2222,7 +2698,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxService != null) {
             mTermuxService.setSavedSplitPaneState(newState);
         } else if (mPreferences != null) {
-            mPreferences.setSplitPaneState(newState.isSplitMode() ? SplitPaneLayoutEngine.serializeState(newState) : null);
+            SplitPaneState prefState = (!newState.isSplitMode() && mPreZoomSplitState != null && mPreZoomSplitState.isSplitMode())
+                ? mPreZoomSplitState : newState;
+            mPreferences.setSplitPaneState(prefState.isSplitMode() ? SplitPaneLayoutEngine.serializeState(prefState) : null);
         }
     }
 
@@ -2232,7 +2710,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return mSplitState;
         }
         if (mPendingSplitPreset != null && mPendingSplitHandles != null && !mPendingSplitHandles.isEmpty()) {
-            return new SplitPaneState(mPendingSplitPreset, new ArrayList<>(mPendingSplitHandles), mPendingSplitActiveSlot);
+            return new SplitPaneState(
+                mPendingSplitPreset,
+                new ArrayList<>(mPendingSplitHandles),
+                mPendingSplitActiveSlot,
+                mPendingSplitPrimaryRatio,
+                mPendingSplitSecondaryRatio
+            );
         }
         if (mTermuxService != null) {
             SplitPaneState serviceState = mTermuxService.getSavedSplitPaneState();
@@ -2259,6 +2743,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         SplitPaneState serviceState = mTermuxService.getSavedSplitPaneState();
         if (serviceState != null && !serviceState.getPaneSessionHandles().isEmpty() && !serviceState.equals(mSplitState)) {
             if (applyRestoredSplitCandidate(serviceState)) {
+                restorePreZoomSplitStateIfValid(null);
                 return true;
             }
         }
@@ -2283,9 +2768,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (allValid) {
             refreshSplitPaneHeaders();
+            restorePreZoomSplitStateIfValid(null);
             return true;
         }
         if (applyRestoredSplitCandidate(mSplitState)) {
+            restorePreZoomSplitStateIfValid(null);
             return true;
         }
         return restoreSavedSplitStateIfValid();
@@ -2311,7 +2798,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         SplitPaneState validated = validateSplitCandidate(mTermuxService.getSavedSplitPaneState());
         if (validated != null) return validated;
         if (mPendingSplitPreset != null && mPendingSplitHandles != null && !mPendingSplitHandles.isEmpty()) {
-            validated = validateSplitCandidate(new SplitPaneState(mPendingSplitPreset, mPendingSplitHandles, mPendingSplitActiveSlot));
+            validated = validateSplitCandidate(new SplitPaneState(
+                mPendingSplitPreset,
+                mPendingSplitHandles,
+                mPendingSplitActiveSlot,
+                mPendingSplitPrimaryRatio,
+                mPendingSplitSecondaryRatio
+            ));
             if (validated != null) return validated;
         }
         if (mPreferences != null) {
@@ -2327,16 +2820,30 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         SplitLayoutPreset pendingPreset = mPendingSplitPreset;
         ArrayList<String> pendingHandles = mPendingSplitHandles;
         int pendingActiveSlot = mPendingSplitActiveSlot;
+        float pendingPrimaryRatio = mPendingSplitPrimaryRatio;
+        float pendingSecondaryRatio = mPendingSplitSecondaryRatio;
+        SplitPaneState pendingPreZoom = mPendingPreZoomSplitState;
         mPendingSplitPreset = null;
         mPendingSplitHandles = null;
         mPendingSplitActiveSlot = 0;
+        mPendingSplitPrimaryRatio = Float.NaN;
+        mPendingSplitSecondaryRatio = Float.NaN;
+        mPendingPreZoomSplitState = null;
 
         if (applyRestoredSplitCandidate(mTermuxService.getSavedSplitPaneState())) {
+            restorePreZoomSplitStateIfValid(pendingPreZoom);
             Logger.logDebug(LOG_TAG, "Restored split pane state from TermuxService");
             return true;
         }
         if (pendingPreset != null && pendingHandles != null && !pendingHandles.isEmpty()) {
-            if (applyRestoredSplitCandidate(new SplitPaneState(pendingPreset, pendingHandles, pendingActiveSlot))) {
+            if (applyRestoredSplitCandidate(new SplitPaneState(
+                pendingPreset,
+                pendingHandles,
+                pendingActiveSlot,
+                pendingPrimaryRatio,
+                pendingSecondaryRatio
+            ))) {
+                restorePreZoomSplitStateIfValid(pendingPreZoom);
                 Logger.logDebug(LOG_TAG, "Restored split pane state from savedInstanceState");
                 return true;
             }
@@ -2344,6 +2851,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mPreferences != null) {
             SplitPaneState persisted = SplitPaneLayoutEngine.deserializeState(mPreferences.getSplitPaneState());
             if (applyRestoredSplitCandidate(persisted)) {
+                restorePreZoomSplitStateIfValid(pendingPreZoom);
                 Logger.logDebug(LOG_TAG, "Restored split pane state from preferences");
                 return true;
             }
@@ -2354,7 +2862,34 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxService.getSavedSplitPaneState() != null) {
             mTermuxService.setSavedSplitPaneState(null);
         }
+        clearPaneZoomState();
         return false;
+    }
+
+    private void restorePreZoomSplitStateIfValid(@Nullable SplitPaneState pendingPreZoom) {
+        if (mSplitState.isSplitMode()) {
+            clearPaneZoomState();
+            return;
+        }
+        SplitPaneState previousPreZoom = mPreZoomSplitState;
+        SplitPaneState servicePreZoom = mTermuxService != null ? mTermuxService.getSavedPreZoomSplitPaneState() : null;
+        SplitPaneState candidate = servicePreZoom != null ? servicePreZoom : pendingPreZoom;
+        SplitPaneState validated = validateSplitCandidate(candidate);
+        String activeHandle = mSplitState.getActiveSessionHandle();
+        if (validated != null && validated.isSplitMode()
+            && (activeHandle == null || validated.getPaneSessionHandles().contains(activeHandle))) {
+            setPreZoomSplitState(validated);
+            if (mSplitContainer != null) {
+                mSplitContainer.setPaneZoomed(true);
+            }
+        } else {
+            clearPaneZoomState();
+        }
+        if (mTermuxService != null
+            && (!java.util.Objects.equals(previousPreZoom, mPreZoomSplitState)
+                || !java.util.Objects.equals(servicePreZoom, mPreZoomSplitState))) {
+            mTermuxService.setSavedSplitPaneState(mSplitState);
+        }
     }
 
     private boolean applyRestoredSplitCandidate(@Nullable SplitPaneState candidate) {
@@ -2383,6 +2918,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (sessions.isEmpty()) return;
 
         int clampedActive = Math.max(0, Math.min(targetState.getActiveSlotIndex(), sessions.size() - 1));
+        if (sessions.size() > 1 && !sessions.get(clampedActive).isInputEnabled()) {
+            int fallbackSlot = -1;
+            if (previousActiveSession != null && previousActiveSession.isInputEnabled()) {
+                fallbackSlot = sessions.indexOf(previousActiveSession);
+            }
+            if (fallbackSlot < 0) {
+                for (int i = 0; i < sessions.size(); i++) {
+                    if (sessions.get(i).isInputEnabled()) {
+                        fallbackSlot = i;
+                        break;
+                    }
+                }
+            }
+            if (fallbackSlot >= 0) {
+                clampedActive = fallbackSlot;
+            }
+        }
         SplitLayoutPreset effectivePreset = sessions.size() <= 1
             ? SplitLayoutPreset.SINGLE
             : (targetState.getPreset().getSlotCount() == sessions.size()
@@ -2554,7 +3106,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         String styleTarget = intent.getStringExtra(TERMUX_ACTIVITY.EXTRA_RELOAD_STYLE);
                         boolean isStyleTargetOnly = TermuxStylingManager.STYLE_TARGET_COLORS.equals(styleTarget)
                             || TermuxStylingManager.STYLE_TARGET_FONT.equals(styleTarget)
-                            || TermuxStylingManager.STYLE_TARGET_EXTRA_KEYS.equals(styleTarget);
+                            || TermuxStylingManager.STYLE_TARGET_EXTRA_KEYS.equals(styleTarget)
+                            || TermuxStylingManager.STYLE_TARGET_BACKGROUND.equals(styleTarget);
                         boolean recreate = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_RECREATE_ACTIVITY, !isStyleTargetOnly);
 
                         if (!recreate && mTermuxTerminalSessionActivityClient != null) {
@@ -2572,12 +3125,22 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                                 reloadExtraKeys();
                                 return;
                             }
+                            if (TermuxStylingManager.STYLE_TARGET_BACKGROUND.equals(styleTarget)) {
+                                long latestBgImgGen = TermuxStylingManager.getBackgroundImageGeneration();
+                                boolean imageChanged = latestBgImgGen != mAppliedBackgroundImageGeneration;
+                                reloadTerminalBackground(imageChanged);
+                                mAppliedBackgroundGeneration = TermuxStylingManager.getBackgroundGeneration();
+                                mAppliedBackgroundImageGeneration = latestBgImgGen;
+                                return;
+                            }
                         }
 
                         reloadActivityStyling(recreate);
                         mAppliedColorGeneration = TermuxStylingManager.getColorGeneration();
                         mAppliedFontGeneration = TermuxStylingManager.getFontGeneration();
                         mAppliedExtraKeysGeneration = TermuxStylingManager.getExtraKeysGeneration();
+                        mAppliedBackgroundGeneration = TermuxStylingManager.getBackgroundGeneration();
+                        mAppliedBackgroundImageGeneration = TermuxStylingManager.getBackgroundImageGeneration();
                         return;
                     case TERMUX_ACTIVITY.ACTION_REQUEST_PERMISSIONS:
                         Logger.logDebug(LOG_TAG, "Received intent to request storage permissions");
@@ -2626,6 +3189,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxTerminalSessionActivityClient.onReloadActivityStyling();
             mTermuxTerminalSessionActivityClient.syncBellBehaviour();
         }
+        reloadTerminalBackground(true);
 
         applyRuntimePropertiesToSessions(true);
 

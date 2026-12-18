@@ -1,7 +1,6 @@
 package com.termux.app
 
 import android.content.Context
-import android.system.Os
 import com.termux.app.extrakeys.ExtraKeysRepository
 import com.termux.app.settings.TermuxPropertiesRepository
 import com.termux.app.styling.TermuxStylingRepository
@@ -20,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Paths
 
 @RunWith(RobolectricTestRunner::class)
 class TermuxPreconfigInstallerTest {
@@ -122,13 +122,13 @@ class TermuxPreconfigInstallerTest {
         assertTrue(Files.isSymbolicLink(gsLink.toPath()))
         assertEquals(
             File(prefixDir, "libexec/termux-preconfig/gitstatus/gitstatusd-linux-aarch64").absolutePath,
-            Os.readlink(gsLink.absolutePath)
+            Files.readSymbolicLink(gsLink.toPath()).toString()
         )
 
         // 6. Default shell symlink -> $PREFIX/bin/zsh
         val shellLink = File(termuxDir, "shell")
         assertTrue(Files.isSymbolicLink(shellLink.toPath()))
-        assertEquals(File(prefixDir, "bin/zsh").absolutePath, Os.readlink(shellLink.absolutePath))
+        assertEquals(File(prefixDir, "bin/zsh").absolutePath, Files.readSymbolicLink(shellLink.toPath()).toString())
     }
 
     @Test
@@ -140,7 +140,7 @@ class TermuxPreconfigInstallerTest {
         val p10kFile = File(homeDir, ".p10k.zsh").apply { writeText("# custom p10k\n") }
         val zshrcFile = File(homeDir, ".zshrc").apply { writeText("# custom zshrc\n") }
         val shellLink = File(termuxDir, "shell")
-        Os.symlink("/system/bin/sh", shellLink.absolutePath)
+        Files.createSymbolicLink(shellLink.toPath(), Paths.get("/system/bin/sh"))
 
         var notified = false
         TermuxPreconfigInstaller.applyDefaultsIfNeeded(
@@ -157,7 +157,7 @@ class TermuxPreconfigInstallerTest {
         assertEquals("terminal-margin-horizontal = 12\n", propsFile.readText())
         assertEquals("# custom p10k\n", p10kFile.readText())
         assertEquals("# custom zshrc\n", zshrcFile.readText())
-        assertEquals("/system/bin/sh", Os.readlink(shellLink.absolutePath))
+        assertEquals("/system/bin/sh", Files.readSymbolicLink(shellLink.toPath()).toString())
         assertNotNull(File(termuxDir, "zsh/powerlevel10k/powerlevel10k.zsh-theme"))
     }
 }

@@ -5,11 +5,18 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Insets
+import android.graphics.Rect
 import android.os.Build
+import android.view.DisplayCutout
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import com.termux.R
 import com.termux.app.TermuxActivity
 import com.termux.app.TermuxService
+import com.termux.shared.view.ViewUtils
 import com.termux.shared.shell.command.ExecutionCommand
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.termux.settings.properties.TermuxSharedProperties
@@ -22,6 +29,7 @@ import com.termux.terminal.TerminalSessionClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +41,8 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class TermuxActivityRootViewTest {
@@ -145,6 +155,20 @@ class TermuxActivityRootViewTest {
         val rootView = activity.termuxActivityRootView!!
 
         try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            // Ensure non-fullscreen state regardless of host ~/.termux/termux.properties
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = false
+            applyFullscreen.invoke(activity, false)
+
             // Simulate padding already present while fitsSystemWindows is false so default
             // v.onApplyWindowInsets(insets) leaves padding untouched; any spurious reset to (0,0)
             // in the non-fullscreen listener branch would fail the assertions below.
@@ -163,19 +187,16 @@ class TermuxActivityRootViewTest {
             assertEquals(72, rootView.paddingTop)
             assertEquals(48, rootView.paddingBottom)
 
-            // Transitioning to fullscreen applies cutout/IME padding, and back to non-fullscreen clears it once
-            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
-            sharedPropsField.isAccessible = true
-            val sharedProps = sharedPropsField.get(activity.properties)
-            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
-            mapField.isAccessible = true
-            @Suppress("UNCHECKED_CAST")
-            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
-
+            // Transitioning to fullscreen applies display cutout safe padding + IME bottom padding,
+            // uses SHORT_EDGES cutout mode, and clears stale fullscreen padding when returning to non-fullscreen
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
-            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
-            applyFullscreen.isAccessible = true
             applyFullscreen.invoke(activity, true)
+            assertEquals(
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+                activity.window.attributes.layoutInDisplayCutoutMode
+            )
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
 
             val imeInsets = WindowInsets.Builder()
                 .setInsets(WindowInsets.Type.displayCutout(), Insets.of(0, 64, 0, 0))
@@ -183,14 +204,707 @@ class TermuxActivityRootViewTest {
                 .setVisible(WindowInsets.Type.ime(), true)
                 .build()
             rootView.dispatchApplyWindowInsets(imeInsets)
+            assertEquals(0, rootView.paddingLeft)
             assertEquals(64, rootView.paddingTop)
+            assertEquals(0, rootView.paddingRight)
             assertEquals(600, rootView.paddingBottom)
 
-            // Transition back to non-fullscreen clears stale fullscreen padding cleanly
+            val hiddenImeInsets = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.displayCutout(), Insets.of(0, 64, 0, 0))
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(hiddenImeInsets)
+            assertEquals(64, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+
+            // Landscape left notch + bottom cutout + right visible navigation bar
+            val landscapeCutoutInsets = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.displayCutout(), Insets.of(88, 0, 0, 24))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 126, 0))
+                .setVisible(WindowInsets.Type.navigationBars(), true)
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(landscapeCutoutInsets)
+            assertEquals(88, rootView.paddingLeft)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(126, rootView.paddingRight)
+            assertEquals(24, rootView.paddingBottom)
+
+            // Transition back to non-fullscreen clears stale fullscreen padding cleanly via the listener
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = false
             rootView.dispatchApplyWindowInsets(insets)
+            assertEquals(0, rootView.paddingLeft)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingRight)
+            assertEquals(0, rootView.paddingBottom)
+
+            // applyFullscreenMode(false) restores DEFAULT cutout mode and fitsSystemWindows
+            applyFullscreen.invoke(activity, false)
+            assertEquals(
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT,
+                activity.window.attributes.layoutInDisplayCutoutMode
+            )
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun fullscreenInsetsAndImeOverlap_preserveBottomExtraKeysVisibility() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            applyFullscreen.invoke(activity, true)
+
+            // Persistently visible navigation bar / taskbar in fullscreen must reserve bottom padding
+            val visibleNavOnly = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 144))
+                .setVisible(WindowInsets.Type.navigationBars(), true)
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(visibleNavOnly)
+            assertEquals(144, rootView.paddingBottom)
+
+            // OEM quirk: navigationBars marked visible with zero visible inset but non-zero ignoringVisibility inset
+            val oemVisibleNavFallback = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 0))
+                .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 132))
+                .setVisible(WindowInsets.Type.navigationBars(), true)
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(oemVisibleNavFallback)
+            assertEquals(132, rootView.paddingBottom)
+
+            // IME + navigationBars uses max(ime, nav)
+            val imeAndNav = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 144))
+                .setVisible(WindowInsets.Type.navigationBars(), true)
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 600))
+                .setVisible(WindowInsets.Type.ime(), true)
+                .build()
+            rootView.dispatchApplyWindowInsets(imeAndNav)
+            assertEquals(600, rootView.paddingBottom)
+
+            // Hidden navigation bar + hidden IME leaves 0 bottom padding
+            val hiddenAll = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.navigationBars(), false)
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(hiddenAll)
+            assertEquals(0, rootView.paddingBottom)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            val listenerField = TermuxActivity::class.java.getDeclaredField("mIsRootViewGlobalLayoutListenerRegistered")
+            listenerField.isAccessible = true
+            assertTrue(listenerField.getBoolean(activity))
+
+            // Detach global layout listener before testing postApplyMarginBottom directly so Robolectric's
+            // non-IME windowVisibleDisplayFrame doesn't immediately reconcile the synthetic 132px margin back to 0.
+            activity.removeTermuxActivityRootViewGlobalLayoutListener()
+
+            // Bottom margin overlap reconciliation in fullscreen: allowed while IME is visible, cleared when hidden
+            val postMethod = TermuxActivityRootView::class.java.getDeclaredMethod("postApplyMarginBottom", Int::class.javaPrimitiveType)
+            postMethod.isAccessible = true
+
+            rootView.setImeVisible(true)
+            postMethod.invoke(rootView, 132)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(132, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+
+            rootView.setImeVisible(false)
+            assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+
+            postMethod.invoke(rootView, 132)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun computeFullscreenPadding_handlesCutoutsNavBarsAndImeAcrossEdges() {
+        val portraitNotch = TermuxActivityRootView.computeFullscreenPadding(
+            0, 96, 0, 0,
+            0, 0, 0, 0,
+            0
+        )
+        assertEquals(Rect(0, 96, 0, 0), portraitNotch)
+
+        val landscapeNotchAndNavAndIme = TermuxActivityRootView.computeFullscreenPadding(
+            104, 0, 12, 20,
+            0, 0, 132, 48,
+            620
+        )
+        assertEquals(Rect(104, 0, 132, 620), landscapeNotchAndNavAndIme)
+
+        val bottomCutoutExceedsNav = TermuxActivityRootView.computeFullscreenPadding(
+            0, 0, 0, 56,
+            0, 0, 0, 32,
+            0
+        )
+        assertEquals(Rect(0, 0, 0, 56), bottomCutoutExceedsNav)
+
+        val clampedNegatives = TermuxActivityRootView.computeFullscreenPadding(
+            -5, -10, -3, -2,
+            -1, -1, -1, -1,
+            -50
+        )
+        assertEquals(Rect(0, 0, 0, 0), clampedNegatives)
+    }
+
+    @Test
+    fun viewUtilsGetWindowAndViewRects_usesScreenCoordinatesWhenWindowShiftedByNotch() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        try {
+            // Simulate a view inside a window shifted down 104px by a notch (screen Y = 1580, window Y = 1476)
+            // while visible display frame bottom is 1470 in screen coordinates.
+            val syntheticView = object : View(activity) {
+                override fun isShown(): Boolean = true
+                override fun getWindowVisibleDisplayFrame(outRect: Rect) {
+                    outRect.set(0, 104, 1080, 1470)
+                }
+                override fun getLocationInWindow(outLocation: IntArray) {
+                    outLocation[0] = 0
+                    outLocation[1] = 1475
+                }
+                override fun getLocationOnScreen(outLocation: IntArray) {
+                    outLocation[0] = 0
+                    outLocation[1] = 1579
+                }
+            }
+            syntheticView.layout(0, 0, 1080, 1)
+
+            val rects = ViewUtils.getWindowAndViewRects(syntheticView, 104)!!
+            assertEquals(1470, rects[0].bottom)
+            assertEquals(1580, rects[1].bottom)
+            // Exact overlap is 110px (not 6px as getLocationInWindow would have miscomputed!)
+            assertEquals(110, TermuxActivityRootView.computeTargetBottomMargin(0, rects[0].bottom, rects[1].bottom, true, false))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stuckImeAnimationFlag_recoversAfterWatchdogTimeout() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            rootView.setImeVisible(true)
+            rootView.setImeAnimationInProgress(true)
+
+            val animField = TermuxActivityRootView::class.java.getDeclaredField("mImeAnimationInProgress")
+            animField.isAccessible = true
+            assertTrue(animField.getBoolean(rootView))
+
+            // Before timeout: stays suppressed
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+            rootView.onGlobalLayout()
+            assertTrue(animField.getBoolean(rootView))
+
+            // After timeout (> 1000ms without onEnd): recovers automatically
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1200))
+            rootView.onGlobalLayout()
+            assertEquals(false, animField.getBoolean(rootView))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun stuckImeAnimationFlag_recoversAfterTimeoutOnInsetDispatchWithoutLayoutEvent() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            rootView.setImeVisible(true)
+            rootView.setImeAnimationInProgress(true)
+
+            val animField = TermuxActivityRootView::class.java.getDeclaredField("mImeAnimationInProgress")
+            animField.isAccessible = true
+            assertTrue(animField.getBoolean(rootView))
+
+            // Even with NO onGlobalLayout() event firing, an inset update after 1000ms must recover
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1200))
+            rootView.setImeVisible(true)
+            assertEquals(false, animField.getBoolean(rootView))
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun setImeVisibleFalse_preservesPhysicalOverflowMarginAndReapplyingFullscreenPreservesCutoutPadding() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            applyFullscreen.invoke(activity, true)
+
+            val cutoutInsets = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.displayCutout(), Insets.of(0, 96, 0, 0))
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 0))
+                .setVisible(WindowInsets.Type.ime(), false)
+                .build()
+            rootView.dispatchApplyWindowInsets(cutoutInsets)
+            assertEquals(96, rootView.paddingTop)
+
+            // Re-applying fullscreen while already fullscreen (e.g. returning from Settings) must NOT wipe active cutout padding
+            applyFullscreen.invoke(activity, true)
+            assertEquals(96, rootView.paddingTop)
+
+            // Test physical display overflow preservation in setImeVisible(false) using a detached root view
+            // inside a parent whose screen bottom overflows the maximum display height by 104px.
+            val maxDisplayBottom = ViewUtils.getDisplaySize(activity, false).y
+            assertTrue(maxDisplayBottom > 0)
+
+            val shiftedParent = object : FrameLayout(activity) {
+                override fun getLocationOnScreen(outLocation: IntArray) {
+                    outLocation[0] = 0
+                    outLocation[1] = 104
+                }
+            }
+            shiftedParent.layout(0, 0, 1080, maxDisplayBottom)
+
+            val testRoot = TermuxActivityRootView(activity)
+            testRoot.setActivity(activity)
+            testRoot.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            shiftedParent.addView(testRoot)
+
+            // With paddingBottom = 0, setImeVisible(false) preserves the 104px physical overflow margin
+            testRoot.setPadding(0, 0, 0, 0)
+            testRoot.setImeVisible(false)
+            assertEquals(104, (testRoot.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+
+            // With paddingBottom = 48, setImeVisible(false) reconciles to 56px without double-counting
+            testRoot.setPadding(0, 0, 0, 48)
+            testRoot.setImeVisible(false)
+            assertEquals(56, (testRoot.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+
+            // With paddingBottom = 132 (>= 104), setImeVisible(false) clears margin to 0
+            testRoot.setPadding(0, 0, 0, 132)
+            testRoot.setImeVisible(false)
+            assertEquals(0, (testRoot.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q])
+    @Suppress("DEPRECATION")
+    fun preApi30FullscreenInsets_respectsCutoutAndSystemWindowImeFallback() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN_WORKAROUND] = true
+            applyFullscreen.invoke(activity, true)
+            assertEquals(
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+                activity.window.attributes.layoutInDisplayCutoutMode
+            )
+            // Enabling fullscreen at runtime on API < 30 attaches FullScreenWorkAround when enabled in properties
+            assertEquals(true, rootView.getTag(R.id.termux_fullscreen_workaround_applied))
+
+            val notchCutout = DisplayCutout(
+                Insets.of(0, 88, 0, 0),
+                null,
+                Rect(440, 0, 640, 88),
+                null,
+                null
+            )
+
+            // API 29 with top notch + keyboard hidden: stable nav bar = 120px, systemWindowInsetBottom = 120px -> top=88, bottom=0
+            val hiddenIme = WindowInsets.Builder()
+                .setDisplayCutout(notchCutout)
+                .setStableInsets(Insets.of(0, 88, 0, 120))
+                .setSystemWindowInsets(Insets.of(0, 88, 0, 120))
+                .build()
+            rootView.dispatchApplyWindowInsets(hiddenIme)
+            assertEquals(88, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+
+            // API 29 with top notch + keyboard open: systemWindowInsetBottom = 680px (> navBarHeight 120px) -> top=88, bottom=680
+            val openIme = WindowInsets.Builder()
+                .setDisplayCutout(notchCutout)
+                .setStableInsets(Insets.of(0, 88, 0, 120))
+                .setSystemWindowInsets(Insets.of(0, 88, 0, 680))
+                .build()
+            rootView.dispatchApplyWindowInsets(openIme)
+            assertEquals(88, rootView.paddingTop)
+            assertEquals(680, rootView.paddingBottom)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q])
+    @Suppress("DEPRECATION")
+    fun preApi30FullscreenInsets_nullCutoutClearsPaddingEvenWhenRootWindowInsetsHasStaleCutout() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            applyFullscreen.invoke(activity, true)
+
+            val notchCutout = DisplayCutout(
+                Insets.of(0, 88, 0, 0),
+                null,
+                Rect(440, 0, 640, 88),
+                null,
+                null
+            )
+            val withCutout = WindowInsets.Builder()
+                .setDisplayCutout(notchCutout)
+                .setStableInsets(Insets.of(0, 88, 0, 120))
+                .setSystemWindowInsets(Insets.of(0, 88, 0, 120))
+                .build()
+            rootView.dispatchApplyWindowInsets(withCutout)
+            assertEquals(88, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+
+            // Seed stale rootWindowInsets containing the previous notch cutout (as happens on API 28-29
+            // when a subsequent WindowInsets dispatch has its cutout consumed or cleared after rotation/letterbox).
+            val attachInfoField = View::class.java.getDeclaredField("mAttachInfo")
+            attachInfoField.isAccessible = true
+            val attachInfo = attachInfoField.get(rootView)!!
+            val viewRootImplField = attachInfo.javaClass.getDeclaredField("mViewRootImpl")
+            viewRootImplField.isAccessible = true
+            val viewRootImpl = viewRootImplField.get(attachInfo)!!
+            val lastWindowInsetsField = viewRootImpl.javaClass.getDeclaredField("mLastWindowInsets")
+            lastWindowInsetsField.isAccessible = true
+            lastWindowInsetsField.set(viewRootImpl, withCutout)
+            assertEquals(88, rootView.rootWindowInsets?.displayCutout?.safeInsetTop)
+
+            // Subsequent null-cutout WindowInsets must clear paddingTop back to 0 instead of reading stale rootWindowInsets
+            val clearedCutout = WindowInsets.Builder()
+                .setDisplayCutout(null)
+                .setStableInsets(Insets.of(0, 0, 0, 120))
+                .setSystemWindowInsets(Insets.of(0, 0, 0, 120))
+                .build()
+            rootView.dispatchApplyWindowInsets(clearedCutout)
+            assertEquals(0, rootView.paddingLeft)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingRight)
+            assertEquals(0, rootView.paddingBottom)
+
+            // With IME open and null cutout, paddingTop must stay 0 while IME paddingBottom applies
+            val clearedCutoutWithIme = WindowInsets.Builder()
+                .setDisplayCutout(null)
+                .setStableInsets(Insets.of(0, 0, 0, 120))
+                .setSystemWindowInsets(Insets.of(0, 0, 0, 680))
+                .build()
+            rootView.dispatchApplyWindowInsets(clearedCutoutWithIme)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(680, rootView.paddingBottom)
+
+            // Landscape rotation with nav bar moved to right (stableBottom=0) must update navBarHeight to 0
+            // even while stale mRootWindowInsets still holds portrait stableBottom=120.
+            val landscapeNullCutout = WindowInsets.Builder()
+                .setDisplayCutout(null)
+                .setStableInsets(Insets.of(0, 0, 120, 0))
+                .setSystemWindowInsets(Insets.of(0, 0, 120, 0))
+                .build()
+            rootView.dispatchApplyWindowInsets(landscapeNullCutout)
+            assertEquals(0, activity.navBarHeight)
             assertEquals(0, rootView.paddingTop)
             assertEquals(0, rootView.paddingBottom)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q])
+    fun fullScreenWorkAround_runtimeCallback_avoidsDoubleShrinkAndRestoresMatchParentWhenPaddingArrivesOrFullscreenExits() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN_WORKAROUND] = true
+
+            var simulatedVisibleBottom = 1600
+            val container = object : FrameLayout(activity) {
+                override fun getLocationOnScreen(outLocation: IntArray) {
+                    outLocation[0] = 0
+                    outLocation[1] = 0
+                }
+            }
+            container.layout(0, 0, 1080, 2400)
+
+            val syntheticChild = object : View(activity) {
+                override fun isAttachedToWindow(): Boolean = true
+                override fun getWindowVisibleDisplayFrame(outRect: Rect) {
+                    // 104px top notch + 800px IME at bottom
+                    outRect.set(0, 104, 1080, simulatedVisibleBottom)
+                }
+            }
+            syntheticChild.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            container.addView(syntheticChild)
+
+            val ctor = com.termux.app.terminal.io.FullScreenWorkAround::class.java
+                .getDeclaredConstructor(TermuxActivity::class.java, View::class.java)
+            ctor.isAccessible = true
+            val workaround = ctor.newInstance(activity, syntheticChild)
+            val resizeMethod = com.termux.app.terminal.io.FullScreenWorkAround::class.java
+                .getDeclaredMethod("possiblyResizeChildOfContent")
+            resizeMethod.isAccessible = true
+
+            // Step 1: IME open (bottom=1600), paddingBottom=0 -> shrinks child height to 1600
+            syntheticChild.setPadding(0, 104, 0, 0)
+            resizeMethod.invoke(workaround)
+            assertEquals(1600, syntheticChild.layoutParams.height)
+
+            // Step 2: WindowInsets later sets paddingBottom=800 while mVisibleRect stays unchanged at (0,104,1080,1600)
+            // MUST restore MATCH_PARENT instead of getting stuck double-shrunk!
+            syntheticChild.setPadding(0, 104, 0, 800)
+            resizeMethod.invoke(workaround)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, syntheticChild.layoutParams.height)
+
+            // Step 3: Partial paddingBottom=680 (120px suggestion bar missing) -> shrinks to 2280 (2280 - 680 = 1600)
+            syntheticChild.setPadding(0, 104, 0, 680)
+            resizeMethod.invoke(workaround)
+            assertEquals(2280, syntheticChild.layoutParams.height)
+
+            // Step 4: Disabling use-fullscreen-workaround at runtime while still fullscreen restores MATCH_PARENT
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN_WORKAROUND] = false
+            resizeMethod.invoke(workaround)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, syntheticChild.layoutParams.height)
+
+            // Step 5: Re-enabling workaround and replacing LayoutParams instance dynamically updates the live LayoutParams
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN_WORKAROUND] = true
+            val replacedParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            syntheticChild.layoutParams = replacedParams
+            syntheticChild.setPadding(0, 104, 0, 0)
+            resizeMethod.invoke(workaround)
+            assertEquals(1600, replacedParams.height)
+            assertEquals(1600, syntheticChild.layoutParams.height)
+
+            // Step 6: Exiting fullscreen restores MATCH_PARENT immediately
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = false
+            resizeMethod.invoke(workaround)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, syntheticChild.layoutParams.height)
+
+            // Step 7: Re-entering fullscreen with IME hidden (visibleBottom=2400) keeps MATCH_PARENT
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            simulatedVisibleBottom = 2400
+            syntheticChild.setPadding(0, 104, 0, 0)
+            resizeMethod.invoke(workaround)
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, syntheticChild.layoutParams.height)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.O])
+    @Suppress("DEPRECATION")
+    fun api26FullscreenInsets_noCutoutApiHandlesImeAndConsumesInsetsCleanly() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            applyFullscreen.invoke(activity, true)
+
+            val openIme = androidx.core.view.WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(androidx.core.graphics.Insets.of(0, 72, 0, 640))
+                .build()
+                .toWindowInsets()!!
+            val returned = rootView.dispatchApplyWindowInsets(openIme)
+            assertEquals(0, rootView.paddingLeft)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingRight)
+            assertEquals(640, rootView.paddingBottom)
+            assertEquals(0, returned.systemWindowInsetBottom)
+
+            val hiddenIme = androidx.core.view.WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(androidx.core.graphics.Insets.of(0, 72, 0, 0))
+                .build()
+                .toWindowInsets()!!
+            rootView.dispatchApplyWindowInsets(hiddenIme)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P])
+    @Suppress("DEPRECATION")
+    fun api28FullscreenInsets_appliesCutoutAndClearsOnNullCutoutWithStaleRootInsets() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            applyFullscreen.invoke(activity, true)
+            assertEquals(
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+                activity.window.attributes.layoutInDisplayCutoutMode
+            )
+
+            val ctor = WindowInsets::class.java.getDeclaredConstructor(
+                Rect::class.java,
+                Rect::class.java,
+                Rect::class.java,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                DisplayCutout::class.java
+            )
+            ctor.isAccessible = true
+
+            val notchCutout = DisplayCutout(Rect(0, 84, 0, 0), listOf(Rect(440, 0, 640, 84)))
+            val withCutout = ctor.newInstance(
+                Rect(0, 84, 0, 120),
+                Rect(0, 0, 0, 0),
+                Rect(0, 84, 0, 120),
+                false,
+                false,
+                notchCutout
+            )
+            rootView.dispatchApplyWindowInsets(withCutout)
+            assertEquals(84, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+
+            // Seed stale rootWindowInsets on API 28
+            val attachInfoField = View::class.java.getDeclaredField("mAttachInfo")
+            attachInfoField.isAccessible = true
+            val attachInfo = attachInfoField.get(rootView)!!
+            val viewRootImplField = attachInfo.javaClass.getDeclaredField("mViewRootImpl")
+            viewRootImplField.isAccessible = true
+            val viewRootImpl = viewRootImplField.get(attachInfo)!!
+            val lastWindowInsetsField = viewRootImpl.javaClass.getDeclaredField("mLastWindowInsets")
+            lastWindowInsetsField.isAccessible = true
+            lastWindowInsetsField.set(viewRootImpl, withCutout)
+            assertEquals(84, rootView.rootWindowInsets?.displayCutout?.safeInsetTop)
+
+            // Subsequent null-cutout WindowInsets clears paddingTop back to 0 even with stale rootWindowInsets
+            val clearedCutout = ctor.newInstance(
+                Rect(0, 0, 0, 120),
+                Rect(0, 0, 0, 0),
+                Rect(0, 0, 0, 120),
+                false,
+                false,
+                null
+            )
+            val returned = rootView.dispatchApplyWindowInsets(clearedCutout)
+            assertEquals(0, rootView.paddingTop)
+            assertEquals(0, rootView.paddingBottom)
+            assertEquals(0, returned.systemWindowInsetBottom)
         } finally {
             activityController.pause().stop().destroy()
             serviceController.destroy()

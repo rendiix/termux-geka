@@ -1,6 +1,7 @@
 package com.termux.app.styling
 
 import androidx.compose.runtime.Immutable
+import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.terminal.TerminalColorScheme
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TextStyle
@@ -10,7 +11,25 @@ const val STYLING_CUSTOM_ID = "__custom__"
 
 enum class StylingTab {
     COLORS,
-    FONTS
+    FONTS,
+    BACKGROUND
+}
+
+enum class BackgroundOrientation(val fileName: String) {
+    PORTRAIT("background-portrait.img"),
+    LANDSCAPE("background-landscape.img")
+}
+
+@Immutable
+data class BackgroundImageState(
+    val hasPortraitImage: Boolean = false,
+    val hasLandscapeImage: Boolean = false,
+    val portraitVersion: Long = 0L,
+    val landscapeVersion: Long = 0L,
+    val opacityPercent: Int = TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY
+) {
+    val hasAnyImage: Boolean
+        get() = hasPortraitImage || hasLandscapeImage
 }
 
 enum class ColorFilter(val nativeMode: Int) {
