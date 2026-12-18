@@ -289,6 +289,63 @@ def downloadVerifiedFile(File file, String remoteUrl, String expectedChecksum, S
     }
 }
 
+def downloadTermuxAptDeb(File debDir, String aptBase, String arch, String pkgName, String pinnedFilename, String pinnedSha256, String aptUa) {
+    def pinnedLeaf = pinnedFilename.substring(pinnedFilename.lastIndexOf('/') + 1)
+    def pinnedFile = new File(debDir, pinnedLeaf)
+    try {
+        downloadVerifiedFile(pinnedFile, aptBase + "/" + pinnedFilename, pinnedSha256, aptUa)
+        return pinnedFile
+    } catch (java.io.FileNotFoundException e) {
+        logger.quiet("Pinned deb not found (404), resolving latest " + pkgName + " for " + arch + " from Packages.gz ...")
+        def packagesUrl = aptBase + "/dists/stable/main/binary-" + arch + "/Packages.gz"
+        def connection = new URL(packagesUrl).openConnection()
+        connection.setInstanceFollowRedirects(true)
+        if (aptUa != null) {
+            connection.setRequestProperty("User-Agent", aptUa)
+        }
+
+        String resolvedFilename = null
+        String resolvedSha256 = null
+        new BufferedReader(new InputStreamReader(new java.util.zip.GZIPInputStream(connection.inputStream), "UTF-8")).withCloseable { reader ->
+            String curPkg = null
+            String curFile = null
+            String curSha = null
+            String line
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    if (curPkg == pkgName && curFile != null && curSha != null) {
+                        resolvedFilename = curFile
+                        resolvedSha256 = curSha
+                        break
+                    }
+                    curPkg = null
+                    curFile = null
+                    curSha = null
+                } else if (line.startsWith("Package: ")) {
+                    curPkg = line.substring("Package: ".length()).trim()
+                } else if (line.startsWith("Filename: ")) {
+                    curFile = line.substring("Filename: ".length()).trim()
+                } else if (line.startsWith("SHA256: ")) {
+                    curSha = line.substring("SHA256: ".length()).trim()
+                }
+            }
+            if (resolvedFilename == null && curPkg == pkgName && curFile != null && curSha != null) {
+                resolvedFilename = curFile
+                resolvedSha256 = curSha
+            }
+        }
+
+        if (resolvedFilename == null || resolvedSha256 == null) {
+            throw new GradleException("Failed to resolve package '" + pkgName + "' for arch '" + arch + "' from " + packagesUrl, e)
+        }
+
+        def resolvedLeaf = resolvedFilename.substring(resolvedFilename.lastIndexOf('/') + 1)
+        def resolvedFile = new File(debDir, resolvedLeaf)
+        downloadVerifiedFile(resolvedFile, aptBase + "/" + resolvedFilename, resolvedSha256, aptUa)
+        return resolvedFile
+    }
+}
+
 def computeBootstrapStamp(File scriptFile, String stampInput) {
     def digest = java.security.MessageDigest.getInstance("SHA-256")
     digest.update(sha256Hex(scriptFile).getBytes("UTF-8"))
@@ -379,10 +436,10 @@ def downloadBootstraps = tasks.register("downloadBootstraps") {
                 x86_64 : "f48ab8bda8eb329fdc51e66c0a2ca195f5a086c8ba42b3e9802eef30e54c00f8"
             ]
             def zshHashes = [
-                aarch64: "3f204ec0621c231b5f0c57ec7f37648652e6c89966e8627925e5c431ea896335",
-                arm    : "3e90b2aadc1edb3215bfa3855a25087827ab72eef9a2ec678efae102fb684342",
-                i686   : "6621ac95b0b46ec3f3ff4c86b39ff2ffa6b2d3f6b855c163c17475d8d6443f38",
-                x86_64 : "628cf175a2a6e3a324494507f09a314eb614342c0b70ab6c9679543f9e32393d"
+                aarch64: "5693e87ff5e9c578023a08863b1c375d2233b52d53f12e053ca77b8992bc4556",
+                arm    : "8a16687a1d59a814bd88ed028a5c0a2441529f40dfcb3e00531d6258bddb2faa",
+                i686   : "3b7c5288dc0be60c852c84897d722ada94edd95cfc0b3255e7113f897719e868",
+                x86_64 : "be0871518a44d40df9a8d7cf75b47c5dc6ba5ede363585de628b53b0152536dc"
             ]
             def gsSpecs = [
                 aarch64: [ver: "v1.5.4", file: "gitstatusd-linux-aarch64.tar.gz", sha256: "32b57eb28bf6d80b280e4020a0045184f8ca897b20b570c12948aa6838673225"],
@@ -423,11 +480,9 @@ def downloadBootstraps = tasks.register("downloadBootstraps") {
                     def upstreamUrl = "https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
                     downloadVerifiedFile(upstreamFile, upstreamUrl, upstreamHashes[arch], null, existingCppFile)
 
-                    def libcapFile = new File(debDir, "libcap_2.78_" + arch + ".deb")
-                    downloadVerifiedFile(libcapFile, aptBase + "/pool/main/libc/libcap/libcap_2.78_" + arch + ".deb", libcapHashes[arch], aptUa)
+                    def libcapFile = downloadTermuxAptDeb(debDir, aptBase, arch, "libcap", "pool/main/libc/libcap/libcap_2.78_" + arch + ".deb", libcapHashes[arch], aptUa)
 
-                    def zshFile = new File(debDir, "zsh_5.9.2-2_" + arch + ".deb")
-                    downloadVerifiedFile(zshFile, aptBase + "/pool/main/z/zsh/zsh_5.9.2-2_" + arch + ".deb", zshHashes[arch], aptUa)
+                    def zshFile = downloadTermuxAptDeb(debDir, aptBase, arch, "zsh", "pool/main/z/zsh/zsh_5.9.2-3_" + arch + ".deb", zshHashes[arch], aptUa)
 
                     def archGs = entry.gsKeys.collect { gsFiles[it] }
                     augmentBootstrapForArch(arch, upstreamFile, libcapFile, zshFile, archGs, entry.expectedStamp)
