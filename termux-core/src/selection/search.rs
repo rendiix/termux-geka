@@ -6,7 +6,7 @@ use regex_lite::RegexBuilder;
 use crate::engine::TerminalEngine;
 
 enum SearchMatcher<'a> {
-    LiteralExact(memchr::memmem::Finder<'a>),
+    LiteralExact(Box<memchr::memmem::Finder<'a>>),
     LiteralAsciiFold {
         needle: &'a [u8],
         first_lo: u8,
@@ -19,9 +19,9 @@ impl<'a> SearchMatcher<'a> {
     fn new(query: &'a str, case_sensitive: bool, use_regex: bool) -> Option<Self> {
         if !use_regex {
             if case_sensitive {
-                return Some(Self::LiteralExact(memchr::memmem::Finder::new(
+                return Some(Self::LiteralExact(Box::new(memchr::memmem::Finder::new(
                     query.as_bytes(),
-                )));
+                ))));
             }
             if query.is_ascii() {
                 let needle = query.as_bytes();
