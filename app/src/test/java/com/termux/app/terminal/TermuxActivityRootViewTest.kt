@@ -191,7 +191,11 @@ class TermuxActivityRootViewTest {
 
             // Transitioning to fullscreen applies zero cutout/nav padding + IME bottom padding,
             // uses ALWAYS cutout mode on API 30+, disables contrast scrims, and clears stale padding when returning to non-fullscreen
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
             assertEquals(
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS,
@@ -275,7 +279,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
 
             // Navigation bar in fullscreen while IME is hidden reserves zero bottom padding (true edge-to-edge)
@@ -461,7 +469,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
 
             val cutoutWithImeInsets = WindowInsets.Builder()
@@ -602,7 +614,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
 
             val notchCutout = DisplayCutout(
@@ -789,7 +805,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
 
             val openIme = androidx.core.view.WindowInsetsCompat.Builder()
@@ -835,7 +855,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
             assertEquals(
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
@@ -918,7 +942,11 @@ class TermuxActivityRootViewTest {
             val pendingRehideField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenRehideRunnable")
             pendingRehideField.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
             ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
@@ -963,13 +991,16 @@ class TermuxActivityRootViewTest {
             assertNull(pendingRehideField.get(activity))
             assertEquals(firstRehideUptime, rehideUptimeField.getLong(activity))
 
-            // Repeated identical statusBar-visible inset dispatch does not loop even after cooldown elapsed
+            // After cooldown (>= 250ms), a statusBar-visible dispatch that was suppressed during cooldown
+            // is no longer deadlocked and re-enforces fullscreen.
             ShadowSystemClock.advanceBy(Duration.ofMillis(300))
             rootView.dispatchApplyWindowInsets(statusBarAndIme)
-            assertNull(pendingRehideField.get(activity))
-            assertEquals(firstRehideUptime, rehideUptimeField.getLong(activity))
+            assertTrue(pendingRehideField.get(activity) != null)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertTrue(rehideUptimeField.getLong(activity) > firstRehideUptime)
 
             // After cooldown (>= 250ms), a false -> true transition while IME stays open re-enforces fullscreen
+            ShadowSystemClock.advanceBy(Duration.ofMillis(300))
             val cooldownDriftLp = activity.window.attributes
             cooldownDriftLp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
             activity.window.attributes = cooldownDriftLp
@@ -1107,7 +1138,11 @@ class TermuxActivityRootViewTest {
             val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
             applyFullscreen.isAccessible = true
 
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
             applyFullscreen.invoke(activity, true)
             ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
@@ -1126,6 +1161,463 @@ class TermuxActivityRootViewTest {
             )
             assertEquals(android.graphics.Color.TRANSPARENT, activity.window.statusBarColor)
         } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun fullscreenImeHidden_clearsStaleContentPaddingAndSchedulesRehideAndReconcilesOverflow() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+            val hideSystemBars = TermuxActivity::class.java.getDeclaredMethod("hideSystemBarsForFullscreen")
+            hideSystemBars.isAccessible = true
+            val pendingRehideField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenRehideRunnable")
+            pendingRehideField.isAccessible = true
+            val pendingFollowupField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenFollowupRehideRunnable")
+            pendingFollowupField.isAccessible = true
+
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
+            applyFullscreen.invoke(activity, true)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+            // Simulate stale top padding left on android.R.id.content by an OEM ROM after IME hides
+            val contentParent = activity.findViewById<ViewGroup>(android.R.id.content)
+            contentParent.setPadding(0, 108, 0, 0)
+            assertEquals(108, contentParent.paddingTop)
+
+            hideSystemBars.invoke(activity)
+            assertEquals(0, contentParent.paddingTop)
+
+            // Follow-up rehide schedules cleanly and clears after delay
+            activity.reapplyFullscreenSystemBarsIfNeeded(true)
+            assertTrue(pendingFollowupField.get(activity) != null)
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            assertNull(pendingFollowupField.get(activity))
+
+            // Simulate delayed OEM window shift appearing after setImeInsets(false, 0)
+            val maxDisplayBottom = com.termux.shared.view.ViewUtils.getDisplaySize(activity, false).y
+            var shiftedTop = 0
+            val shiftedParent = object : FrameLayout(activity) {
+                override fun getLocationOnScreen(outLocation: IntArray) {
+                    outLocation[0] = 0
+                    outLocation[1] = shiftedTop
+                }
+            }
+            shiftedParent.layout(0, 0, 1080, maxDisplayBottom)
+            val testRoot = TermuxActivityRootView(activity).apply {
+                setActivity(activity)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            shiftedParent.addView(testRoot)
+            contentParent.addView(shiftedParent)
+            try {
+                testRoot.setImeInsets(false, 0)
+                assertEquals(0, (testRoot.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+
+                // Shift happens before the posted reconciliation runs
+                shiftedTop = 104
+                ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+                assertEquals(104, (testRoot.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
+            } finally {
+                contentParent.removeView(shiftedParent)
+            }
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun api35Fullscreen_focusRegainSchedulesFollowupAndImeAnimationSkipsRedundantReapply() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val originalSdkInt = Build.VERSION.SDK_INT
+
+        try {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                Build.VERSION_CODES.VANILLA_ICE_CREAM
+            )
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val applyFullscreen = TermuxActivity::class.java.getDeclaredMethod("applyFullscreenMode", Boolean::class.javaPrimitiveType)
+            applyFullscreen.isAccessible = true
+            val pendingRehideField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenRehideRunnable")
+            pendingRehideField.isAccessible = true
+            val pendingFollowupField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenFollowupRehideRunnable")
+            pendingFollowupField.isAccessible = true
+            val lastRehideUptimeField = TermuxActivity::class.java.getDeclaredField("mLastFullscreenRehideUptimeMs")
+            lastRehideUptimeField.isAccessible = true
+            val lastStrategyField = TermuxActivity::class.java.getDeclaredField("mLastAppliedSystemBarStrategy")
+            lastStrategyField.isAccessible = true
+
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
+            applyFullscreen.invoke(activity, true)
+
+            // API 35+ starts directly in KEEP_STATUS_BAR_TRANSPARENT (no HIDE_ALL black bar before IME opens)
+            assertEquals(
+                FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
+                lastStrategyField.get(activity)
+            )
+            val sentinelTime = 123456L
+            lastRehideUptimeField.setLong(activity, sentinelTime)
+
+            // IME animation start must NOT re-issue hideSystemBarsForFullscreen() or toggle strategy
+            activity.onFullscreenImeAnimationStateChanged(true)
+            assertEquals(
+                FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
+                lastStrategyField.get(activity)
+            )
+            assertEquals(sentinelTime, lastRehideUptimeField.getLong(activity))
+            assertNull(pendingFollowupField.get(activity))
+
+            // IME animation end while hidden must stay in KEEP_STATUS_BAR_TRANSPARENT without re-hide or follow-up
+            activity.onFullscreenImeAnimationStateChanged(false)
+            assertEquals(
+                FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
+                lastStrategyField.get(activity)
+            )
+            assertEquals(sentinelTime, lastRehideUptimeField.getLong(activity))
+            assertNull(pendingFollowupField.get(activity))
+
+            // Starting a second IME animation stays in KEEP_STATUS_BAR_TRANSPARENT with zero re-apply
+            activity.onFullscreenImeAnimationStateChanged(true)
+            assertEquals(
+                FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
+                lastStrategyField.get(activity)
+            )
+            assertEquals(sentinelTime, lastRehideUptimeField.getLong(activity))
+
+            // Drain any pending Robolectric API 30 looper tasks safely before focus-loss assertions
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                originalSdkInt
+            )
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                Build.VERSION_CODES.VANILLA_ICE_CREAM
+            )
+
+            // Losing and regaining focus after minimize clears stale state and re-hides immediately without duplicate follow-up
+            activity.onWindowFocusChanged(false)
+            assertNull(lastStrategyField.get(activity))
+
+            val contentParent = activity.findViewById<ViewGroup>(android.R.id.content)
+            contentParent.setPadding(0, 108, 0, 0)
+            val decorView = activity.window.decorView as ViewGroup
+            val fakeStatusBarBg = View(activity).apply {
+                id = android.R.id.statusBarBackground
+                setBackgroundColor(android.graphics.Color.BLACK)
+                alpha = 1f
+                visibility = View.VISIBLE
+            }
+            decorView.addView(fakeStatusBarBg)
+            try {
+                activity.onWindowFocusChanged(true)
+                assertEquals(0, contentParent.paddingTop)
+                assertEquals(0f, fakeStatusBarBg.alpha, 0.0001f)
+                assertEquals(View.GONE, fakeStatusBarBg.visibility)
+                assertNull(pendingRehideField.get(activity))
+                assertNull(pendingFollowupField.get(activity))
+                // Restore real Robolectric SDK level before draining Compose inset callbacks on SDK 30
+                org.robolectric.util.ReflectionHelpers.setStaticField(
+                    Build.VERSION::class.java,
+                    "SDK_INT",
+                    originalSdkInt
+                )
+                ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+
+                // Exiting fullscreen must restore legacy status bar background alpha, visibility, and color
+                applyFullscreen.invoke(activity, false)
+                assertEquals(1f, fakeStatusBarBg.alpha, 0.0001f)
+                assertEquals(View.VISIBLE, fakeStatusBarBg.visibility)
+                assertEquals(
+                    android.graphics.Color.BLACK,
+                    (fakeStatusBarBg.background as android.graphics.drawable.ColorDrawable).color
+                )
+            } finally {
+                decorView.removeView(fakeStatusBarBg)
+            }
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                originalSdkInt
+            )
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun coldLaunchPrepareAndInitialFocus_skipsDuplicateRehideUntilFocusLost() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val prepareBeforeContent = TermuxActivity::class.java.getDeclaredMethod("prepareFullscreenWindowBeforeContent")
+            prepareBeforeContent.isAccessible = true
+            val decorFitsField = TermuxActivity::class.java.getDeclaredField("mFullscreenDecorFitsApplied")
+            decorFitsField.isAccessible = true
+            val lastStrategyField = TermuxActivity::class.java.getDeclaredField("mLastAppliedSystemBarStrategy")
+            lastStrategyField.isAccessible = true
+            val lastBarsVisibleField = TermuxActivity::class.java.getDeclaredField("mLastSystemBarsVisibleInFullscreen")
+            lastBarsVisibleField.isAccessible = true
+            val lastRehideUptimeField = TermuxActivity::class.java.getDeclaredField("mLastFullscreenRehideUptimeMs")
+            lastRehideUptimeField.isAccessible = true
+            val pendingFollowupField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenFollowupRehideRunnable")
+            pendingFollowupField.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            lastBarsVisibleField.setBoolean(activity, false)
+
+            val decorView = activity.window.decorView as ViewGroup
+            val fakeStatusBarBg = View(activity).apply {
+                id = android.R.id.statusBarBackground
+                setBackgroundColor(android.graphics.Color.BLACK)
+                alpha = 1f
+                visibility = View.VISIBLE
+            }
+            decorView.addView(fakeStatusBarBg)
+            try {
+                val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+                cancelRehide.isAccessible = true
+                cancelRehide.invoke(activity)
+                assertNull(pendingFollowupField.get(activity))
+
+                prepareBeforeContent.invoke(activity)
+                assertTrue(decorFitsField.getBoolean(activity))
+                assertEquals(
+                    FullscreenInsetsPolicy.SystemBarStrategy.HIDE_ALL,
+                    lastStrategyField.get(activity)
+                )
+                assertEquals(0f, fakeStatusBarBg.alpha, 0.0001f)
+                assertEquals(View.GONE, fakeStatusBarBg.visibility)
+                assertNull(pendingFollowupField.get(activity))
+
+                // Initial cold-launch focus gain (no prior focus loss) must NOT redundantly re-hide
+                val sentinelTime = 654321L
+                lastRehideUptimeField.setLong(activity, sentinelTime)
+                activity.onWindowFocusChanged(true)
+                assertEquals(sentinelTime, lastRehideUptimeField.getLong(activity))
+                assertNull(pendingFollowupField.get(activity))
+
+                // If an initial cold-launch inset pass transiently reported visible system bars
+                // within the cooldown window, onWindowFocusChanged(true) skips the immediate hide
+                // but schedules a deferred retry once cooldown elapses so bars cannot stay stuck.
+                lastBarsVisibleField.setBoolean(activity, true)
+                val recentRehide = android.os.SystemClock.uptimeMillis() - 50L
+                lastRehideUptimeField.setLong(activity, recentRehide)
+                activity.onWindowFocusChanged(true)
+                assertEquals(recentRehide, lastRehideUptimeField.getLong(activity))
+                assertTrue(pendingFollowupField.get(activity) != null)
+
+                // Losing and regaining focus (resume from minimize) MUST clear state and re-hide immediately
+                // without scheduling a duplicate 180ms follow-up pass.
+                activity.onWindowFocusChanged(false)
+                assertFalse(decorFitsField.getBoolean(activity))
+                assertNull(lastStrategyField.get(activity))
+                assertNull(pendingFollowupField.get(activity))
+
+                activity.onWindowFocusChanged(true)
+                assertTrue(lastRehideUptimeField.getLong(activity) != recentRehide)
+                assertNull(pendingFollowupField.get(activity))
+            } finally {
+                decorView.removeView(fakeStatusBarBg)
+            }
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun coldLaunchInsetBeforeOnStart_latchesVisibleAndForcesOnResumeRehide() {
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val prepareBeforeContent = TermuxActivity::class.java.getDeclaredMethod("prepareFullscreenWindowBeforeContent")
+            prepareBeforeContent.isAccessible = true
+            val isVisibleField = TermuxActivity::class.java.getDeclaredField("mIsVisible")
+            isVisibleField.isAccessible = true
+            val hasFocusField = TermuxActivity::class.java.getDeclaredField("mHasWindowFocus")
+            hasFocusField.isAccessible = true
+            val isResumeAfterCreateField = TermuxActivity::class.java.getDeclaredField("mIsOnResumeAfterOnCreate")
+            isResumeAfterCreateField.isAccessible = true
+            val lastBarsVisibleField = TermuxActivity::class.java.getDeclaredField("mLastSystemBarsVisibleInFullscreen")
+            lastBarsVisibleField.isAccessible = true
+            val lastRehideUptimeField = TermuxActivity::class.java.getDeclaredField("mLastFullscreenRehideUptimeMs")
+            lastRehideUptimeField.isAccessible = true
+            val pendingFollowupField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenFollowupRehideRunnable")
+            pendingFollowupField.isAccessible = true
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
+            prepareBeforeContent.invoke(activity)
+            val prepareUptime = lastRehideUptimeField.getLong(activity)
+
+            // Simulate inset dispatch arriving during onCreate() before onStart() (mIsVisible=false, mHasWindowFocus=true)
+            isVisibleField.setBoolean(activity, false)
+            hasFocusField.setBoolean(activity, true)
+            lastBarsVisibleField.setBoolean(activity, false)
+            isResumeAfterCreateField.setBoolean(activity, true)
+
+            val visibleStatusBarInsets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars(), androidx.core.graphics.Insets.of(0, 105, 0, 0))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars(), true)
+                .build()
+                .toWindowInsets()!!
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(30))
+            rootView.dispatchApplyWindowInsets(visibleStatusBarInsets)
+
+            // Cannot schedule while !mIsVisible, so mLastSystemBarsVisibleInFullscreen MUST be latched true
+            assertNull(pendingFollowupField.get(activity))
+            assertTrue(lastBarsVisibleField.getBoolean(activity))
+
+            // When onStart()/onResume() follow, onResume() must NOT skip hideSystemBarsForFullscreen()
+            isVisibleField.setBoolean(activity, true)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            activity.onResume()
+            assertTrue(lastRehideUptimeField.getLong(activity) > prepareUptime)
+        } finally {
+            activityController.pause().stop().destroy()
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.R])
+    fun api35Fullscreen_navBarVisibleInsideCooldownDefersRehideAndLatchesBeforeOnStart() {
+        val originalSdkInt = Build.VERSION.SDK_INT
+        val (activityController, serviceController) = createAttachedActivityAndService()
+        val activity = activityController.get()
+        val rootView = activity.termuxActivityRootView!!
+
+        try {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                Build.VERSION_CODES.VANILLA_ICE_CREAM
+            )
+            val sharedPropsField = TermuxSharedProperties::class.java.getDeclaredField("mSharedProperties")
+            sharedPropsField.isAccessible = true
+            val sharedProps = sharedPropsField.get(activity.properties)
+            val mapField = sharedProps.javaClass.getDeclaredField("mMap")
+            mapField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val internalMap = mapField.get(sharedProps) as MutableMap<String, Any>
+            val prepareBeforeContent = TermuxActivity::class.java.getDeclaredMethod("prepareFullscreenWindowBeforeContent")
+            prepareBeforeContent.isAccessible = true
+            val isVisibleField = TermuxActivity::class.java.getDeclaredField("mIsVisible")
+            isVisibleField.isAccessible = true
+            val hasFocusField = TermuxActivity::class.java.getDeclaredField("mHasWindowFocus")
+            hasFocusField.isAccessible = true
+            val isResumeAfterCreateField = TermuxActivity::class.java.getDeclaredField("mIsOnResumeAfterOnCreate")
+            isResumeAfterCreateField.isAccessible = true
+            val lastBarsVisibleField = TermuxActivity::class.java.getDeclaredField("mLastSystemBarsVisibleInFullscreen")
+            lastBarsVisibleField.isAccessible = true
+            val lastRehideUptimeField = TermuxActivity::class.java.getDeclaredField("mLastFullscreenRehideUptimeMs")
+            lastRehideUptimeField.isAccessible = true
+            val pendingFollowupField = TermuxActivity::class.java.getDeclaredField("mPendingFullscreenFollowupRehideRunnable")
+            pendingFollowupField.isAccessible = true
+            val cancelRehide = TermuxActivity::class.java.getDeclaredMethod("cancelPendingFullscreenRehideRunnables")
+            cancelRehide.isAccessible = true
+
+            internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = true
+            cancelRehide.invoke(activity)
+            prepareBeforeContent.invoke(activity)
+            val prepareUptime = lastRehideUptimeField.getLong(activity)
+
+            val visibleNavBarInsets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, 96))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), true)
+                .build()
+                .toWindowInsets()!!
+
+            // Case 1: Visible & focused inside cooldown -> must schedule deferred re-hide instead of dropping it
+            isVisibleField.setBoolean(activity, true)
+            hasFocusField.setBoolean(activity, true)
+            lastBarsVisibleField.setBoolean(activity, false)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(30))
+            rootView.dispatchApplyWindowInsets(visibleNavBarInsets)
+            org.junit.Assert.assertNotNull(pendingFollowupField.get(activity))
+            assertFalse(lastBarsVisibleField.getBoolean(activity))
+
+            // Case 2: Before onStart() (mIsVisible=false) inside cooldown -> must latch visible so onResume() retries
+            cancelRehide.invoke(activity)
+            isVisibleField.setBoolean(activity, false)
+            hasFocusField.setBoolean(activity, true)
+            lastBarsVisibleField.setBoolean(activity, false)
+            isResumeAfterCreateField.setBoolean(activity, true)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(20))
+            rootView.dispatchApplyWindowInsets(visibleNavBarInsets)
+            assertNull(pendingFollowupField.get(activity))
+            assertTrue(lastBarsVisibleField.getBoolean(activity))
+
+            isVisibleField.setBoolean(activity, true)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            activity.onResume()
+            assertTrue(lastRehideUptimeField.getLong(activity) > prepareUptime)
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "SDK_INT",
+                originalSdkInt
+            )
             activityController.pause().stop().destroy()
             serviceController.destroy()
         }

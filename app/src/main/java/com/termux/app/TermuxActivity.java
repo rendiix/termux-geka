@@ -12,12 +12,15 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.SystemClock;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +36,7 @@ import android.widget.EditText;
 
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
+import com.termux.app.terminal.FullscreenInsetsPolicy;
 import com.termux.app.terminal.TermuxActivityRootView;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.io.FullScreenWorkAround;
@@ -257,16 +261,40 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return t;
     });
     private boolean mLastImeVisibleInFullscreen = false;
+    private boolean mStatusBarKeptVisibleForImeInFullscreen = false;
+    private FullscreenInsetsPolicy.SystemBarStrategy mLastAppliedSystemBarStrategy = null;
+    private boolean mFullscreenDecorFitsApplied = false;
+    private Boolean mLastAppliedLightStatusBars = null;
     private boolean mAppliedFullscreenPadding = false;
     private final Rect mLastFullscreenPadding = new Rect();
     private boolean mHasWindowFocus = true;
     private boolean mLastSystemBarsVisibleInFullscreen = false;
     private long mLastFullscreenRehideUptimeMs = 0L;
+    private LegacyBarBackgroundState mSavedLegacyStatusBarState = null;
+    private LegacyBarBackgroundState mSavedLegacyNavBarState = null;
     private int mLastTerminalBackgroundColor = Color.BLACK;
     private Runnable mPendingFullscreenRehideRunnable = null;
     private Runnable mPendingFullscreenFollowupRehideRunnable = null;
     private static final long MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS = 250L;
     private static final long FULLSCREEN_IME_SETTLE_REHIDE_DELAY_MS = 180L;
+
+    private static final class LegacyBarBackgroundState {
+        final WeakReference<View> viewRef;
+        final Drawable background;
+        final float alpha;
+        final int visibility;
+
+        LegacyBarBackgroundState(View view, Drawable background, float alpha, int visibility) {
+            this.viewRef = new WeakReference<>(view);
+            this.background = background;
+            this.alpha = alpha;
+            this.visibility = visibility;
+        }
+
+        boolean matches(View view) {
+            return view != null && viewRef.get() == view;
+        }
+    }
     private SplitPaneState mPreZoomSplitState = null;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
@@ -312,6 +340,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setActivityTheme();
 
         super.onCreate(savedInstanceState);
+
+        if (mProperties != null && mProperties.isUsingFullScreen()) {
+            prepareFullscreenWindowBeforeContent();
+        }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -365,6 +397,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         mTermuxActivityRootView = findViewById(R.id.activity_termux_root_view);
         if (mTermuxActivityRootView != null) {
+            if (mProperties != null && mProperties.isUsingFullScreen()) {
+                mTermuxActivityRootView.setFitsSystemWindows(false);
+                clearStaleContentPadding(mTermuxActivityRootView);
+                if (getWindow() != null) {
+                    clearLegacySystemBarBackgroundViews(getWindow().getDecorView());
+                }
+            }
             mTermuxActivityRootView.setActivity(this);
             mTermuxActivityRootView.setOnApplyWindowInsetsListener((v, insets) -> {
                 WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
@@ -401,8 +440,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         @SuppressWarnings("deprecation")
                         int sysBottom = compat.getSystemWindowInsetBottom();
                         @SuppressWarnings("deprecation")
-                        int stableBottom = Math.max(mNavBarHeight, compat.getStableInsetBottom());
-                        imeBottom = (sysBottom > stableBottom) ? sysBottom : 0;
+                        int stableBottom = compat.getStableInsetBottom();
+                        imeBottom = FullscreenInsetsPolicy.computeLegacyImeBottom(sysBottom, stableBottom, mNavBarHeight);
                         effectiveImeVisible = imeBottom > 0;
                     }
 
@@ -414,16 +453,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         || v.getPaddingBottom() != pad.bottom) {
                         v.setPadding(pad.left, pad.top, pad.right, pad.bottom);
                     }
+                    // Clear stale OEM content padding and legacy bar backgrounds BEFORE setImeInsets
+                    // so physical-overflow reconciliation sees zeroed parent padding immediately.
+                    clearStaleContentPadding(mTermuxActivityRootView);
+                    if (getWindow() != null) {
+                        clearLegacySystemBarBackgroundViews(getWindow().getDecorView());
+                    }
                     // Apply root padding BEFORE setImeInsets so physical-overflow reconciliation sees
                     // the updated bottom padding rather than stale IME padding.
                     mTermuxActivityRootView.setImeInsets(effectiveImeVisible, imeBottom);
 
                     final boolean statusBarVisible;
+                    final boolean navBarVisibleWhenImeHidden;
                     final boolean systemBarsVisible;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         statusBarVisible = compat.isVisible(WindowInsetsCompat.Type.statusBars())
                             || compat.getInsets(WindowInsetsCompat.Type.statusBars()).top > 0;
-                        boolean navBarVisibleWhenImeHidden = !effectiveImeVisible
+                        navBarVisibleWhenImeHidden = !effectiveImeVisible
                             && (compat.isVisible(WindowInsetsCompat.Type.navigationBars())
                                 || compat.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom > 0);
                         systemBarsVisible = statusBarVisible || navBarVisibleWhenImeHidden;
@@ -433,35 +479,87 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         @SuppressWarnings("deprecation")
                         int insetBottom = compat.getSystemWindowInsetBottom();
                         statusBarVisible = insetTop > 0;
-                        systemBarsVisible = statusBarVisible || (!effectiveImeVisible && insetBottom > 0);
+                        navBarVisibleWhenImeHidden = !effectiveImeVisible && insetBottom > 0;
+                        systemBarsVisible = statusBarVisible || navBarVisibleWhenImeHidden;
                     }
 
                     boolean prevImeVisible = mLastImeVisibleInFullscreen;
                     mLastImeVisibleInFullscreen = effectiveImeVisible;
                     boolean imeAnimating = mTermuxActivityRootView.isImeAnimationInProgress();
-                    boolean keepStatusBarForIme = shouldKeepStatusBarVisibleForImeInFullscreen(
+                    boolean imeActive = effectiveImeVisible || imeAnimating;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+                        || FullscreenInsetsPolicy.shouldKeepStatusBarVisibleForIme(Build.VERSION.SDK_INT, imeActive)) {
+                        mStatusBarKeptVisibleForImeInFullscreen = true;
+                    } else if (!imeActive) {
+                        mStatusBarKeptVisibleForImeInFullscreen = false;
+                    }
+                    FullscreenInsetsPolicy.SystemBarStrategy strategy = FullscreenInsetsPolicy.resolveSystemBarStrategy(
                         Build.VERSION.SDK_INT,
-                        effectiveImeVisible || imeAnimating
+                        true,
+                        imeActive,
+                        mStatusBarKeptVisibleForImeInFullscreen
                     );
-                    if (keepStatusBarForIme) {
-                        if (!statusBarVisible) {
+                    if (strategy == FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT) {
+                        boolean strategyAlreadyApplied =
+                            mLastAppliedSystemBarStrategy == FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT;
+                        long nowUptimeMs = SystemClock.uptimeMillis();
+                        if (FullscreenInsetsPolicy.shouldReapplyKeepStatusBarStrategy(
+                            strategyAlreadyApplied,
+                            imeAnimating,
+                            navBarVisibleWhenImeHidden,
+                            nowUptimeMs,
+                            mLastFullscreenRehideUptimeMs,
+                            MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS
+                        )) {
                             hideSystemBarsForFullscreen();
+                            mLastSystemBarsVisibleInFullscreen = false;
+                        } else if (!imeAnimating && navBarVisibleWhenImeHidden) {
+                            // Suppressed by cooldown while nav bar is visible with IME hidden:
+                            // schedule a deferred re-hide once cooldown elapses, or latch visible
+                            // so onResume()/onWindowFocusChanged(true) retry.
+                            if (!scheduleFullscreenRehideAfterCooldown(nowUptimeMs)) {
+                                mLastSystemBarsVisibleInFullscreen = true;
+                            } else {
+                                mLastSystemBarsVisibleInFullscreen = false;
+                            }
+                        } else {
+                            mLastSystemBarsVisibleInFullscreen = false;
                         }
-                        mLastSystemBarsVisibleInFullscreen = false;
                     } else {
                         boolean imeJustHidden = prevImeVisible && !effectiveImeVisible;
                         boolean imeJustShownWithStatusBar = !prevImeVisible && effectiveImeVisible && statusBarVisible;
+                        boolean strategyTransitionedFromKeepStatusBar =
+                            mLastAppliedSystemBarStrategy == FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT;
                         boolean systemBarsJustBecameVisible = systemBarsVisible && !mLastSystemBarsVisibleInFullscreen;
-                        if (imeJustHidden || imeJustShownWithStatusBar) {
+                        long nowUptimeMs = SystemClock.uptimeMillis();
+                        FullscreenInsetsPolicy.RehideAction rehideAction = FullscreenInsetsPolicy.resolveRehideAction(
+                            strategy,
+                            imeJustHidden || strategyTransitionedFromKeepStatusBar,
+                            imeJustShownWithStatusBar,
+                            systemBarsJustBecameVisible,
+                            nowUptimeMs,
+                            mLastFullscreenRehideUptimeMs,
+                            MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS
+                        );
+                        if (rehideAction == FullscreenInsetsPolicy.RehideAction.IMMEDIATE_WITH_FOLLOWUP) {
                             reapplyFullscreenSystemBarsIfNeeded(true);
+                            mLastSystemBarsVisibleInFullscreen = systemBarsVisible;
+                        } else if (rehideAction == FullscreenInsetsPolicy.RehideAction.IMMEDIATE) {
+                            reapplyFullscreenSystemBarsIfNeeded(false);
+                            mLastSystemBarsVisibleInFullscreen = systemBarsVisible;
                         } else if (systemBarsJustBecameVisible) {
-                            long now = SystemClock.uptimeMillis();
-                            if (mLastFullscreenRehideUptimeMs == 0L
-                                || (now - mLastFullscreenRehideUptimeMs) >= MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS) {
-                                reapplyFullscreenSystemBarsIfNeeded(false);
+                            // Suppressed by cooldown: avoid latching mLastSystemBarsVisibleInFullscreen = true
+                            // while focused so subsequent dispatches are not deadlocked, and schedule a
+                            // deferred re-hide once the cooldown elapses.
+                            if (!scheduleFullscreenRehideAfterCooldown(nowUptimeMs)) {
+                                // Could not schedule a deferred re-hide (e.g. not visible/focused yet
+                                // during cold launch before onStart(), or no anchor view). Remember bars
+                                // were observed visible so onResume()/onWindowFocusChanged(true) retry.
+                                mLastSystemBarsVisibleInFullscreen = true;
                             }
+                        } else {
+                            mLastSystemBarsVisibleInFullscreen = systemBarsVisible;
                         }
-                        mLastSystemBarsVisibleInFullscreen = systemBarsVisible;
                     }
                     mAppliedFullscreenPadding = true;
                     android.view.WindowInsets consumed = WindowInsetsCompat.CONSUMED.toWindowInsets();
@@ -481,6 +579,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         mTermuxActivityRootView.setImeInsets(imeVisible, ime.bottom);
                     }
                     mLastImeVisibleInFullscreen = false;
+                    mStatusBarKeptVisibleForImeInFullscreen = false;
+                    mLastAppliedSystemBarStrategy = null;
+                    mFullscreenDecorFitsApplied = false;
+                    mLastAppliedLightStatusBars = null;
                     mLastSystemBarsVisibleInFullscreen = false;
                     cancelPendingFullscreenRehideRunnables();
                     mLastFullscreenPadding.setEmpty();
@@ -573,7 +675,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             syncPendingStylingChanges();
         }
         if (mProperties != null && mProperties.isUsingFullScreen()) {
-            hideSystemBarsForFullscreen();
+            boolean alreadyAppliedOnCreate = mIsOnResumeAfterOnCreate
+                && mFullscreenDecorFitsApplied
+                && mLastAppliedSystemBarStrategy != null
+                && !mLastSystemBarsVisibleInFullscreen;
+            if (!alreadyAppliedOnCreate) {
+                mLastAppliedSystemBarStrategy = null;
+                mFullscreenDecorFitsApplied = false;
+                mLastAppliedLightStatusBars = null;
+                hideSystemBarsForFullscreen();
+            } else {
+                clearStaleContentPadding(mTermuxActivityRootView);
+                if (getWindow() != null) {
+                    clearLegacySystemBarBackgroundViews(getWindow().getDecorView());
+                }
+            }
         }
 
         if (mTermuxTerminalSessionActivityClient != null)
@@ -610,6 +726,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             reloadTerminalBackground(false, newConfig);
         }
         if (mProperties != null && mProperties.isUsingFullScreen()) {
+            mStatusBarKeptVisibleForImeInFullscreen = false;
+            mLastAppliedSystemBarStrategy = null;
+            mFullscreenDecorFitsApplied = false;
+            mLastAppliedLightStatusBars = null;
+            mLastSystemBarsVisibleInFullscreen = false;
+            cancelPendingFullscreenRehideRunnables();
             hideSystemBarsForFullscreen();
             if (mTermuxActivityRootView != null) {
                 ViewCompat.requestApplyInsets(mTermuxActivityRootView);
@@ -626,6 +748,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = false;
+        mStatusBarKeptVisibleForImeInFullscreen = false;
+        mLastAppliedSystemBarStrategy = null;
+        mFullscreenDecorFitsApplied = false;
+        mLastAppliedLightStatusBars = null;
+        cancelPendingFullscreenRehideRunnables();
 
         SplitPaneState stateToPersist = resolveSplitStateForPersistence();
         if (!stateToPersist.getPaneSessionHandles().isEmpty()) {
@@ -1179,8 +1306,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (getWindow() != null && getWindow().getDecorView() != null) {
             getWindow().getDecorView().setBackgroundColor(bg);
             if (mProperties != null && mProperties.isUsingFullScreen()) {
-                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-                    .setAppearanceLightStatusBars(ColorUtils.calculateLuminance(bg) > 0.5d);
+                boolean lightStatusBars = ColorUtils.calculateLuminance(bg) > 0.5d;
+                if (mLastAppliedLightStatusBars == null || mLastAppliedLightStatusBars != lightStatusBars) {
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                        .setAppearanceLightStatusBars(lightStatusBars);
+                    mLastAppliedLightStatusBars = lightStatusBars;
+                }
             }
         }
         if (mTermuxActivityRootView != null) {
@@ -1656,9 +1787,30 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onWindowFocusChanged(hasFocus);
         mHasWindowFocus = hasFocus;
         if (!hasFocus) {
+            mStatusBarKeptVisibleForImeInFullscreen = false;
+            mLastAppliedSystemBarStrategy = null;
+            mFullscreenDecorFitsApplied = false;
+            mLastAppliedLightStatusBars = null;
             cancelPendingFullscreenRehideRunnables();
         } else if (!mIsInvalidState && mProperties != null && mProperties.isUsingFullScreen()) {
-            hideSystemBarsForFullscreen();
+            long nowUptimeMs = SystemClock.uptimeMillis();
+            boolean needsReapply = FullscreenInsetsPolicy.shouldReapplyOnWindowFocusGain(
+                mFullscreenDecorFitsApplied,
+                mLastAppliedSystemBarStrategy,
+                mLastSystemBarsVisibleInFullscreen,
+                nowUptimeMs,
+                mLastFullscreenRehideUptimeMs,
+                MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS
+            );
+            if (needsReapply) {
+                cancelPendingFullscreenRehideRunnables();
+                mLastAppliedSystemBarStrategy = null;
+                mFullscreenDecorFitsApplied = false;
+                mLastAppliedLightStatusBars = null;
+                hideSystemBarsForFullscreen();
+            } else if (mLastSystemBarsVisibleInFullscreen) {
+                scheduleFullscreenRehideAfterCooldown(nowUptimeMs);
+            }
         }
     }
 
@@ -1700,20 +1852,66 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (!isFinishing() && !isDestroyed() && mIsVisible && mHasWindowFocus
                 && mProperties != null && mProperties.isUsingFullScreen()) {
                 hideSystemBarsForFullscreen();
+                if (mTermuxActivityRootView != null) {
+                    mTermuxActivityRootView.postReconcileBottomMargin();
+                }
             }
         };
         anchor.post(mPendingFullscreenRehideRunnable);
 
         if (scheduleFollowup) {
-            mPendingFullscreenFollowupRehideRunnable = () -> {
-                mPendingFullscreenFollowupRehideRunnable = null;
-                if (!isFinishing() && !isDestroyed() && mIsVisible && mHasWindowFocus
-                    && mProperties != null && mProperties.isUsingFullScreen()) {
-                    hideSystemBarsForFullscreen();
-                }
-            };
-            anchor.postDelayed(mPendingFullscreenFollowupRehideRunnable, FULLSCREEN_IME_SETTLE_REHIDE_DELAY_MS);
+            scheduleFullscreenFollowupRehide(anchor);
         }
+    }
+
+    private boolean scheduleFullscreenRehideAfterCooldown(long nowUptimeMs) {
+        if (isFinishing() || isDestroyed() || !mIsVisible || !mHasWindowFocus
+            || mProperties == null || !mProperties.isUsingFullScreen()) {
+            return false;
+        }
+        if (mPendingFullscreenRehideRunnable != null || mPendingFullscreenFollowupRehideRunnable != null) {
+            return true;
+        }
+        View anchor = mTermuxActivityRootView != null
+            ? mTermuxActivityRootView
+            : (getWindow() != null ? getWindow().getDecorView() : null);
+        if (anchor == null) return false;
+
+        long delayMs = FullscreenInsetsPolicy.computeRemainingRehideDelayMs(
+            nowUptimeMs,
+            mLastFullscreenRehideUptimeMs,
+            MIN_FULLSCREEN_INSET_REHIDE_INTERVAL_MS
+        );
+        mPendingFullscreenFollowupRehideRunnable = () -> {
+            mPendingFullscreenFollowupRehideRunnable = null;
+            if (!isFinishing() && !isDestroyed() && mIsVisible && mHasWindowFocus
+                && mProperties != null && mProperties.isUsingFullScreen()) {
+                hideSystemBarsForFullscreen();
+                if (mTermuxActivityRootView != null) {
+                    mTermuxActivityRootView.postReconcileBottomMargin();
+                }
+            }
+        };
+        if (delayMs > 0L) {
+            anchor.postDelayed(mPendingFullscreenFollowupRehideRunnable, delayMs);
+        } else {
+            anchor.post(mPendingFullscreenFollowupRehideRunnable);
+        }
+        return true;
+    }
+
+    private void scheduleFullscreenFollowupRehide(View anchor) {
+        mPendingFullscreenFollowupRehideRunnable = () -> {
+            mPendingFullscreenFollowupRehideRunnable = null;
+            if (!isFinishing() && !isDestroyed() && mIsVisible && mHasWindowFocus
+                && mProperties != null && mProperties.isUsingFullScreen()) {
+                hideSystemBarsForFullscreen();
+                if (mTermuxActivityRootView != null) {
+                    mTermuxActivityRootView.postReconcileBottomMargin();
+                }
+            }
+        };
+        anchor.postDelayed(mPendingFullscreenFollowupRehideRunnable, FULLSCREEN_IME_SETTLE_REHIDE_DELAY_MS);
     }
 
     /**
@@ -1724,7 +1922,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * window below the status bar while keeping the terminal edge-to-edge underneath.
      */
     public static boolean shouldKeepStatusBarVisibleForImeInFullscreen(int sdkInt, boolean imeVisibleOrAnimating) {
-        return sdkInt >= Build.VERSION_CODES.VANILLA_ICE_CREAM && imeVisibleOrAnimating;
+        return FullscreenInsetsPolicy.shouldKeepStatusBarVisibleForIme(sdkInt, imeVisibleOrAnimating);
     }
 
     public void onFullscreenImeAnimationStateChanged(boolean inProgress) {
@@ -1733,8 +1931,146 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            hideSystemBarsForFullscreen();
+            mStatusBarKeptVisibleForImeInFullscreen = true;
+            boolean imeVisibleOrAnimating = mLastImeVisibleInFullscreen || inProgress;
+            FullscreenInsetsPolicy.SystemBarStrategy strategy = FullscreenInsetsPolicy.resolveSystemBarStrategy(
+                Build.VERSION.SDK_INT,
+                true,
+                imeVisibleOrAnimating,
+                mStatusBarKeptVisibleForImeInFullscreen
+            );
+            if (strategy != mLastAppliedSystemBarStrategy) {
+                hideSystemBarsForFullscreen();
+            }
         }
+    }
+
+    private static void clearStaleContentPadding(View rootView) {
+        if (rootView != null && rootView.getParent() instanceof View) {
+            View contentParent = (View) rootView.getParent();
+            if (contentParent.getId() == android.R.id.content
+                && (contentParent.getPaddingLeft() != 0 || contentParent.getPaddingTop() != 0
+                    || contentParent.getPaddingRight() != 0 || contentParent.getPaddingBottom() != 0)) {
+                contentParent.setPadding(0, 0, 0, 0);
+            }
+        }
+    }
+
+    private void clearLegacySystemBarBackgroundViews(View decorView) {
+        if (decorView == null) return;
+        mSavedLegacyStatusBarState = clearLegacySystemBarBackgroundView(
+            decorView.findViewById(android.R.id.statusBarBackground), mSavedLegacyStatusBarState);
+        mSavedLegacyNavBarState = clearLegacySystemBarBackgroundView(
+            decorView.findViewById(android.R.id.navigationBarBackground), mSavedLegacyNavBarState);
+    }
+
+    private static LegacyBarBackgroundState clearLegacySystemBarBackgroundView(View barBg,
+                                                                               LegacyBarBackgroundState savedState) {
+        if (barBg == null) return savedState;
+        LegacyBarBackgroundState state = (savedState != null && savedState.matches(barBg))
+            ? savedState
+            : new LegacyBarBackgroundState(barBg, barBg.getBackground(), barBg.getAlpha(), barBg.getVisibility());
+        if (!(barBg.getBackground() instanceof ColorDrawable)
+            || ((ColorDrawable) barBg.getBackground()).getColor() != Color.TRANSPARENT) {
+            // Use a fresh ColorDrawable instead of setBackgroundColor() so an existing
+            // ColorDrawable stored in LegacyBarBackgroundState is not mutated in-place.
+            barBg.setBackground(new ColorDrawable(Color.TRANSPARENT));
+        }
+        if (barBg.getAlpha() != 0f) {
+            barBg.setAlpha(0f);
+        }
+        if (barBg.getVisibility() != View.GONE) {
+            barBg.setVisibility(View.GONE);
+        }
+        return state;
+    }
+
+    private void restoreLegacySystemBarBackgroundViews(View decorView) {
+        if (decorView == null) return;
+        restoreLegacySystemBarBackgroundView(
+            decorView.findViewById(android.R.id.statusBarBackground), mSavedLegacyStatusBarState);
+        restoreLegacySystemBarBackgroundView(
+            decorView.findViewById(android.R.id.navigationBarBackground), mSavedLegacyNavBarState);
+        mSavedLegacyStatusBarState = null;
+        mSavedLegacyNavBarState = null;
+    }
+
+    private static void restoreLegacySystemBarBackgroundView(View barBg, LegacyBarBackgroundState savedState) {
+        if (barBg == null) return;
+        if (savedState != null && savedState.matches(barBg)) {
+            if (barBg.getBackground() != savedState.background) {
+                barBg.setBackground(savedState.background);
+            }
+            if (barBg.getAlpha() != savedState.alpha) {
+                barBg.setAlpha(savedState.alpha);
+            }
+            if (barBg.getVisibility() != savedState.visibility) {
+                barBg.setVisibility(savedState.visibility);
+            }
+        } else {
+            if (barBg.getAlpha() != 1f) {
+                barBg.setAlpha(1f);
+            }
+            if (barBg.getVisibility() != View.VISIBLE) {
+                barBg.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    /**
+     * Applies edge-to-edge fullscreen window flags and display cutout mode before
+     * {@link #setContentView(int)} on cold start so the very first DecorView layout pass
+     * does not briefly render with {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT} or
+     * translucent status-bar scrims (e.g. ROG Phone 8 bouncing black top strip).
+     */
+    @SuppressWarnings("deprecation")
+    private void prepareFullscreenWindowBeforeContent() {
+        Window window = getWindow();
+        if (window == null) return;
+        View decorView = window.getDecorView();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        mFullscreenDecorFitsApplied = true;
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_FULLSCREEN
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+        );
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = window.getAttributes();
+            int targetCutoutMode = FullscreenInsetsPolicy.resolveCutoutMode(Build.VERSION.SDK_INT, true);
+            if (lp.layoutInDisplayCutoutMode != targetCutoutMode) {
+                lp.layoutInDisplayCutoutMode = targetCutoutMode;
+                window.setAttributes(lp);
+            }
+        }
+        clearLegacySystemBarBackgroundViews(decorView);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        boolean lightStatusBars = ColorUtils.calculateLuminance(mLastTerminalBackgroundColor) > 0.5d;
+        controller.setAppearanceLightStatusBars(lightStatusBars);
+        mLastAppliedLightStatusBars = lightStatusBars;
+        FullscreenInsetsPolicy.SystemBarStrategy strategy = FullscreenInsetsPolicy.resolveSystemBarStrategy(
+            Build.VERSION.SDK_INT,
+            true,
+            false,
+            mStatusBarKeptVisibleForImeInFullscreen
+        );
+        if (strategy == FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT) {
+            mStatusBarKeptVisibleForImeInFullscreen = true;
+            controller.show(WindowInsetsCompat.Type.statusBars());
+            controller.hide(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.captionBar());
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        }
+        mLastAppliedSystemBarStrategy = strategy;
+        mLastFullscreenRehideUptimeMs = SystemClock.uptimeMillis();
     }
 
     @SuppressWarnings("deprecation")
@@ -1743,11 +2079,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         Window window = getWindow();
         if (window == null) return;
         View decorView = window.getDecorView();
-        WindowCompat.setDecorFitsSystemWindows(window, false);
-        window.setStatusBarColor(Color.TRANSPARENT);
+        if (!mFullscreenDecorFitsApplied) {
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+            mFullscreenDecorFitsApplied = true;
+        }
+        if (window.getStatusBarColor() != Color.TRANSPARENT) {
+            window.setStatusBarColor(Color.TRANSPARENT);
+        }
+        if (window.getNavigationBarColor() != Color.TRANSPARENT) {
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
         }
+        clearLegacySystemBarBackgroundViews(decorView);
         WindowManager.LayoutParams lp = window.getAttributes();
         int unwantedFlags = WindowManager.LayoutParams.FLAG_FULLSCREEN
             | WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
@@ -1756,31 +2102,46 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             window.clearFlags(unwantedFlags);
             lp = window.getAttributes();
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                window.setAttributes(lp);
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            int targetCutoutMode = FullscreenInsetsPolicy.resolveCutoutMode(Build.VERSION.SDK_INT, true);
+            if (lp.layoutInDisplayCutoutMode != targetCutoutMode) {
+                lp.layoutInDisplayCutoutMode = targetCutoutMode;
                 window.setAttributes(lp);
             }
         }
-        if (mTermuxActivityRootView != null && mTermuxActivityRootView.getFitsSystemWindows()) {
-            mTermuxActivityRootView.setFitsSystemWindows(false);
+        if (mTermuxActivityRootView != null) {
+            if (mTermuxActivityRootView.getFitsSystemWindows()) {
+                mTermuxActivityRootView.setFitsSystemWindows(false);
+            }
+            clearStaleContentPadding(mTermuxActivityRootView);
         }
         boolean imeVisibleOrAnimating = mLastImeVisibleInFullscreen
             || (mTermuxActivityRootView != null && mTermuxActivityRootView.isImeAnimationInProgress());
+        if (FullscreenInsetsPolicy.shouldKeepStatusBarVisibleForIme(Build.VERSION.SDK_INT, imeVisibleOrAnimating)) {
+            mStatusBarKeptVisibleForImeInFullscreen = true;
+        }
+        FullscreenInsetsPolicy.SystemBarStrategy strategy = FullscreenInsetsPolicy.resolveSystemBarStrategy(
+            Build.VERSION.SDK_INT,
+            true,
+            imeVisibleOrAnimating,
+            mStatusBarKeptVisibleForImeInFullscreen
+        );
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
         controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        controller.setAppearanceLightStatusBars(ColorUtils.calculateLuminance(mLastTerminalBackgroundColor) > 0.5d);
-        if (shouldKeepStatusBarVisibleForImeInFullscreen(Build.VERSION.SDK_INT, imeVisibleOrAnimating)) {
-            controller.show(WindowInsetsCompat.Type.statusBars());
+        boolean lightStatusBars = ColorUtils.calculateLuminance(mLastTerminalBackgroundColor) > 0.5d;
+        if (mLastAppliedLightStatusBars == null || mLastAppliedLightStatusBars != lightStatusBars) {
+            controller.setAppearanceLightStatusBars(lightStatusBars);
+            mLastAppliedLightStatusBars = lightStatusBars;
+        }
+        if (strategy == FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT) {
+            if (mLastAppliedSystemBarStrategy != FullscreenInsetsPolicy.SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT) {
+                controller.show(WindowInsetsCompat.Type.statusBars());
+            }
             controller.hide(WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.captionBar());
         } else {
             controller.hide(WindowInsetsCompat.Type.systemBars());
         }
+        mLastAppliedSystemBarStrategy = strategy;
         mLastFullscreenRehideUptimeMs = SystemClock.uptimeMillis();
     }
 
@@ -1795,25 +2156,47 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
 
         if (fullscreen) {
-            WindowCompat.setDecorFitsSystemWindows(window, false);
+            FullscreenInsetsPolicy.SystemBarStrategy expectedStrategy = FullscreenInsetsPolicy.resolveSystemBarStrategy(
+                Build.VERSION.SDK_INT,
+                true,
+                mLastImeVisibleInFullscreen,
+                mStatusBarKeptVisibleForImeInFullscreen
+            );
+            boolean alreadyPrepared = mFullscreenDecorFitsApplied
+                && mLastAppliedSystemBarStrategy == expectedStrategy
+                && !mLastSystemBarsVisibleInFullscreen;
+            if (!mFullscreenDecorFitsApplied) {
+                WindowCompat.setDecorFitsSystemWindows(window, false);
+                mFullscreenDecorFitsApplied = true;
+            }
             window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(Color.TRANSPARENT);
+            if (window.getStatusBarColor() != Color.TRANSPARENT) {
+                window.setStatusBarColor(Color.TRANSPARENT);
+            }
+            if (window.getNavigationBarColor() != Color.TRANSPARENT) {
+                window.setNavigationBarColor(Color.TRANSPARENT);
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.setStatusBarContrastEnforced(false);
                 window.setNavigationBarContrastEnforced(false);
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 WindowManager.LayoutParams lp = window.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                window.setAttributes(lp);
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                window.setAttributes(lp);
+                int targetCutoutMode = FullscreenInsetsPolicy.resolveCutoutMode(Build.VERSION.SDK_INT, true);
+                if (lp.layoutInDisplayCutoutMode != targetCutoutMode) {
+                    lp.layoutInDisplayCutoutMode = targetCutoutMode;
+                    window.setAttributes(lp);
+                }
             }
-            hideSystemBarsForFullscreen();
+            if (!alreadyPrepared) {
+                mLastAppliedSystemBarStrategy = null;
+                mLastAppliedLightStatusBars = null;
+                hideSystemBarsForFullscreen();
+            } else {
+                clearLegacySystemBarBackgroundViews(decorView);
+                clearStaleContentPadding(mTermuxActivityRootView);
+            }
             if (mTermuxActivityRootView != null) {
                 int targetLeft = 0;
                 int targetTop = 0;
@@ -1831,7 +2214,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     mTermuxActivityRootView.setImeInsets(false, 0);
                 }
                 ViewCompat.requestApplyInsets(decorView);
-                ViewCompat.requestApplyInsets(mTermuxActivityRootView);
             }
             if (mProperties != null && mProperties.isUsingFullScreenWorkAround()) {
                 FullScreenWorkAround.apply(this);
@@ -1841,11 +2223,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         } else {
             mLastImeVisibleInFullscreen = false;
+            mStatusBarKeptVisibleForImeInFullscreen = false;
+            mLastAppliedSystemBarStrategy = null;
+            mFullscreenDecorFitsApplied = false;
+            mLastAppliedLightStatusBars = null;
             mLastSystemBarsVisibleInFullscreen = false;
             mLastFullscreenRehideUptimeMs = 0L;
             cancelPendingFullscreenRehideRunnables();
             mLastFullscreenPadding.setEmpty();
             WindowCompat.setDecorFitsSystemWindows(window, true);
+            restoreLegacySystemBarBackgroundViews(decorView);
             window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.setStatusBarContrastEnforced(false);
@@ -1853,7 +2240,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 WindowManager.LayoutParams lp = window.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                lp.layoutInDisplayCutoutMode = FullscreenInsetsPolicy.resolveCutoutMode(Build.VERSION.SDK_INT, false);
                 window.setAttributes(lp);
             }
             controller.show(WindowInsetsCompat.Type.systemBars());

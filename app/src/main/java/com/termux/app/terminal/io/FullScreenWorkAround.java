@@ -8,6 +8,7 @@ import android.view.ViewTreeObserver;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.terminal.FullscreenInsetsPolicy;
 
 import java.lang.ref.WeakReference;
 
@@ -101,9 +102,14 @@ public class FullScreenWorkAround {
         ViewGroup.LayoutParams layoutParams = mChildOfContent.getLayoutParams();
         if (!mChildOfContent.isAttachedToWindow() || layoutParams == null) return;
         boolean inMultiWindow = activity.isInMultiWindowMode();
-        if (inMultiWindow || activity.getProperties() == null
-            || !activity.getProperties().isUsingFullScreen()
-            || !activity.getProperties().isUsingFullScreenWorkAround()) {
+        boolean useWorkAround = activity.getProperties() != null
+            && FullscreenInsetsPolicy.shouldUseFullScreenWorkAround(
+                Build.VERSION.SDK_INT,
+                activity.getProperties().isUsingFullScreen(),
+                activity.getProperties().isUsingFullScreenWorkAround(),
+                inMultiWindow
+            );
+        if (!useWorkAround) {
             if (layoutParams.height != ViewGroup.LayoutParams.MATCH_PARENT) {
                 layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
                 mChildOfContent.requestLayout();

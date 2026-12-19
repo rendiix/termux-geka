@@ -132,7 +132,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
      */
     @NonNull
     public static Rect computeFullscreenPadding(int imeBottom) {
-        return new Rect(0, 0, 0, Math.max(0, imeBottom));
+        return FullscreenInsetsPolicy.computeFullscreenPadding(imeBottom);
     }
 
     /**
@@ -253,6 +253,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             }
             marginBottom = baselineMargin;
             lastMarginBottom = baselineMargin > 0 ? baselineMargin : null;
+            postReconcileBottomMargin();
         } else if (!mImeAnimationInProgress) {
             int baselineMargin = computePhysicalDisplayOverflowMargin();
             if (baselineMargin > 0) {
@@ -394,7 +395,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         );
     }
 
-    private void postReconcileBottomMargin() {
+    public void postReconcileBottomMargin() {
         cancelPendingReconcileRunnable();
         mPendingReconcileRunnable = () -> {
             mPendingReconcileRunnable = null;
