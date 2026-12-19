@@ -339,4 +339,91 @@ public class TerminalRendererLogicTest {
         Assert.assertEquals(0x001A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, -42));
         Assert.assertEquals(0xFF1A2B3C, TerminalRenderer.resolveCanvasClearColorWithAlpha(color, 999));
     }
+
+    @Test
+    public void testReverseVideoRowInspectionUsesResolvedBackground() {
+        final int defaultFg = 0xFFFFFFFF;
+        final int defaultBg = 0xFF000000;
+        // In reverseVideo mode, canvas clear color is defaultFg (white).
+        final int clearColor = defaultFg;
+        final int attrMask = TextStyle.CHARACTER_ATTRIBUTE_INVERSE | TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+
+        // Blank row in reverse video: space cells have fg=defaultFg, bg=defaultBg -> resolvedBg == defaultFg == clearColor
+        int[] blankRevRow = new int[]{
+            ' ', 0, defaultFg, defaultBg,
+            ' ', 0, defaultFg, defaultBg
+        };
+        Assert.assertEquals(
+            0,
+            TerminalRenderer.inspectRowFast(blankRevRow, 0, 2, clearColor, true, attrMask)
+        );
+
+        // Space cell in reverse video with bg==defaultFg (white) and fg==red -> resolvedBg is red != clearColor!
+        int[] coloredRevSpaceRow = new int[]{
+            ' ', 0, defaultFg, defaultBg,
+            ' ', 0, 0xFFFF0000, defaultFg
+        };
+        Assert.assertEquals(
+            TerminalRenderer.ROW_HAS_CONTENT,
+            TerminalRenderer.inspectRowFast(coloredRevSpaceRow, 0, 2, clearColor, true, attrMask)
+        );
+        int[] outInspect = new int[1];
+        TerminalRenderer.inspectAndHashRow(
+            coloredRevSpaceRow, 0, 2, clearColor, true, attrMask,
+            null, null, null, null, 0, 0,
+            null, null, 0, 0, 0, outInspect
+        );
+        Assert.assertEquals(TerminalRenderer.ROW_HAS_CONTENT, outInspect[0]);
+    }
+
+    @Test
+    public void testResolveCursorCellHandlesWidePairsAndOrphanSpacers() {
+        final int WIDE = 1 << 16;
+        final int SPACER = 1 << 17;
+        // 16-int snapshot header + 1 row of 5 columns (20 ints)
+        int[] snap = new int[16 + 5 * 4];
+        // col 0: orphan spacer with stale char 'X'
+        snap[16 + 0] = 'X';
+        snap[16 + 1] = SPACER;
+        // col 1: valid wide char '中' (U+4E2D)
+        snap[16 + 4] = 0x4E2D;
+        snap[16 + 5] = WIDE;
+        // col 2: valid wide spacer paired with col 1
+        snap[16 + 8] = ' ';
+        snap[16 + 9] = SPACER;
+        // col 3: normal cell 'A'
+        snap[16 + 12] = 'A';
+        snap[16 + 13] = 0;
+        // col 4: orphan spacer following normal cell 'A' with corrupted WIDE|SPACER bits and stale cp
+        snap[16 + 16] = 'Z';
+        snap[16 + 17] = WIDE | SPACER;
+
+        int[] out = new int[5];
+
+        // Cursor on valid trailing spacer (col 2) shifts left to col 1 with width 2 and '中'
+        TerminalRenderer.resolveCursorCell(snap, 0, 5, 2, out);
+        Assert.assertEquals(1, out[0]); // drawCol
+        Assert.assertEquals(1, out[1]); // cellIdx
+        Assert.assertEquals(0x4E2D, out[2]); // emitCp
+        Assert.assertEquals(2, out[4]); // widthCols
+
+        // Cursor on orphan spacer at col 0 stays at col 0, sanitized to ' ', width 1
+        TerminalRenderer.resolveCursorCell(snap, 0, 5, 0, out);
+        Assert.assertEquals(0, out[0]);
+        Assert.assertEquals(' ', out[2]);
+        Assert.assertEquals(1, out[4]);
+
+        // Cursor on orphan spacer at col 4 (after non-wide 'A') does NOT shift left onto 'A', sanitized to ' ', width 1
+        TerminalRenderer.resolveCursorCell(snap, 0, 5, 4, out);
+        Assert.assertEquals(4, out[0]);
+        Assert.assertEquals(4, out[1]);
+        Assert.assertEquals(' ', out[2]);
+        Assert.assertEquals(1, out[4]);
+
+        // Cursor on normal cell col 3 stays at col 3 with 'A' and width 1
+        TerminalRenderer.resolveCursorCell(snap, 0, 5, 3, out);
+        Assert.assertEquals(3, out[0]);
+        Assert.assertEquals('A', out[2]);
+        Assert.assertEquals(1, out[4]);
+    }
 }

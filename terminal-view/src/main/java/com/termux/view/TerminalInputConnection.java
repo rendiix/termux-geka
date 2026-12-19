@@ -227,6 +227,7 @@ final class TerminalInputConnection extends BaseInputConnection {
     boolean sendTextToTerminal(CharSequence text) {
         if (text == null || text.length() == 0) return false;
         mView.stopTextSelectionMode();
+        mView.resetCursorBlinker();
         mView.scrollToBottomIfScrolled();
         boolean consumedCtrlOrAlt = false;
         final int textLengthInChars = text.length();
@@ -236,60 +237,41 @@ final class TerminalInputConnection extends BaseInputConnection {
         boolean firstCtrl = false;
         boolean firstAlt = false;
 
+        int kittyFlags = (mView.mEmulator != null) ? mView.mEmulator.getKittyKeyboardFlags() : 0;
         // Fast-path bulk UTF-8 write for multi-character plain text commits without active modifiers or control chars.
-        if (textLengthInChars > 1 && mView.mInputEnabled && mView.mTermSession != null
-                && !TerminalView.TERMINAL_VIEW_KEY_LOGGING_ENABLED
+        if (TerminalInputUtils.canUsePlainTextBulkWrite(
+                text,
+                mView.mInputEnabled,
+                mView.mTermSession != null,
+                TerminalView.TERMINAL_VIEW_KEY_LOGGING_ENABLED,
+                mView.mCombiningAccent,
+                kittyFlags)
                 && (mView.mClient == null || !mView.mClient.readFnKey())) {
-            boolean plainTextSafe = true;
-            for (int i = 0; i < textLengthInChars; i++) {
-                char c = text.charAt(i);
-                if (c <= 31 || Character.isLowSurrogate(c)) {
-                    plainTextSafe = false;
-                    break;
-                }
-                if (Character.isHighSurrogate(c)) {
-                    if (i + 1 >= textLengthInChars || !Character.isLowSurrogate(text.charAt(i + 1))) {
-                        plainTextSafe = false;
-                        break;
-                    }
-                    i++;
-                }
+            firstModifiersRead = true;
+            if (mView.mClient != null) {
+                firstShift = mView.mClient.readShiftKey();
+                firstCtrl = mView.mClient.readControlKey();
+                firstAlt = mView.mClient.readAltKey();
             }
-            if (plainTextSafe) {
-                firstModifiersRead = true;
+            if (!firstShift && !firstCtrl && !firstAlt) {
                 if (mView.mClient != null) {
-                    firstShift = mView.mClient.readShiftKey();
-                    firstCtrl = mView.mClient.readControlKey();
-                    firstAlt = mView.mClient.readAltKey();
+                    mView.mClient.dismissLinkActionMode();
                 }
-                if (!firstShift && !firstCtrl && !firstAlt) {
-                    if (mView.mClient != null) {
-                        mView.mClient.dismissLinkActionMode();
-                    }
-                    if (mView.mEmulator != null) {
-                        mView.mEmulator.setCursorBlinkState(true);
-                    }
-                    mView.mTermSession.write(text.toString());
-                    return false;
+                if (mView.mEmulator != null) {
+                    mView.mEmulator.setCursorBlinkState(true);
                 }
+                mView.writeToSessionAndMirror(text.toString());
+                return false;
             }
         }
 
-        for (int i = 0; i < textLengthInChars; i++) {
-            char firstChar = text.charAt(i);
-            int codePoint;
-            if (Character.isHighSurrogate(firstChar)) {
-                if (++i < textLengthInChars) {
-                    codePoint = Character.toCodePoint(firstChar, text.charAt(i));
-                } else {
-                    // At end of string, with no low surrogate following the high:
-                    codePoint = TerminalEmulator.UNICODE_REPLACEMENT_CHAR;
-                }
-            } else {
-                codePoint = firstChar;
-            }
+        final int[] nextIdx = new int[1];
+        for (int i = 0; i < textLengthInChars; ) {
+            final boolean isFirstCodePoint = (i == 0);
+            int codePoint = TerminalInputUtils.decodeCodePointAt(text, i, nextIdx);
+            i = nextIdx[0];
 
-            final boolean useFirstModifiers = (firstModifiersRead && i == (codePoint > 0xFFFF ? 1 : 0));
+            final boolean useFirstModifiers = (firstModifiersRead && isFirstCodePoint);
 
             // Check onKeyDown() for details.
             final boolean shiftHeld = useFirstModifiers
@@ -341,7 +323,7 @@ final class TerminalInputConnection extends BaseInputConnection {
                 consumedCtrlOrAlt = true;
             }
 
-            mView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlHeld, altHeld);
+            mView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlHeld, altHeld, shiftHeld);
         }
         return consumedCtrlOrAlt;
     }

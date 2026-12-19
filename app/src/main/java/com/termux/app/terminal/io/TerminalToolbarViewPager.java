@@ -429,6 +429,7 @@ public class TerminalToolbarViewPager {
         public void onPageScrollStateChanged(int state) {
             if (state == ViewPager.SCROLL_STATE_IDLE) {
                 mActivity.setTerminalToolbarHeight();
+                mActivity.reapplyFullscreenSystemBarsIfNeeded(false);
             }
         }
 
@@ -457,6 +458,7 @@ public class TerminalToolbarViewPager {
             if (!softInputDisabled && (position == 1 || keyboardAlreadyVisible)) {
                 KeyboardUtils.showSoftKeyboard(mActivity, target);
             }
+            mActivity.reapplyFullscreenSystemBarsIfNeeded(true);
         }
 
     }

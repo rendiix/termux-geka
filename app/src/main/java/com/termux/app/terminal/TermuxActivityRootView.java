@@ -91,6 +91,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     private Runnable mPendingReconcileRunnable;
     @Nullable
     private Boolean mImeVisibleApi30 = null;
+    private int mImeBottomInsetPx = 0;
     private boolean mImeAnimationInProgress = false;
     private long mImeAnimationStartUptimeMs = 0L;
     private final Set<Object> mActiveImeAnimations = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -125,19 +126,13 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     }
 
     /**
-     * Computes safe root-view padding (left, top, right, bottom) in fullscreen mode so terminal
-     * content and Extra Keys never collide with display cutouts (notch/punch-hole), persistently
-     * visible navigation bars / taskbars, or the soft keyboard (IME).
+     * Computes root-view padding (left, top, right, bottom) in true edge-to-edge fullscreen mode:
+     * zero padding on all edges for cutouts and system bars, reserving bottom padding only for the
+     * active soft keyboard (IME).
      */
     @NonNull
-    public static Rect computeFullscreenPadding(int cutoutLeft, int cutoutTop, int cutoutRight, int cutoutBottom,
-                                                int navLeft, int navTop, int navRight, int navBottom,
-                                                int imeBottom) {
-        int left = Math.max(0, Math.max(cutoutLeft, navLeft));
-        int top = Math.max(0, Math.max(cutoutTop, navTop));
-        int right = Math.max(0, Math.max(cutoutRight, navRight));
-        int bottom = Math.max(0, Math.max(imeBottom, Math.max(navBottom, cutoutBottom)));
-        return new Rect(left, top, right, bottom);
+    public static Rect computeFullscreenPadding(int imeBottom) {
+        return new Rect(0, 0, 0, Math.max(0, imeBottom));
     }
 
     /**
@@ -153,6 +148,15 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         }
         int safePaddingBottom = Math.max(0, rootPaddingBottom);
         return Math.max(0, (containerBottomOnScreen - displayBottom) - safePaddingBottom);
+    }
+
+    /**
+     * Computes the portion of {@code rootPaddingBottom} not occupied by the active IME inset.
+     * IME bottom padding sits behind the soft keyboard and does not cancel physical window shift
+     * overflow (e.g., OEM notch shift pushing content past the bottom of the screen/keyboard).
+     */
+    public static int computeEffectiveNonImePaddingBottom(int rootPaddingBottom, int imeBottomInsetPx) {
+        return Math.max(0, Math.max(0, rootPaddingBottom) - Math.max(0, imeBottomInsetPx));
     }
 
     /**
@@ -222,6 +226,18 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
      * baseline physical display overflow (0 on normal devices, or the unpadded notch-shift overflow).
      */
     public void setImeVisible(boolean imeVisible) {
+        setImeInsets(imeVisible, imeVisible ? mImeBottomInsetPx : 0);
+    }
+
+    /**
+     * Updates the IME visibility state and active IME bottom inset in pixels.
+     * When the IME is hidden, any pending IME-induced bottom margin adjustment is cancelled and
+     * the margin is reconciled immediately to the baseline physical display overflow.
+     * When the IME is visible, any uncompensated physical display overflow is still preserved
+     * without shrinking a larger adjustment (e.g. Gboard suggestion bar overlap).
+     */
+    public void setImeInsets(boolean imeVisible, int imeBottomPx) {
+        mImeBottomInsetPx = imeVisible ? Math.max(0, imeBottomPx) : 0;
         mImeVisibleApi30 = imeVisible;
         recoverStuckImeAnimationIfTimedOut();
         if (!imeVisible) {
@@ -237,6 +253,19 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             }
             marginBottom = baselineMargin;
             lastMarginBottom = baselineMargin > 0 ? baselineMargin : null;
+        } else if (!mImeAnimationInProgress) {
+            int baselineMargin = computePhysicalDisplayOverflowMargin();
+            if (baselineMargin > 0) {
+                ViewGroup.LayoutParams rawParams = getLayoutParams();
+                if (rawParams instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
+                    if (params.bottomMargin < baselineMargin) {
+                        applyMarginBottomImmediate(params, baselineMargin);
+                        marginBottom = baselineMargin;
+                        lastMarginBottom = baselineMargin;
+                    }
+                }
+            }
         }
     }
 
@@ -245,6 +274,14 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
      */
     public void clearImeVisibleState() {
         mImeVisibleApi30 = null;
+        mImeBottomInsetPx = 0;
+    }
+
+    /**
+     * Returns whether an IME inset animation is currently in progress.
+     */
+    public boolean isImeAnimationInProgress() {
+        return mImeAnimationInProgress;
     }
 
     /**
@@ -252,6 +289,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
      * adjustments are suppressed; once finished, one coalesced layout reconciliation is posted.
      */
     public void setImeAnimationInProgress(boolean inProgress) {
+        boolean changed = (mImeAnimationInProgress != inProgress);
         mImeAnimationInProgress = inProgress;
         if (inProgress) {
             mImeAnimationStartUptimeMs = SystemClock.uptimeMillis();
@@ -260,6 +298,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         } else {
             mImeAnimationStartUptimeMs = 0L;
             postReconcileBottomMargin();
+        }
+        if (changed && mActivity != null) {
+            mActivity.onFullscreenImeAnimationStateChanged(inProgress);
         }
     }
 
@@ -280,6 +321,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             mActiveImeAnimations.clear();
             mImeAnimationInProgress = false;
             mImeAnimationStartUptimeMs = 0L;
+            if (mActivity != null) {
+                mActivity.onFullscreenImeAnimationStateChanged(false);
+            }
         }
     }
 
@@ -342,10 +386,11 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
     private int computePhysicalDisplayOverflowMargin() {
         if (mActivity == null) return 0;
         if (mActivity.isInMultiWindowMode()) return 0;
+        final int nonImePaddingBottom = computeEffectiveNonImePaddingBottom(getPaddingBottom(), mImeBottomInsetPx);
         return computePhysicalDisplayOverflow(
             computeContainerBottomOnScreen(),
             computeMaxDisplayBottom(),
-            getPaddingBottom()
+            nonImePaddingBottom
         );
     }
 
@@ -446,9 +491,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
 
         final int containerBottomOnScreen = computeContainerBottomOnScreen();
         final int maxDisplayBottom = computeMaxDisplayBottom();
-        final int rootPaddingBottom = getPaddingBottom();
+        final int nonImePaddingBottom = computeEffectiveNonImePaddingBottom(getPaddingBottom(), mImeBottomInsetPx);
         final int physicalOverflow = computePhysicalDisplayOverflow(
-            containerBottomOnScreen, maxDisplayBottom, rootPaddingBottom
+            containerBottomOnScreen, maxDisplayBottom, nonImePaddingBottom
         );
 
         final int currentMargin = Math.max(0, params.bottomMargin);
@@ -485,7 +530,7 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
             bottomSpaceViewRect.bottom,
             containerBottomOnScreen,
             maxDisplayBottom,
-            rootPaddingBottom,
+            nonImePaddingBottom,
             effectiveImeVisible,
             mImeAnimationInProgress
         );

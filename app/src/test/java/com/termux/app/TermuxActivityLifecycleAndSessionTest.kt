@@ -181,11 +181,20 @@ class TermuxActivityLifecycleAndSessionTest {
             assertEquals(0, rootView.paddingTop)
             assertEquals(0, rootView.paddingBottom)
             assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                assertEquals(
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS,
+                    activity.window.attributes.layoutInDisplayCutoutMode
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 assertEquals(
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
                     activity.window.attributes.layoutInDisplayCutoutMode
                 )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                assertFalse(activity.window.isStatusBarContrastEnforced)
+                assertFalse(activity.window.isNavigationBarContrastEnforced)
             }
 
             // Even if a non-zero margin is set later while fullscreen is active, onGlobalLayout resets it to 0
@@ -194,11 +203,14 @@ class TermuxActivityLifecycleAndSessionTest {
             rootView.onGlobalLayout()
             assertEquals(0, (rootView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin)
 
-            // Switching fullscreen off restores fitsSystemWindows and clears padding
+            // Switching fullscreen off restores fitsSystemWindows, contrast enforcement, and clears padding
             internalMap[TermuxPropertyConstants.KEY_USE_FULLSCREEN] = false
             applyFullscreen.invoke(activity, false)
             assertTrue(rootView.fitsSystemWindows)
             assertEquals(0, rootView.paddingBottom)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                assertTrue(activity.window.isNavigationBarContrastEnforced)
+            }
         } finally {
             activityController.pause().stop().destroy()
             serviceController.destroy()

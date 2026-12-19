@@ -111,8 +111,10 @@ public final class TerminalRenderer {
     private int mCachedRowMetaRows = 0;
     private int mCachedRowMetaCols = 0;
     private int mCachedRowMetaClearColor = 0;
+    private boolean mCachedRowMetaReverseVideo = false;
     private boolean mCachedRowMetaValid = false;
     private final int[] mRowInspectOut = new int[1];
+    private final int[] mCursorResolveOut = new int[5];
     private char[] mRowChars = new char[512];
     private int[] mColCharOffset = new int[256];
     private int[] mColCharCount = new int[256];
@@ -205,6 +207,7 @@ public final class TerminalRenderer {
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
+    private final float mInvFontWidth;
     /** The {@link Paint#getFontSpacing()}. See http://www.fampennings.nl/maarten/android/08numgrid/font.png */
     final int mFontLineSpacing;
     /** The {@link Paint#ascent()}. See http://www.fampennings.nl/maarten/android/08numgrid/font.png */
@@ -216,6 +219,7 @@ public final class TerminalRenderer {
     final int mFontLineSpacingAndAscent;
 
     private final float[] asciiMeasures = new float[127];
+    private final boolean[] mAsciiWidthMismatch = new boolean[127];
     private static final int MEASURE_CACHE_SETS = 512;
     private static final int MEASURE_CACHE_MASK = MEASURE_CACHE_SETS - 1;
     private final int[] mMeasureCacheKeys = new int[MEASURE_CACHE_SETS * 2];
@@ -265,12 +269,23 @@ public final class TerminalRenderer {
     static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask,
                                   int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
                                   int combStart, int combEnd, int rowCellBase, int[] outInspect) {
-        return inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, visualAttrMask,
+        return inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, false, visualAttrMask,
             combCellIdx, combOffset, combLen, combCps, combStart, combEnd,
             null, null, 0, 0, rowCellBase, outInspect);
     }
 
     static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask,
+                                  int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
+                                  int combStart, int combEnd,
+                                  int[] ucolorCellIdx, int[] ucolorArgb, int ucolorStart, int ucolorEnd,
+                                  int rowCellBase, int[] outInspect) {
+        return inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, false, visualAttrMask,
+            combCellIdx, combOffset, combLen, combCps, combStart, combEnd,
+            ucolorCellIdx, ucolorArgb, ucolorStart, ucolorEnd, rowCellBase, outInspect);
+    }
+
+    static long inspectAndHashRow(int[] ints, int rowIntBase, int columns, int canvasClearColor, boolean reverseVideo,
+                                  int visualAttrMask,
                                   int[] combCellIdx, int[] combOffset, int[] combLen, int[] combCps,
                                   int combStart, int combEnd,
                                   int[] ucolorCellIdx, int[] ucolorArgb, int ucolorStart, int ucolorEnd,
@@ -298,8 +313,9 @@ public final class TerminalRenderer {
                     mask |= ROW_BLINK_SLOW;
                 }
             }
+            int effectiveBg = reverseVideo ? fg : bg;
             if ((cp != ' ' && cp != 0)
-                    || bg != canvasClearColor
+                    || effectiveBg != canvasClearColor
                     || (flags & (visualAttrMask | (1 << 16) | (1 << 17))) != 0) {
                 mask |= ROW_HAS_CONTENT;
             }
@@ -335,12 +351,16 @@ public final class TerminalRenderer {
     }
 
     static int inspectRowFast(int[] ints, int rowIntBase, int columns, int canvasClearColor, int visualAttrMask) {
+        return inspectRowFast(ints, rowIntBase, columns, canvasClearColor, false, visualAttrMask);
+    }
+
+    static int inspectRowFast(int[] ints, int rowIntBase, int columns, int canvasClearColor, boolean reverseVideo, int visualAttrMask) {
         int mask = 0;
         int end = rowIntBase + columns * 4;
         for (int off = rowIntBase; off < end; off += 4) {
             int cp = ints[off];
             int flags = ints[off + 1];
-            int bg = ints[off + 3];
+            int effectiveBg = reverseVideo ? ints[off + 2] : ints[off + 3];
             if ((flags & TextStyle.CHARACTER_ATTRIBUTE_BLINK) != 0) {
                 if ((flags & TextStyle.CHARACTER_ATTRIBUTE_BLINK_RAPID) != 0) {
                     mask |= ROW_BLINK_RAPID;
@@ -349,7 +369,7 @@ public final class TerminalRenderer {
                 }
             }
             if ((cp != ' ' && cp != 0)
-                    || bg != canvasClearColor
+                    || effectiveBg != canvasClearColor
                     || (flags & (visualAttrMask | (1 << 16) | (1 << 17))) != 0) {
                 mask |= ROW_HAS_CONTENT;
             }
@@ -524,6 +544,12 @@ public final class TerminalRenderer {
         }
         float measuredX = mIsProportionalFont ? Math.max(asciiMeasures['X'], asciiMeasures['0']) : asciiMeasures['X'];
         mFontWidth = (measuredX > 0f) ? measuredX : Math.max(1f, textSize * 0.6f);
+        mInvFontWidth = 1f / mFontWidth;
+        if (!mIsProportionalFont) {
+            for (int c = 32; c < asciiMeasures.length; c++) {
+                mAsciiWidthMismatch[c] = Math.abs(asciiMeasures[c] * mInvFontWidth - 1f) > 0.01f;
+            }
+        }
 
         mBoldMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealBold, mTypefaceBold, mMeasurePaint, mFontWidth);
         mItalicMatchesRegularAdvance = !mIsProportionalFont && typefaceMatchesWidth(mHasRealItalic, mTypefaceItalic, mMeasurePaint, mFontWidth);
@@ -730,6 +756,39 @@ public final class TerminalRenderer {
         return parsed;
     }
 
+    /**
+     * Resolves the snapshot cell under {@code cursorCol}, shifting left onto the leading
+     * {@code WIDE_CHAR} cell only when the cursor sits on a valid paired wide-char spacer.
+     * Orphan spacers are kept in place and sanitized to a single-column space.
+     * Writes {@code [drawCol, cellIdx, emitCp, flags, widthCols]} into {@code out5}.
+     */
+    static void resolveCursorCell(int[] ints, int relRow, int columns, int cursorCol, int[] out5) {
+        int drawCol = cursorCol;
+        int cellIdx = relRow * columns + drawCol;
+        int cellOff = 16 + cellIdx * 4;
+        int cp = ints[cellOff];
+        int flags = ints[cellOff + 1];
+        if ((flags & (1 << 17)) != 0 && drawCol > 0) {
+            int prevCellIdx = relRow * columns + (drawCol - 1);
+            int prevCellOff = 16 + prevCellIdx * 4;
+            int prevFlags = ints[prevCellOff + 1];
+            if ((prevFlags & ((1 << 16) | (1 << 17))) == (1 << 16)) {
+                drawCol--;
+                cellIdx = prevCellIdx;
+                cp = ints[prevCellOff];
+                flags = prevFlags;
+            }
+        }
+        boolean isOrphanSpacer = (flags & (1 << 17)) != 0;
+        int emitCp = (isOrphanSpacer || cp <= 0) ? ' ' : cp;
+        int cursorWidthCols = (!isOrphanSpacer && (flags & (1 << 16)) != 0) ? 2 : 1;
+        out5[0] = drawCol;
+        out5[1] = cellIdx;
+        out5[2] = emitCp;
+        out5[3] = flags;
+        out5[4] = cursorWidthCols;
+    }
+
     private void cacheCursorCellFromInts(TerminalEmulator emulator, int[] ints, int totalInts,
                                          int columns, int rows, int snapTopRow, int requestedTopRow,
                                          int cursorCol, int cursorRow, int cursorStyle, int modeFlags,
@@ -763,19 +822,14 @@ public final class TerminalRenderer {
             return;
         }
 
-        int cp = ints[cellOff];
-        int flags = ints[cellOff + 1];
-        int drawCol = cursorCol;
-        if ((flags & (1 << 17)) != 0 && drawCol > 0) {
-            drawCol--;
-            cellIdx = relRow * columns + drawCol;
-            cellOff = 16 + cellIdx * 4;
-            cp = ints[cellOff];
-            flags = ints[cellOff + 1];
-        }
-        int cursorWidthCols = ((flags & (1 << 16)) != 0) ? 2 : 1;
+        resolveCursorCell(ints, relRow, columns, cursorCol, mCursorResolveOut);
+        int drawCol = mCursorResolveOut[0];
+        cellIdx = mCursorResolveOut[1];
+        int cp = mCursorResolveOut[2];
+        int flags = mCursorResolveOut[3];
+        int cursorWidthCols = mCursorResolveOut[4];
 
-        int charCount = Character.toChars(cp <= 0 ? ' ' : cp, mCachedCursorChars, 0);
+        int charCount = Character.toChars(cp, mCachedCursorChars, 0);
         if (parsedCombining > 0 && (flags & (1 << 18)) != 0) {
             int entryIdx = findCombiningEntryIndex(parsedCombining, cellIdx);
             if (entryIdx >= 0) {
@@ -987,9 +1041,10 @@ public final class TerminalRenderer {
 
         int placementInts = 0;
         if (hasGraphics) {
-            placementInts = mGraphicsRenderer.fetchVisiblePlacements(mEmulator);
+            placementInts = mGraphicsRenderer.fetchVisiblePlacements(mEmulator, mLastSnapshotVersion);
             if (placementInts > 0) {
-                mGraphicsRenderer.prepareGraphicsFrame(mEmulator, placementInts);
+                mGraphicsRenderer.prepareGraphicsFrame(
+                    mEmulator, placementInts, mGraphicsRenderer.getLastPlacementSnapVersion());
                 canvas.save();
                 canvas.clipRect(0f, 0f, columns * mFontWidth, rows * mFontLineSpacing);
                 mGraphicsRenderer.drawGraphicsPlacements(
@@ -1061,7 +1116,8 @@ public final class TerminalRenderer {
                 || !mCachedRowMetaValid
                 || mCachedRowMetaRows != rows
                 || mCachedRowMetaCols != columns
-                || mCachedRowMetaClearColor != canvasClearColor) {
+                || mCachedRowMetaClearColor != canvasClearColor
+                || mCachedRowMetaReverseVideo != reverseVideo) {
             if (mCachedRowInspect.length < rows) {
                 mCachedRowInspect = new int[rows];
                 mCachedRowBaseHash = new long[rows];
@@ -1071,6 +1127,7 @@ public final class TerminalRenderer {
             mCachedRowMetaRows = rows;
             mCachedRowMetaCols = columns;
             mCachedRowMetaClearColor = canvasClearColor;
+            mCachedRowMetaReverseVideo = reverseVideo;
             mCachedRowMetaValid = true;
         }
 
@@ -1104,7 +1161,7 @@ public final class TerminalRenderer {
             long precomputedBaseHash = 0L;
             if (rowInspect < 0) {
                 if (rowCache != null) {
-                    precomputedBaseHash = inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, visualAttrMask,
+                    precomputedBaseHash = inspectAndHashRow(ints, rowIntBase, columns, canvasClearColor, reverseVideo, visualAttrMask,
                         mCombiningCellIdx, mCombiningOffset, mCombiningLen, mCombiningCodePoints,
                         combStart, combEnd, mUnderlineColorCellIdx, mUnderlineColorArgb,
                         ucolorStart, ucolorEnd, rowCellBase, mRowInspectOut);
@@ -1112,7 +1169,7 @@ public final class TerminalRenderer {
                     mCachedRowInspect[r] = rowInspect;
                     mCachedRowBaseHash[r] = precomputedBaseHash;
                 } else {
-                    rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, visualAttrMask);
+                    rowInspect = inspectRowFast(ints, rowIntBase, columns, canvasClearColor, reverseVideo, visualAttrMask);
                     mCachedRowInspect[r] = rowInspect;
                 }
             }
@@ -1480,8 +1537,9 @@ public final class TerminalRenderer {
             }
             mColUnderlineColor[c] = ucolor;
 
+            int effectiveBg = reverseVideo ? fg : bg;
             if ((cp != ' ' && cp != 0)
-                    || bg != canvasClearColor
+                    || effectiveBg != canvasClearColor
                     || (flags & (visualAttrMask | (1 << 16) | (1 << 17))) != 0) {
                 lastNonBlankCol = c;
             }
@@ -1616,12 +1674,12 @@ public final class TerminalRenderer {
             if (isGeom) {
                 measuredCodePointWidth = mFontWidth * wCols;
                 fontWidthMismatch = false;
-            } else if (isFastAscii) {
+            } else if (isFastAscii && wCols == 1) {
                 measuredCodePointWidth = asciiMeasures[ch0];
-                fontWidthMismatch = !mIsProportionalFont && Math.abs(measuredCodePointWidth / mFontWidth - wCols) > 0.01f;
+                fontWidthMismatch = mAsciiWidthMismatch[ch0];
             } else {
                 measuredCodePointWidth = measureCodePoint(mRowChars, cellStartChar, cellCharCnt, cp);
-                fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - wCols) > 0.01f;
+                fontWidthMismatch = Math.abs(measuredCodePointWidth * mInvFontWidth - wCols) > 0.01f;
             }
 
             // Only style bits affecting rendering + fg/bg colors + geometric/icon runs split runs
@@ -1884,7 +1942,7 @@ public final class TerminalRenderer {
                 final boolean strikeThrough = (mCachedCursorFlags & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
                 final float cellLeft = mCachedCursorDrawCol * mFontWidth;
                 final float cellRight = cellLeft + mCachedCursorWidthCols * mFontWidth;
-                final float mes = mCachedCursorMeasuredWidth / mFontWidth;
+                final float mes = mCachedCursorMeasuredWidth * mInvFontWidth;
 
                 canvas.save();
                 canvas.clipRect(cursorLeft, cellTop, cursorRight, cellBottom);
@@ -1952,7 +2010,7 @@ public final class TerminalRenderer {
 
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
-        mes = mes / mFontWidth;
+        mes = mes * mInvFontWidth;
 
         float cellTop = y - mFontLineSpacing;
         float cellBottom = y;

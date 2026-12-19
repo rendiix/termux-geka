@@ -389,7 +389,7 @@ public final class TerminalSession extends TerminalOutput {
     private final byte[] mUtf8Scratch = new byte[5];
 
     public void writeCodePoint(boolean prependEscape, int codePoint) {
-        if (codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+        if (codePoint < 0 || codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
             throw new IllegalArgumentException("Invalid code point: " + codePoint);
         }
 

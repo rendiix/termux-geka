@@ -1199,6 +1199,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 }
                 if (targetView != null) {
                     KeyboardUtils.showSoftKeyboard(mActivity, targetView);
+                    mActivity.reapplyFullscreenSystemBarsIfNeeded(true);
                 }
             };
         }

@@ -805,6 +805,7 @@ impl NativeSession {
                     };
                     if expired {
                         flags.screen_dirty.store(true, Ordering::SeqCst);
+                        committed_sync_frame = true;
                         if !hit_eof {
                             Self::flush_pending_pty_writes(&events, &write_queue);
                         }
@@ -986,11 +987,24 @@ impl NativeSession {
 
     pub fn set_foreground(&self, fg: bool) {
         let prev = self.foreground.swap(fg, Ordering::AcqRel);
-        if fg
-            && !prev
+        if fg == prev {
+            return;
+        }
+        let has_pending_dirty = fg
+            && !self.flags.wakeup_in_flight.load(Ordering::Acquire)
+            && (self.flags.screen_dirty.load(Ordering::Acquire)
+                || self.flags.metadata_dirty.load(Ordering::Acquire)
+                || self.flags.urgent_dirty.load(Ordering::Acquire));
+        let needs_wake = {
+            let mut eng = self.engine.lock();
+            eng.set_foreground(fg);
+            fg && (has_pending_dirty
+                || eng.graphics.has_running_animations()
+                || eng.sync_update_since.is_some())
+        };
+        if needs_wake
             && !self.destroyed.load(Ordering::Acquire)
             && !self.eof_reached.load(Ordering::Acquire)
-            && self.engine.lock().graphics.has_running_animations()
         {
             let handles = self.lifecycle.lock();
             if handles.wake_write_fd >= 0 {
@@ -1202,7 +1216,7 @@ fn should_notify_ui(
         return true;
     }
     if hit_eof && (screen_dirty || metadata_dirty) {
-        return batch_len > 0;
+        return batch_len > 0 || committed_sync_frame;
     }
     if !foreground {
         // Suppress periodic UI wakeups for screen/metadata-only output when session is in background.
@@ -1685,5 +1699,76 @@ mod tests {
         }
         session.destroy();
         assert!(advanced, "animation must resume advancing after background->foreground transition without PTY output");
+    }
+
+    #[test]
+    fn test_should_notify_ui_on_eof_sync_flush_with_empty_batch() {
+        assert!(
+            should_notify_ui(
+                false,
+                false,
+                true,
+                true,  // hit_eof
+                true,  // sync_inactive
+                true,  // committed_sync_frame (flushed unclosed BSU on EOF)
+                0,     // batch_len == 0
+                true,
+                0,
+                1000,
+                0,
+                16,
+            ),
+            "flushing buffered sync frame on EOF must notify UI even when batch_len is 0"
+        );
+        assert!(
+            !should_notify_ui(
+                false, false, true, true, true, false, 0, true, 0, 1000, 0, 16
+            ),
+            "empty EOF without newly committed frame should defer to exit status wakeup"
+        );
+    }
+
+    #[test]
+    fn test_foreground_transition_wakes_reader_when_background_metadata_dirty() {
+        let session = NativeSession::new_headless(80, 24, 8, 16, 200);
+        let mut fds = [-1 as RawFd; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        unsafe {
+            libc::fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK);
+            libc::fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK);
+        }
+        session.lifecycle.lock().wake_write_fd = fds[1];
+
+        // Clean background -> foreground transition should not spuriously wake reader_loop
+        session.set_foreground(false);
+        session.flags.screen_dirty.store(false, Ordering::SeqCst);
+        session.flags.metadata_dirty.store(false, Ordering::SeqCst);
+        session.flags.urgent_dirty.store(false, Ordering::SeqCst);
+        session.flags.wakeup_in_flight.store(false, Ordering::SeqCst);
+        session.set_foreground(true);
+        let mut buf = [0u8; 4];
+        let rc_clean = unsafe { libc::read(fds[0], buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(rc_clean, -1, "clean foreground transition should not write wake pipe");
+
+        // Background metadata update (e.g. OSC 0 title) sets metadata_dirty; returning to foreground must wake reader_loop
+        session.set_foreground(false);
+        session.append_direct(b"\x1b]0;BgTitle\x07");
+        assert!(session.flags.metadata_dirty.load(Ordering::Acquire));
+        session.set_foreground(true);
+        let rc_dirty = unsafe { libc::read(fds[0], buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(
+            rc_dirty, 1,
+            "returning to foreground with pending metadata_dirty must wake reader_loop"
+        );
+
+        // Clean up pipe fds before destroy
+        session.lifecycle.lock().wake_write_fd = -1;
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        let title = session.events.lock().title.clone();
+        session.destroy();
+        assert_eq!(title.as_deref(), Some("BgTitle"));
     }
 }

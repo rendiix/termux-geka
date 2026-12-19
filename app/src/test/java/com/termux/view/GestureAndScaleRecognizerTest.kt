@@ -893,4 +893,124 @@ class GestureAndScaleRecognizerTest {
             activityController.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun terminalView_pinchZoom_defersPtyResizeUntilFlush() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).create().start().resume()
+        val activity = activityController.get()
+        val view = TerminalView(activity, null)
+        activity.setContentView(view)
+        activityController.visible()
+        ShadowLooper.idleMainLooper()
+        view.setTerminalViewClient(object : TerminalViewClient {
+            override fun onScale(scale: Float): Float = 1.0f
+            override fun onSingleTapUp(e: MotionEvent) {}
+            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+            override fun shouldEnforceCharBasedInput(): Boolean = false
+            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+            override fun isTerminalViewSelected(): Boolean = true
+            override fun copyModeChanged(copyMode: Boolean) {}
+            override fun onKeyDown(keyCode: Int, e: android.view.KeyEvent, session: TerminalSession?): Boolean = false
+            override fun onKeyUp(keyCode: Int, e: android.view.KeyEvent): Boolean = false
+            override fun onLongPress(event: MotionEvent): Boolean = false
+            override fun readControlKey(): Boolean = false
+            override fun readAltKey(): Boolean = false
+            override fun readShiftKey(): Boolean = false
+            override fun readFnKey(): Boolean = false
+            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean = false
+            override fun onEmulatorSet() {}
+            override fun logError(tag: String?, message: String?) {}
+            override fun logWarn(tag: String?, message: String?) {}
+            override fun logInfo(tag: String?, message: String?) {}
+            override fun logDebug(tag: String?, message: String?) {}
+            override fun logVerbose(tag: String?, message: String?) {}
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
+            override fun logStackTrace(tag: String?, e: Exception?) {}
+        })
+        view.setTypeface(Typeface.MONOSPACE)
+        view.setTextSize(14)
+
+        val sessionClient = object : TerminalSessionClient {
+            override fun onTextChanged(changedSession: TerminalSession) {}
+            override fun onTitleChanged(updatedSession: TerminalSession) {}
+            override fun onSessionFinished(finishedSession: TerminalSession) {}
+            override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {}
+            override fun onPasteTextFromClipboard(session: TerminalSession?) {}
+            override fun onBell(session: TerminalSession) {}
+            override fun onColorsChanged(changedSession: TerminalSession) {}
+            override fun onTerminalCursorStateChange(cursorVisible: Boolean) {}
+            override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
+            override fun getTerminalCursorStyle(): Int = 0
+            override fun logError(tag: String?, message: String?) {}
+            override fun logWarn(tag: String?, message: String?) {}
+            override fun logInfo(tag: String?, message: String?) {}
+            override fun logDebug(tag: String?, message: String?) {}
+            override fun logVerbose(tag: String?, message: String?) {}
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
+            override fun logStackTrace(tag: String?, e: Exception?) {}
+        }
+        val session = TerminalSession("/bin/sh", "/", emptyArray(), emptyArray(), 200, sessionClient)
+
+        try {
+            view.attachSession(session)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, 800, 1200)
+            view.updateSize()
+            assertTrue("TerminalView must be attached to window for throttled zoom", view.isAttachedToWindow)
+            assertFalse("Initial attach should not leave deferred PTY resize", view.mHasDeferredPtyResize)
+            val cols14 = view.mEmulator.mColumns
+            val rows14 = view.mEmulator.mRows
+
+            // Robolectric legacy Paint reports constant glyph metrics regardless of textSize;
+            // simulate a grid dimension delta before each throttled zoom frame so updateSize(false) executes.
+            view.mEmulator.resize(40, 10, 1, 1, false)
+
+            // Throttled zoom step 1: applies renderer/grid without notifying PTY
+            view.setTextSize(18, true)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            assertEquals(18, view.mRenderer.mTextSize)
+            assertEquals(cols14, view.mEmulator.mColumns)
+            assertEquals(rows14, view.mEmulator.mRows)
+            assertTrue("Zoom frame must mark PTY resize as deferred", view.mHasDeferredPtyResize)
+
+            // Throttled zoom step 2: updates grid again and keeps PTY resize deferred
+            view.mEmulator.resize(50, 12, 1, 1, false)
+            view.setTextSize(22, true)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            assertEquals(22, view.mRenderer.mTextSize)
+            assertEquals(cols14, view.mEmulator.mColumns)
+            assertTrue("Subsequent zoom frame must keep PTY resize deferred", view.mHasDeferredPtyResize)
+
+            // Case A: flushPendingTextSize() with no pending size (already applied on prior frame)
+            view.flushPendingTextSize()
+            assertFalse("flushPendingTextSize() must flush deferred PTY resize even when mPendingTextSize == -1", view.mHasDeferredPtyResize)
+
+            // Case B: flushPendingTextSize() with a queued pending size matching current mRenderer.mTextSize
+            view.mEmulator.resize(45, 11, 1, 1, false)
+            view.setTextSize(18, true)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            assertTrue(view.mHasDeferredPtyResize)
+            view.setTextSize(18, true)
+            view.flushPendingTextSize()
+            assertFalse("flushPendingTextSize() must flush deferred PTY resize even when pending size equals current renderer size", view.mHasDeferredPtyResize)
+
+            // Case C: flushPendingTextSize() with a new queued pending size
+            view.mEmulator.resize(42, 10, 1, 1, false)
+            view.setTextSize(20, true)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            assertTrue(view.mHasDeferredPtyResize)
+            view.setTextSize(24, true)
+            view.flushPendingTextSize()
+            assertEquals(24, view.mRenderer.mTextSize)
+            assertFalse("flushPendingTextSize() must flush deferred PTY resize after applying pending size", view.mHasDeferredPtyResize)
+            ShadowLooper.idleMainLooper()
+        } finally {
+            session.finishIfRunning()
+            activityController.pause().stop().destroy()
+            ShadowLooper.idleMainLooper()
+        }
+    }
 }

@@ -139,7 +139,11 @@ final class TerminalGraphicsRenderer {
     }
 
     int fetchVisiblePlacements(TerminalEmulator emulator) {
-        long ver = emulator.getSnapshotVersion();
+        return fetchVisiblePlacements(emulator, 0L);
+    }
+
+    int fetchVisiblePlacements(TerminalEmulator emulator, long snapshotVersion) {
+        long ver = (snapshotVersion != 0L) ? snapshotVersion : emulator.getSnapshotVersion();
         int topRow = emulator.getCachedTopRow();
         if (ver != 0L && emulator == mLastPlacementEmulator
                 && ver == mLastPlacementSnapVersion && topRow == mLastPlacementTopRow) {
@@ -152,11 +156,17 @@ final class TerminalGraphicsRenderer {
             rc = emulator.getVisiblePlacements(mPlacementBuf);
         }
         int count = Math.max(0, rc);
+        // Re-read version after native fetch in case advancing a Kitty animation bumped snapshot_version.
+        long postVer = emulator.getSnapshotVersion();
         mLastPlacementEmulator = emulator;
-        mLastPlacementSnapVersion = ver;
+        mLastPlacementSnapVersion = (postVer != 0L) ? postVer : ver;
         mLastPlacementTopRow = topRow;
         mLastPlacementInts = count;
         return count;
+    }
+
+    long getLastPlacementSnapVersion() {
+        return mLastPlacementSnapVersion;
     }
 
     private static long computePlacementRectKey(int relRow, int col, int cols, int rows, int zIndex) {
@@ -169,9 +179,13 @@ final class TerminalGraphicsRenderer {
     }
 
     void prepareGraphicsFrame(TerminalEmulator emulator, int placementInts) {
+        prepareGraphicsFrame(emulator, placementInts, 0L);
+    }
+
+    void prepareGraphicsFrame(TerminalEmulator emulator, int placementInts, long snapshotVersion) {
         final int stride = TerminalEmulator.PLACEMENT_STRIDE_INTS;
         final int count = placementInts / stride;
-        final long ver = emulator.getSnapshotVersion();
+        final long ver = (snapshotVersion != 0L) ? snapshotVersion : emulator.getSnapshotVersion();
         final int topRow = emulator.getCachedTopRow();
         mHasGraphicsState = true;
         synchronized (mGraphicsLock) {

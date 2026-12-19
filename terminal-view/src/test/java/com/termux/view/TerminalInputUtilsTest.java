@@ -275,4 +275,58 @@ public class TerminalInputUtilsTest {
             TerminalInputUtils.resolveScrollRoute(false, false, true, true, false, TerminalView.TUI_SCROLL_MODE_HISTORY));
     }
 
+    @Test
+    public void testCanUsePlainTextBulkWriteGating() {
+        Assert.assertTrue(TerminalInputUtils.canUsePlainTextBulkWrite("hello world", true, true, false, 0, 0));
+        Assert.assertTrue(TerminalInputUtils.canUsePlainTextBulkWrite("hi \uD83D\uDE80!", true, true, false, 0, 0));
+
+        // Disallow single char, control chars, unpaired surrogates, pending dead-key accent, Kitty report-all-keys
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite("a", true, true, false, 0, 0));
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite("a\nb", true, true, false, 0, 0));
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite("a\uD800b", true, true, false, 0, 0));
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite("a\uDC00b", true, true, false, 0, 0));
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite("hello", true, true, false, '^', 0));
+        Assert.assertFalse(TerminalInputUtils.canUsePlainTextBulkWrite(
+            "hello", true, true, false, 0, com.termux.terminal.TerminalEmulator.KITTY_FLAG_REPORT_ALL_KEYS));
+    }
+
+    @Test
+    public void testDecodeCodePointAtSanitizesUnpairedSurrogatesWithoutEatingFollowingChars() {
+        int[] next = new int[1];
+
+        // Valid surrogate pair (U+1F680 ROCKET)
+        String pair = "\uD83D\uDE80X";
+        Assert.assertEquals(0x1F680, TerminalInputUtils.decodeCodePointAt(pair, 0, next));
+        Assert.assertEquals(2, next[0]);
+        Assert.assertEquals('X', TerminalInputUtils.decodeCodePointAt(pair, next[0], next));
+        Assert.assertEquals(3, next[0]);
+
+        // Unpaired high surrogate followed by ASCII 'a' -> U+FFFD and preserves 'a'
+        String loneHighFollowedByAscii = "\uD800a";
+        Assert.assertEquals(
+            com.termux.terminal.TerminalEmulator.UNICODE_REPLACEMENT_CHAR,
+            TerminalInputUtils.decodeCodePointAt(loneHighFollowedByAscii, 0, next)
+        );
+        Assert.assertEquals(1, next[0]);
+        Assert.assertEquals('a', TerminalInputUtils.decodeCodePointAt(loneHighFollowedByAscii, 1, next));
+        Assert.assertEquals(2, next[0]);
+
+        // Trailing lone high surrogate -> U+FFFD
+        String trailingHigh = "\uD800";
+        Assert.assertEquals(
+            com.termux.terminal.TerminalEmulator.UNICODE_REPLACEMENT_CHAR,
+            TerminalInputUtils.decodeCodePointAt(trailingHigh, 0, next)
+        );
+        Assert.assertEquals(1, next[0]);
+
+        // Lone low surrogate -> U+FFFD (never passes 0xDC00..0xDFFF to writeCodePoint)
+        String loneLow = "\uDC00z";
+        Assert.assertEquals(
+            com.termux.terminal.TerminalEmulator.UNICODE_REPLACEMENT_CHAR,
+            TerminalInputUtils.decodeCodePointAt(loneLow, 0, next)
+        );
+        Assert.assertEquals(1, next[0]);
+        Assert.assertEquals('z', TerminalInputUtils.decodeCodePointAt(loneLow, 1, next));
+    }
+
 }

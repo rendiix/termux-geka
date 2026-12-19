@@ -194,4 +194,62 @@ final class TerminalInputUtils {
         return SCROLL_ROUTE_REMOTE_TUI;
     }
 
+    /**
+     * Returns true when a multi-character IME commit can safely bypass per-code-point
+     * dispatch and write directly as UTF-8 (while still honoring broadcast mirroring).
+     */
+    static boolean canUsePlainTextBulkWrite(CharSequence text,
+                                            boolean inputEnabled,
+                                            boolean hasSession,
+                                            boolean keyLoggingEnabled,
+                                            int combiningAccent,
+                                            int kittyKeyboardFlags) {
+        if (text == null || text.length() <= 1 || !inputEnabled || !hasSession
+                || keyLoggingEnabled || combiningAccent != 0
+                || (kittyKeyboardFlags & com.termux.terminal.TerminalEmulator.KITTY_FLAG_REPORT_ALL_KEYS) != 0) {
+            return false;
+        }
+        final int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c <= 31 || Character.isLowSurrogate(c)) {
+                return false;
+            }
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= len || !Character.isLowSurrogate(text.charAt(i + 1))) {
+                    return false;
+                }
+                i++;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Safely decodes one Unicode code point at {@code index}, replacing any unpaired high or low
+     * surrogate with {@link com.termux.terminal.TerminalEmulator#UNICODE_REPLACEMENT_CHAR} without
+     * consuming a following valid character or letting invalid surrogates reach {@code writeCodePoint}.
+     */
+    static int decodeCodePointAt(CharSequence text, int index, int[] outNextIndex1) {
+        final int len = text.length();
+        char first = text.charAt(index);
+        if (Character.isHighSurrogate(first)) {
+            if (index + 1 < len) {
+                char second = text.charAt(index + 1);
+                if (Character.isLowSurrogate(second)) {
+                    outNextIndex1[0] = index + 2;
+                    return Character.toCodePoint(first, second);
+                }
+            }
+            outNextIndex1[0] = index + 1;
+            return com.termux.terminal.TerminalEmulator.UNICODE_REPLACEMENT_CHAR;
+        }
+        if (Character.isLowSurrogate(first)) {
+            outNextIndex1[0] = index + 1;
+            return com.termux.terminal.TerminalEmulator.UNICODE_REPLACEMENT_CHAR;
+        }
+        outNextIndex1[0] = index + 1;
+        return first;
+    }
+
 }

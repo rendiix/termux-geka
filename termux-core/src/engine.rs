@@ -42,44 +42,159 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 #[inline]
-fn contains_decrqm_query(bytes: &[u8]) -> bool {
-    let mut pos = 0;
-    while let Some(rel) = find_subslice(&bytes[pos..], b"$p") {
-        let idx = pos + rel;
-        let lookback_start = idx.saturating_sub(24);
-        let prefix = &bytes[lookback_start..idx];
-        if let Some(csi_rel) = prefix.windows(2).rposition(|w| w == b"\x1b[") {
-            let params = &prefix[csi_rel + 2..];
-            if !params.is_empty()
-                && params
-                    .iter()
-                    .all(|&b| b.is_ascii_digit() || b == b';' || b == b'?')
-            {
-                return true;
-            }
+fn is_csi_sync_breaking_query(rest: &[u8]) -> bool {
+    const SHORT: &[&[u8]] = &[
+        b"6n",
+        b"?6n",
+        b"5n",
+        b"c",
+        b"0c",
+        b">c",
+        b">0c",
+        b">q",
+        b">0q",
+        b"14t",
+        b"16t",
+        b"18t",
+        b"?u",
+        b"?996n",
+    ];
+    if SHORT.iter().any(|p| rest.starts_with(p)) {
+        return true;
+    }
+    // DECRQM (`CSI [?] <digits> $p`) or XTSMGRAPHICS (`CSI ? <item>;<action>[;<val>] S`)
+    let scan_len = rest.len().min(26);
+    let is_private = rest.first() == Some(&b'?');
+    let mut i = usize::from(is_private);
+    let param_start = i;
+    let mut has_semi = false;
+    while i < scan_len {
+        let b = rest[i];
+        if b.is_ascii_digit() {
+            i += 1;
+        } else if b == b';' {
+            has_semi = true;
+            i += 1;
+        } else {
+            break;
         }
-        pos = idx + 2;
+    }
+    if i > param_start {
+        if i + 1 < rest.len() && rest[i] == b'$' && rest[i + 1] == b'p' {
+            return true;
+        }
+        if is_private && has_semi && i < rest.len() && rest[i] == b'S' {
+            return true;
+        }
     }
     false
 }
 
 #[inline]
+fn has_osc_terminator(bytes: &[u8]) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memchr2(0x07, 0x1b, &bytes[pos..]) {
+        let idx = pos + rel;
+        if bytes[idx] == 0x07 || bytes.get(idx + 1) == Some(&b'\\') {
+            return true;
+        }
+        pos = idx + 1;
+    }
+    false
+}
+
+#[inline]
+fn is_osc_sync_breaking_query(rest: &[u8]) -> bool {
+    if let Some(after) = rest
+        .strip_prefix(b"10;?")
+        .or_else(|| rest.strip_prefix(b"11;?"))
+        .or_else(|| rest.strip_prefix(b"12;?"))
+    {
+        return has_osc_terminator(after);
+    }
+    if let Some(after4) = rest.strip_prefix(b"4;") {
+        let mut i = 0usize;
+        let limit = after4.len().min(4);
+        while i < limit && after4[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 {
+            if let Some(after_q) = after4[i..].strip_prefix(b";?") {
+                return has_osc_terminator(after_q);
+            }
+        }
+    }
+    false
+}
+
+#[inline]
+fn is_kitty_apc_query(rest: &[u8]) -> bool {
+    let Some(header) = rest.strip_prefix(b"G") else {
+        return false;
+    };
+    let max_hdr = header.len().min(128);
+    let hdr = &header[..max_hdr];
+    let mut pos = 0usize;
+    let mut found_query = false;
+    while pos < hdr.len() {
+        let b = hdr[pos];
+        if b == b';' || b == 0x1b {
+            break;
+        }
+        if hdr[pos..].starts_with(b"a=q") {
+            let after = hdr.get(pos + 3).copied();
+            if matches!(after, None | Some(b',') | Some(b';') | Some(0x1b)) {
+                found_query = true;
+                break;
+            }
+        }
+        match memchr::memchr3(b',', b';', 0x1b, &hdr[pos..]) {
+            Some(rel) => {
+                if hdr[pos + rel] == b',' {
+                    pos += rel + 1;
+                } else {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    found_query && find_subslice(header, b"\x1b\\").is_some()
+}
+
+#[inline]
 fn contains_sync_breaking_query(bytes: &[u8]) -> bool {
-    const QUERIES: &[&[u8]] = &[
-        b"\x1b[6n",
-        b"\x1b[?6n",
-        b"\x1b[5n",
-        b"\x1b[c",
-        b"\x1b[0c",
-        b"\x1b[>c",
-        b"\x1b[>0c",
-        b"\x1b[>q",
-        b"\x1b[>0q",
-        b"\x1b[14t",
-        b"\x1b[16t",
-        b"\x1b[18t",
-    ];
-    contains_decrqm_query(bytes) || QUERIES.iter().any(|q| find_subslice(bytes, q).is_some())
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memchr(0x1b, &bytes[pos..]) {
+        let idx = pos + rel;
+        let Some(&next) = bytes.get(idx + 1) else {
+            break;
+        };
+        let rest = &bytes[idx + 2..];
+        let matched = match next {
+            b'[' => is_csi_sync_breaking_query(rest),
+            b']' => is_osc_sync_breaking_query(rest),
+            b'P' => rest.starts_with(b"+q") && find_subslice(&rest[2..], b"\x1b\\").is_some(),
+            b'_' => is_kitty_apc_query(rest),
+            _ => false,
+        };
+        if matched {
+            return true;
+        }
+        pos = idx + 1;
+    }
+    false
+}
+
+#[inline]
+fn esu_trailing_prefix_len(buf: &[u8]) -> usize {
+    let max_check = buf.len().min(ESU_SEQ.len() - 1);
+    for len in (1..=max_check).rev() {
+        if buf.ends_with(&ESU_SEQ[..len]) {
+            return len;
+        }
+    }
+    0
 }
 /// Bit 15 in `alacritty_terminal::term::cell::Flags` (u16) is unused by upstream alacritty_terminal.
 pub const FLAG_BLINK: Flags = Flags::from_bits_retain(0x8000);
@@ -587,6 +702,51 @@ impl TerminalEngine {
         false
     }
 
+    #[inline]
+    fn recycle_sync_buffer(&mut self, mut buf: Vec<u8>) {
+        if self.state.sync_buffer.is_empty() && self.state.sync_buffer.capacity() == 0 {
+            buf.clear();
+            if buf.capacity() > 65_536 {
+                buf.shrink_to(65_536);
+            }
+            self.state.sync_buffer = buf;
+        }
+    }
+
+    fn flush_sync_buffer_for_query(&mut self) {
+        if self.state.sync_frozen_len == 0 && self.state.foreground {
+            self.state.capture_sync_snapshot();
+        }
+        let flushed = std::mem::take(&mut self.state.sync_buffer);
+        // Preserve any trailing partial ESU sequence prefix so the arriving suffix still terminates sync mode.
+        let hold_back = esu_trailing_prefix_len(&flushed);
+        let feed_len = flushed.len() - hold_back;
+        if feed_len > 0 {
+            let _ = self.feed_unsynced(&flushed[..feed_len]);
+            // If a nested BSU inside the sync frame triggered vte's internal sync buffer,
+            // drain vte immediately so the query is answered and the held-back ESU prefix is not stranded,
+            // while preserving our outer sync state and frozen snapshot until the real ESU arrives.
+            if self.parser.sync_timeout().pending_timeout() {
+                let saved_since = self.state.sync_update_since;
+                let saved_frozen_len = self.state.sync_frozen_len;
+                let mut handler = TermHandler {
+                    engine: &mut self.state,
+                };
+                self.parser.stop_sync(&mut handler);
+                self.state.sync_update_since = saved_since;
+                self.state.sync_frozen_len = saved_frozen_len;
+                self.update_shared_sync_active();
+            }
+        }
+        if hold_back > 0 {
+            self.state
+                .sync_buffer
+                .extend_from_slice(&flushed[feed_len..]);
+        } else {
+            self.recycle_sync_buffer(flushed);
+        }
+    }
+
     pub fn process_bytes(&mut self, bytes: &[u8]) {
         let _ = self.process_bytes_visible_change(bytes);
     }
@@ -643,7 +803,7 @@ impl TerminalEngine {
                 if let Some(rel_pos) = find_subslice(&self.state.sync_buffer[search_start..], ESU_SEQ) {
                     let esu_pos = search_start + rel_pos;
                     let tail_start = esu_pos + ESU_SEQ.len();
-                    let mut full_buf = std::mem::take(&mut self.state.sync_buffer);
+                    let full_buf = std::mem::take(&mut self.state.sync_buffer);
                     self.state.sync_update_since = None;
                     self.state.sync_frozen_len = 0;
                     self.update_shared_sync_active();
@@ -682,6 +842,8 @@ impl TerminalEngine {
                                     self.state.sync_buffer.extend_from_slice(after_bsu);
                                     if self.state.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
                                         self.force_end_sync_update();
+                                    } else if contains_sync_breaking_query(&self.state.sync_buffer) {
+                                        self.flush_sync_buffer_for_query();
                                     }
                                     tail_slice = &[];
                                 }
@@ -693,30 +855,21 @@ impl TerminalEngine {
                             }
                         }
                     }
-                    if self.state.sync_buffer.is_empty() && self.state.sync_buffer.capacity() == 0 {
-                        full_buf.clear();
-                        self.state.sync_buffer = full_buf;
-                    }
+                    self.recycle_sync_buffer(full_buf);
                 } else if self.state.sync_buffer.len() >= SYNC_BUFFER_MAX_BYTES {
                     self.force_end_sync_update();
                     visible_change = true;
                 } else {
-                    let query_start = prev_len.saturating_sub(26);
+                    let query_start = prev_len.saturating_sub(512);
                     if contains_sync_breaking_query(&self.state.sync_buffer[query_start..]) {
-                        if self.state.sync_frozen_len == 0 && self.state.foreground {
-                            self.state.capture_sync_snapshot();
-                        }
-                        let mut flushed = std::mem::take(&mut self.state.sync_buffer);
-                        let _ = self.feed_unsynced(&flushed);
-                        if self.state.sync_buffer.is_empty() && self.state.sync_buffer.capacity() == 0 {
-                            flushed.clear();
-                            self.state.sync_buffer = flushed;
-                        }
+                        self.flush_sync_buffer_for_query();
                     }
                 }
             } else if let Some(bsu_pos) = find_subslice(remaining, BSU_SEQ) {
-                if bsu_pos > 0 {
-                    visible_change |= self.feed_unsynced(&remaining[..bsu_pos]);
+                if bsu_pos > 0 && self.feed_unsynced(&remaining[..bsu_pos]) {
+                    self.bump_snapshot_version();
+                    self.state.event_proxy.mark_screen_dirty();
+                    visible_change = true;
                 }
                 let after_bsu = &remaining[bsu_pos + BSU_SEQ.len()..];
                 if let Some(esu_pos) = find_subslice(after_bsu, ESU_SEQ) {
@@ -1419,6 +1572,9 @@ impl EngineState {
     pub fn extract_last_command_output(&self) -> Option<String> {
         use alacritty_terminal::grid::Dimensions;
         use alacritty_terminal::index::{Column, Line};
+        if self.is_alt_screen() {
+            return None;
+        }
         let block = self
             .command_blocks
             .iter()
@@ -1437,6 +1593,15 @@ impl EngineState {
         }
         let min_row = -(grid.history_size() as i32);
         let max_row = (grid.screen_lines() as i32) - 1;
+        let min_valid_abs = self.primary_scroll_total.saturating_sub(grid.history_size() as i64);
+        let last_abs = if end_abs > start_abs {
+            end_abs - 1
+        } else {
+            start_abs
+        };
+        if last_abs < min_valid_abs {
+            return None;
+        }
         let start_rel = (start_abs - self.primary_scroll_total).clamp(min_row as i64, max_row as i64) as i32;
         let raw_end_rel = (end_abs - self.primary_scroll_total).clamp(min_row as i64, max_row as i64) as i32;
         let last_rel = if raw_end_rel > start_rel {
@@ -1536,6 +1701,25 @@ impl EngineState {
 
     pub fn active_transcript_rows(&self) -> i32 {
         self.term.grid().history_size() as i32
+    }
+
+    fn clear_preceding_row_wrapline(&mut self, line: alacritty_terminal::index::Line) {
+        if self.is_alt_screen() {
+            return;
+        }
+        let grid = self.term.grid_mut();
+        let cols = grid.columns();
+        if cols == 0 {
+            return;
+        }
+        let prev_i32 = line.0.saturating_sub(1);
+        let min_line = -(grid.history_size() as i32);
+        if prev_i32 >= min_line {
+            let last_col = alacritty_terminal::index::Column(cols - 1);
+            grid[alacritty_terminal::index::Line(prev_i32)][last_col]
+                .flags
+                .remove(Flags::WRAPLINE);
+        }
     }
 
     pub fn cursor_col(&self) -> i32 {
@@ -2113,7 +2297,13 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn clear_line(&mut self, mode: ansi::LineClearMode) {
+        let cursor = self.engine.term.grid().cursor.point;
+        let clear_preceding = matches!(mode, ansi::LineClearMode::All)
+            || (matches!(mode, ansi::LineClearMode::Right) && cursor.column.0 == 0);
         self.engine.term.clear_line(mode);
+        if clear_preceding {
+            self.engine.clear_preceding_row_wrapline(cursor.line);
+        }
     }
 
     fn set_color(&mut self, index: usize, color: Rgb) {
@@ -2186,15 +2376,73 @@ impl<'a> Handler for TermHandler<'a> {
     }
 
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
-        if matches!(mode, ansi::ClearMode::Saved) {
+        let is_saved = matches!(mode, ansi::ClearMode::Saved);
+        let is_all = matches!(mode, ansi::ClearMode::All);
+        if is_saved {
             self.engine.term.scroll_display(Scroll::Bottom);
         }
-        if matches!(mode, ansi::ClearMode::All | ansi::ClearMode::Saved) {
+        if is_all || is_saved {
             self.engine
                 .graphics
                 .clear_screen(self.engine.is_alt_screen());
         }
+        let primary_clear_scroll = if is_all && !self.engine.is_alt_screen() {
+            use alacritty_terminal::grid::GridCell;
+            use alacritty_terminal::index::{Column, Line};
+            let grid = self.engine.term.grid();
+            let offset_before = grid.display_offset();
+            let cols = grid.columns();
+            let rows = grid.screen_lines();
+            let mut positions = 0usize;
+            'scan: for r in (0..rows).rev() {
+                let row_cells = &grid[Line(r as i32)];
+                for c in (0..cols).rev() {
+                    if !GridCell::is_empty(&row_cells[Column(c)]) {
+                        positions = r + 1;
+                        break 'scan;
+                    }
+                }
+            }
+            Some((positions, offset_before))
+        } else {
+            None
+        };
+        let cursor = self.engine.term.grid().cursor.point;
+        let is_below_at_col0 =
+            matches!(mode, ansi::ClearMode::Below) && cursor.column.0 == 0;
         self.engine.term.clear_screen(mode);
+        if is_below_at_col0 {
+            self.engine.clear_preceding_row_wrapline(cursor.line);
+        } else if is_all {
+            self.engine
+                .clear_preceding_row_wrapline(alacritty_terminal::index::Line(0));
+        }
+        if let Some((positions, offset_before)) = primary_clear_scroll {
+            if positions > 0 {
+                self.engine.note_scrolled_lines_after(positions, offset_before);
+            }
+        }
+        if is_saved && !self.engine.is_alt_screen() {
+            let min_abs = self.engine.primary_scroll_total;
+            while self.engine.prompt_markers.front().is_some_and(|&r| r < min_abs) {
+                self.engine.prompt_markers.pop_front();
+            }
+            while self.engine.command_blocks.front().is_some_and(|b| {
+                if let Some(end_abs) = b.output_end_row {
+                    let last_abs = match b.output_start_row {
+                        Some(start_abs) if end_abs > start_abs => end_abs - 1,
+                        Some(start_abs) => start_abs,
+                        None => end_abs,
+                    };
+                    last_abs < min_abs
+                } else {
+                    // Never prune an in-progress command block (e.g. `clear && echo hi`).
+                    b.output_start_row.is_none() && b.prompt_row < min_abs
+                }
+            }) {
+                self.engine.command_blocks.pop_front();
+            }
+        }
     }
 
     fn clear_tabs(&mut self, mode: ansi::TabulationClearMode) {
@@ -2375,10 +2623,10 @@ impl<'a> Handler for TermHandler<'a> {
 
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
         let top_val = top.max(1);
-        let bottom_val = bottom.unwrap_or(self.engine.rows).min(self.engine.rows);
-        if top_val < bottom_val {
-            self.engine.scroll_region_top = top_val.saturating_sub(1);
-            self.engine.scroll_region_bottom = bottom_val;
+        let raw_bottom = bottom.unwrap_or(self.engine.rows);
+        if top_val < raw_bottom {
+            self.engine.scroll_region_top = top_val.saturating_sub(1).min(self.engine.rows);
+            self.engine.scroll_region_bottom = raw_bottom.min(self.engine.rows);
         }
         self.engine.term.set_scrolling_region(top, bottom);
     }
@@ -3523,5 +3771,271 @@ pub(crate) mod tests {
         let notif = engine.event_proxy.events.lock().notification.take().expect("osc99 notif");
         assert_eq!(notif.0, "Cargo");
         assert_eq!(notif.1, "Build succeeded");
+    }
+
+    #[test]
+    fn test_prefix_before_bsu_bumps_snapshot_version_and_marks_dirty() {
+        let mut engine = make_test_engine(20, 4);
+        let ver_before = engine.snapshot_version;
+        engine.event_proxy.flags.screen_dirty.store(false, Ordering::SeqCst);
+
+        let visible = engine.process_bytes_visible_change(b"Visible\x1b[?2026hBuffered");
+        assert!(visible, "prefix before BSU must report visible change");
+        assert!(engine.is_sync_update_active());
+        assert_ne!(
+            engine.snapshot_version, ver_before,
+            "prefix before BSU must bump snapshot_version so versioned snapshots redraw"
+        );
+        assert!(engine.event_proxy.flags.screen_dirty.load(Ordering::Acquire));
+
+        let mut buf = vec![0u8; 4096];
+        let snap = crate::snapshot::write_viewport_snapshot_if_changed(
+            &mut engine,
+            &mut buf,
+            ver_before,
+        )
+        .unwrap();
+        assert!(snap.is_some(), "versioned snapshot must not skip prefix before BSU");
+        assert_eq!(
+            u32::from_le_bytes(buf[crate::snapshot::HEADER_BYTES..crate::snapshot::HEADER_BYTES + 4].try_into().unwrap()),
+            'V' as u32
+        );
+    }
+
+    #[test]
+    fn test_tail_bsu_sync_breaking_query_and_split_esu_holdback() {
+        let mut engine = make_test_engine(40, 4);
+        // Enter sync mode, then send ESU followed immediately by a second BSU containing a query + partial ESU prefix
+        engine.process_bytes(b"\x1b[?2026hF1");
+        engine.process_bytes(b"\x1b[?2026l\x1b[?2026hF2\x1b[?996n\x1b[?202");
+        assert!(engine.is_sync_update_active());
+        let reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert_eq!(
+            reply, b"\x1b[?997;1n",
+            "query inside tail BSU must flush immediately without stalling for 250ms"
+        );
+
+        // Arriving ESU suffix must complete cleanly because partial ESU prefix was held back
+        engine.process_bytes(b"6l");
+        assert!(
+            !engine.is_sync_update_active(),
+            "split ESU after mid-BSU query flush must still terminate sync mode"
+        );
+    }
+
+    #[test]
+    fn test_clear_screen_all_updates_scroll_accounting_and_saved_prunes_stale_blocks() {
+        let mut engine = make_test_engine(40, 5);
+        engine.process_bytes(
+            b"\x1b]133;A\x07$ echo hi\r\n\x1b]133;C\x07hi\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+        );
+        let hist_before = engine.term.grid().history_size();
+        engine.clear_scroll_counter();
+
+        // CSI 2 J on primary screen scrolls non-empty viewport rows into scrollback
+        engine.process_bytes(b"\x1b[2J\x1b[H");
+        let hist_after = engine.term.grid().history_size();
+        let scrolled = hist_after - hist_before;
+        assert!(scrolled > 0);
+        assert_eq!(engine.scroll_counter as usize, scrolled);
+        assert_eq!(engine.primary_scroll_total as usize, scrolled);
+        // OSC 133 output extraction still finds "hi" in scrollback after CSI 2 J
+        assert_eq!(engine.extract_last_command_output().as_deref(), Some("hi"));
+
+        // CSI 3 J clears scrollback; stale command blocks must not falsely extract screen row 0
+        engine.process_bytes(b"fresh_row_0");
+        engine.process_bytes(b"\x1b[3J");
+        assert_eq!(engine.term.grid().history_size(), 0);
+        assert_eq!(engine.extract_last_command_output(), None);
+    }
+
+    #[test]
+    fn test_set_scrolling_region_clamps_bottom_after_comparison() {
+        let mut engine = make_test_engine(20, 4);
+        // CSI 4;10r: top=4 < raw_bottom=10 is valid in alacritty_terminal, clamping to lines 3..4
+        engine.process_bytes(b"\x1b[4;10r");
+        assert_eq!(engine.scroll_region_top, 3);
+        assert_eq!(engine.scroll_region_bottom, 4);
+    }
+
+    #[test]
+    fn test_sync_buffer_shrinks_after_large_frame() {
+        let mut engine = make_test_engine(40, 4);
+        engine.process_bytes(b"\x1b[?2026h");
+        let big = vec![b'A'; 128 * 1024];
+        engine.process_bytes(&big);
+        assert!(engine.sync_buffer.capacity() >= 128 * 1024);
+        engine.process_bytes(b"\x1b[?2026l");
+        assert!(
+            engine.sync_buffer.capacity() <= 65_536,
+            "sync_buffer capacity should shrink after large sync frame completes"
+        );
+    }
+
+    #[test]
+    fn test_nested_bsu_query_flush_does_not_strand_vte_sync_or_split_esu() {
+        let mut engine = make_test_engine(40, 4);
+        // Nested BSU inside an active sync frame before a DSR query and a split ESU prefix
+        engine.process_bytes(b"\x1b[?2026h\x1b[?2026hBody\x1b[6n\x1b[?202");
+        assert!(engine.is_sync_update_active());
+        assert!(
+            !engine.parser.sync_timeout().pending_timeout(),
+            "nested BSU must not leave vte in internal sync mode after query flush"
+        );
+        let reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert_eq!(
+            reply, b"\x1b[1;5R",
+            "DSR query after nested BSU must be answered immediately without stalling"
+        );
+
+        // Arriving ESU suffix must complete cleanly with held-back prefix
+        engine.process_bytes(b"6l");
+        assert!(
+            !engine.is_sync_update_active(),
+            "split ESU suffix must terminate sync mode after nested BSU query flush"
+        );
+    }
+
+    #[test]
+    fn test_sync_breaking_queries_cover_kitty_reordered_keys_xtsmgraphics_and_split_osc() {
+        let mut engine = make_test_engine(40, 4);
+        // Reordered Kitty graphics query (a=q not first key), split across two chunks
+        engine.process_bytes(b"\x1b[?2026h\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;");
+        assert!(
+            engine.event_proxy.events.lock().pty_writes.is_empty(),
+            "incomplete Kitty query should wait for ST before flushing"
+        );
+        engine.process_bytes(b"AAAA\x1b\\");
+        let kitty_reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert!(
+            kitty_reply.starts_with(b"\x1b_Gi=31;"),
+            "complete reordered Kitty query inside BSU must reply immediately, got {:?}",
+            String::from_utf8_lossy(&kitty_reply)
+        );
+
+        // XTSMGRAPHICS query inside same sync frame
+        engine.process_bytes(b"\x1b[?2;1;0S");
+        let sixel_reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert!(
+            sixel_reply.starts_with(b"\x1b[?2;0;"),
+            "XTSMGRAPHICS inside BSU must reply immediately, got {:?}",
+            String::from_utf8_lossy(&sixel_reply)
+        );
+
+        // Split OSC 12 cursor color query terminated by BEL
+        engine.process_bytes(b"\x1b]12;?");
+        assert!(engine.event_proxy.events.lock().pty_writes.is_empty());
+        engine.process_bytes(b"\x07");
+        let osc12_reply = std::mem::take(&mut engine.event_proxy.events.lock().pty_writes);
+        assert!(
+            osc12_reply.starts_with(b"\x1b]12;rgb:"),
+            "split OSC 12 query inside BSU must reply immediately, got {:?}",
+            String::from_utf8_lossy(&osc12_reply)
+        );
+        engine.process_bytes(b"\x1b[?2026l");
+        assert!(!engine.is_sync_update_active());
+    }
+
+    #[test]
+    fn test_csi_3j_preserves_in_progress_command_block_and_alt_screen_guards_extract() {
+        let mut engine = make_test_engine(40, 5);
+        // Simulate `clear && echo hello`: CSI 2 J + CSI 3 J occur BETWEEN 133;C and 133;D
+        engine.process_bytes(b"\x1b]133;A\x07$ clear && echo hello\r\n\x1b]133;C\x07");
+        engine.process_bytes(b"\x1b[H\x1b[2J\x1b[3J");
+        engine.process_bytes(b"hello\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+
+        assert_eq!(
+            engine.extract_last_command_output().as_deref(),
+            Some("hello"),
+            "in-progress command block must survive CSI 3 J (clear) and extract output after clear"
+        );
+
+        // Entering alt screen must not leak alt-screen cells via extract_last_command_output
+        engine.process_bytes(b"\x1b[?1049hALT SCREEN CONTENT");
+        assert_eq!(
+            engine.extract_last_command_output(),
+            None,
+            "extract_last_command_output must return None while alt screen is active"
+        );
+        engine.process_bytes(b"\x1b[?1049l");
+        assert_eq!(engine.extract_last_command_output().as_deref(), Some("hello"));
+
+        // Verify finished block whose exclusive output_end_row == min_abs is pruned on CSI 3 J
+        engine.process_bytes(b"\x1b[2J\x1b[H\x1b[3J");
+        assert_eq!(engine.extract_last_command_output(), None);
+        assert!(
+            engine.command_blocks.is_empty(),
+            "fully evicted completed command blocks must be pruned on CSI 3 J"
+        );
+    }
+
+    #[test]
+    fn test_clear_below_and_clear_line_break_stale_preceding_wrapline() {
+        use crate::selection::get_screen_line_text;
+        use alacritty_terminal::index::{Column, Line};
+
+        // 1. CSI 0 J at col 0 on a continuation row clears WRAPLINE on the preceding visible row
+        let mut engine = make_test_engine(10, 5);
+        engine.process_bytes(b"1234567890ABCD");
+        assert!(
+            engine.term.grid()[Line(0)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        engine.process_bytes(b"\r\x1b[JPROMPT2");
+        assert!(
+            !engine.term.grid()[Line(0)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        engine.resize(20, 5, 10, 20);
+        assert_eq!(get_screen_line_text(&engine, 0), "1234567890");
+        assert_eq!(get_screen_line_text(&engine, 1), "PROMPT2");
+
+        // 2. CSI 0 J at col 0 on row 0 also clears WRAPLINE on scrollback Line(-1)
+        let mut sb_engine = make_test_engine(20, 3);
+        sb_engine.process_bytes(b"ABCDEFGHIJKLMNOP");
+        // Shrink width to 10 so Line(0) wraps; push into scrollback by shrinking rows to 1
+        sb_engine.resize(10, 1, 10, 20);
+        assert!(sb_engine.term.grid().history_size() >= 1);
+        assert!(
+            sb_engine.term.grid()[Line(-1)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        sb_engine.process_bytes(b"\r\x1b[JNEW");
+        assert!(
+            !sb_engine.term.grid()[Line(-1)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        sb_engine.resize(20, 3, 10, 20);
+        assert_eq!(get_screen_line_text(&sb_engine, 0), "ABCDEFGHIJ");
+        assert_eq!(get_screen_line_text(&sb_engine, 1), "NEW");
+
+        // 3. CSI 0 K at col > 0 on a continuation row preserves WRAPLINE on the preceding row
+        let mut partial_engine = make_test_engine(10, 5);
+        partial_engine.process_bytes(b"1234567890ABCD");
+        partial_engine.process_bytes(b"\r\x1b[2C\x1b[KXY");
+        assert!(
+            partial_engine.term.grid()[Line(0)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        partial_engine.resize(20, 5, 10, 20);
+        assert_eq!(get_screen_line_text(&partial_engine, 0), "1234567890ABXY");
+
+        // 4. CSI 2 K on a continuation row clears WRAPLINE on the preceding row
+        let mut line_all_engine = make_test_engine(10, 5);
+        line_all_engine.process_bytes(b"1234567890ABCD");
+        line_all_engine.process_bytes(b"\r\x1b[2C\x1b[2K\rONLY2");
+        assert!(
+            !line_all_engine.term.grid()[Line(0)][Column(9)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        );
+        line_all_engine.resize(20, 5, 10, 20);
+        assert_eq!(get_screen_line_text(&line_all_engine, 0), "1234567890");
+        assert_eq!(get_screen_line_text(&line_all_engine, 1), "ONLY2");
     }
 }

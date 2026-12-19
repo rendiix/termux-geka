@@ -224,6 +224,7 @@ public final class TerminalView extends View {
     private final Runnable mDeferredResizeRunnable = this::updateSize;
     private int mPendingTextSize = -1;
     private boolean mScaleFrameScheduled = false;
+    boolean mHasDeferredPtyResize = false;
     private long mLastScaleApplyTimeMs = 0L;
     int mTopRowAtTouchDown = 0;
     long mTouchDownUptimeMs = 0L;
@@ -654,6 +655,10 @@ public final class TerminalView extends View {
     public boolean attachSession(TerminalSession session) {
         setInputEnabled(session == null || session.isInputEnabled());
         if (session == mTermSession) return false;
+        if (mHasDeferredPtyResize) {
+            updateSize(true);
+            mHasDeferredPtyResize = false;
+        }
         if (mTermSession != null) {
             mTermSession.setForeground(false);
         }
@@ -681,7 +686,8 @@ public final class TerminalView extends View {
         // The emulator's cached value will be read in `updateSize()` when emulator is set.
         setTopRow(0, false);
 
-        updateSize();
+        mHasDeferredPtyResize = false;
+        updateSize(true);
 
         setVerticalScrollBarEnabled(false);
         invalidate();
@@ -907,7 +913,7 @@ public final class TerminalView extends View {
         removeCallbacks(mApplyPendingTextSizeRunnable);
         mScaleFrameScheduled = false;
         mPendingTextSize = -1;
-        applyTextSizeInternal(textSize);
+        applyTextSizeInternal(textSize, true);
     }
 
     private void applyPendingTextSizeNow() {
@@ -916,7 +922,7 @@ public final class TerminalView extends View {
         if (size > 0) {
             mPendingTextSize = -1;
             mLastScaleApplyTimeMs = SystemClock.uptimeMillis();
-            applyTextSizeInternal(size);
+            applyTextSizeInternal(size, false);
         }
     }
 
@@ -927,15 +933,20 @@ public final class TerminalView extends View {
         mPendingTextSize = -1;
         if (size > 0) {
             mLastScaleApplyTimeMs = SystemClock.uptimeMillis();
-            applyTextSizeInternal(size);
+            applyTextSizeInternal(size, true);
+        } else if (mHasDeferredPtyResize) {
+            updateSize(true);
         }
         updateRequestedFrameRateHint();
     }
 
-    private void applyTextSizeInternal(int textSize) {
+    private void applyTextSizeInternal(int textSize, boolean notifyPty) {
         if (textSize <= 0) return;
         TerminalRenderer oldRenderer = mRenderer;
         if (oldRenderer != null && oldRenderer.mTextSize == textSize && mPendingTextSize < 0) {
+            if (notifyPty && mHasDeferredPtyResize) {
+                updateSize(true);
+            }
             return;
         }
         if (oldRenderer != null) {
@@ -960,7 +971,7 @@ public final class TerminalView extends View {
         mRenderer.setGraphicsInvalidator(this::postInvalidate);
         removeCallbacks(mDeferredResizeRunnable);
         // Resize grid synchronously with the new renderer so glyphs and columns stay aligned on every frame.
-        updateSize();
+        updateSize(notifyPty);
         if (mGestureRecognizer.isInProgress() && mGestureHapticEnabled && textSize != mLastZoomHapticTextSize) {
             mLastZoomHapticTextSize = textSize;
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -1933,7 +1944,7 @@ public final class TerminalView extends View {
         mInputMirror = mirror;
     }
 
-    private void writeToSessionAndMirror(String data) {
+    void writeToSessionAndMirror(String data) {
         mTermSession.write(data);
         InputMirror mirror = mInputMirror;
         if (mirror != null && data != null) {
@@ -2033,6 +2044,10 @@ public final class TerminalView extends View {
 
     /** Check if the terminal size in rows and columns should be updated. */
     public void updateSize() {
+        updateSize(!mGestureRecognizer.isInProgress());
+    }
+
+    private void updateSize(boolean notifyPty) {
         removeCallbacks(mDeferredResizeRunnable);
         int viewWidth = getWidth();
         int viewHeight = getHeight();
@@ -2058,14 +2073,17 @@ public final class TerminalView extends View {
         int oldCellWidthPx = emulatorNull ? 0 : mEmulator.getCellWidthPixels();
         int oldCellHeightPx = emulatorNull ? 0 : mEmulator.getCellHeightPixels();
         boolean dimsChanged = emulatorNull || newColumns != oldColumns || newRows != oldRows;
+        boolean needsSizeUpdate = TerminalInputUtils.shouldUpdateTerminalSize(
+            emulatorNull,
+            newColumns, oldColumns,
+            newRows, oldRows,
+            cellWidthPx, oldCellWidthPx,
+            cellHeightPx, oldCellHeightPx);
+        boolean effectiveNotifyPty = emulatorNull || notifyPty;
 
-        if (TerminalInputUtils.shouldUpdateTerminalSize(
-                emulatorNull,
-                newColumns, oldColumns,
-                newRows, oldRows,
-                cellWidthPx, oldCellWidthPx,
-                cellHeightPx, oldCellHeightPx)) {
-            mTermSession.updateSize(newColumns, newRows, cellWidthPx, cellHeightPx, true);
+        if (needsSizeUpdate || (effectiveNotifyPty && mHasDeferredPtyResize)) {
+            mTermSession.updateSize(newColumns, newRows, cellWidthPx, cellHeightPx, effectiveNotifyPty);
+            mHasDeferredPtyResize = !effectiveNotifyPty;
             mEmulator = mTermSession.getEmulator();
             updateEffectiveTapDelay();
             if (dimsChanged) {
@@ -3350,6 +3368,10 @@ public final class TerminalView extends View {
         unregisterPowerStateListeners();
         stopLinkClickHighlightImmediately();
         updateSessionForegroundState(false);
+        if (mHasDeferredPtyResize) {
+            updateSize(true);
+            mHasDeferredPtyResize = false;
+        }
 
         if (mRenderer != null) {
             mRenderer.clearGraphicsDecoderState();

@@ -116,4 +116,63 @@ public class TerminalPerformanceTest extends TerminalTestCase {
         assertNotNull(snap);
         assertEquals("SyncExpiredJni", mTerminal.getScreenLineText(0));
     }
+
+    public void testPrefixBeforeBsuUpdatesVersionedSnapshotAndCsi2JPreservesCommandOutput() {
+        withTerminalSized(40, 5);
+        long[] ver = new long[1];
+        assertTrue(mTerminal.fillSnapshotIfChanged(0L, ver) >= TerminalEmulator.SNAPSHOT_HEADER_BYTES);
+        long v0 = ver[0];
+
+        // Prefix before unclosed BSU must bump snapshot version so JNI fillSnapshotIfChanged redraws it
+        byte[] prefixThenBsu = "ShownNow\u001b[?2026hHiddenUntilEsu".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(prefixThenBsu, prefixThenBsu.length);
+        int rc = mTerminal.fillSnapshotIfChanged(v0, ver);
+        assertTrue("Expected snapshot update for prefix before BSU", rc >= TerminalEmulator.SNAPSHOT_HEADER_BYTES);
+        assertTrue(ver[0] != v0);
+        assertEquals("ShownNow", mTerminal.getScreenLineText(0));
+
+        // Finish sync update, then record an OSC 133 command block and run CSI 2 J (clear screen)
+        byte[] finishAndCmd = "\u001b[?2026l\r\n\u001b]133;A\u0007$ cmd\r\n\u001b]133;C\u0007output-line\r\n\u001b]133;D;0\u0007\u001b]133;A\u0007$ "
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(finishAndCmd, finishAndCmd.length);
+        mTerminal.clearScrollCounter();
+
+        byte[] clearAll = "\u001b[2J\u001b[H".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(clearAll, clearAll.length);
+        assertTrue("CSI 2 J on primary screen must advance scroll counter", mTerminal.getScrollCounter() > 0);
+        assertEquals("output-line", mTerminal.getLastCommandOutput());
+    }
+
+    public void testWriteCodePointRejectsNegativeAndSurrogates() {
+        TerminalSession session = TerminalSession.createViewerSession(100, false, null);
+        try {
+            session.writeCodePoint(false, -1);
+            fail("Expected IllegalArgumentException for negative code point");
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
+        try {
+            session.writeCodePoint(false, 0xDC00);
+            fail("Expected IllegalArgumentException for low surrogate code point");
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
+    }
+
+    public void testClearInsideRunningCommandPreservesOutputAndAltScreenReturnsNull() {
+        withTerminalSized(40, 5);
+        byte[] seq = ("\u001b]133;A\u0007$ clear && echo after-clear\r\n"
+            + "\u001b]133;C\u0007\u001b[H\u001b[2J\u001b[3Jafter-clear\r\n"
+            + "\u001b]133;D;0\u0007\u001b]133;A\u0007$ ").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(seq, seq.length);
+        assertEquals("after-clear", mTerminal.getLastCommandOutput());
+
+        byte[] enterAlt = "\u001b[?1049hALT_TEXT".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(enterAlt, enterAlt.length);
+        assertNull("Alt screen must not expose unrelated cells as last command output", mTerminal.getLastCommandOutput());
+
+        byte[] leaveAlt = "\u001b[?1049l".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(leaveAlt, leaveAlt.length);
+        assertEquals("after-clear", mTerminal.getLastCommandOutput());
+    }
 }

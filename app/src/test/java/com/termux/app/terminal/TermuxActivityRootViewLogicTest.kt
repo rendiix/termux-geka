@@ -1,8 +1,12 @@
 package com.termux.app.terminal
 
+import android.os.Build
 import android.view.ViewGroup
+import com.termux.app.TermuxActivity
 import com.termux.app.terminal.io.FullScreenWorkAround
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TermuxActivityRootViewLogicTest {
@@ -110,5 +114,35 @@ class TermuxActivityRootViewLogicTest {
 
         // Partial IME padding (680) + existing bottomMargin (120) already covers 800px occlusion -> MATCH_PARENT
         assertEquals(matchParent, FullScreenWorkAround.computeTargetChildHeight(0, 2400, 2400, 1600, 680, 120))
+    }
+
+    @Test
+    fun computeEffectiveNonImePaddingBottom_preservesPhysicalOverflowWhileImeIsOpen() {
+        assertEquals(0, TermuxActivityRootView.computeEffectiveNonImePaddingBottom(850, 850))
+        assertEquals(250, TermuxActivityRootView.computeEffectiveNonImePaddingBottom(850, 600))
+        assertEquals(0, TermuxActivityRootView.computeEffectiveNonImePaddingBottom(-10, 600))
+        assertEquals(850, TermuxActivityRootView.computeEffectiveNonImePaddingBottom(850, -20))
+
+        // Notch-shifted window (2504 > 2400) with active IME padding (850px) must keep 104px overflow margin
+        val nonImePaddingBottom = TermuxActivityRootView.computeEffectiveNonImePaddingBottom(850, 850)
+        assertEquals(0, nonImePaddingBottom)
+        assertEquals(104, TermuxActivityRootView.computePhysicalDisplayOverflow(2504, 2400, nonImePaddingBottom))
+        assertEquals(
+            104,
+            TermuxActivityRootView.computeTargetBottomMargin(
+                0, 1550, 1550, 2504, 2400, nonImePaddingBottom, true, false
+            )
+        )
+    }
+
+    @Test
+    fun shouldKeepStatusBarVisibleForImeInFullscreen_enablesOnlyOnApi35PlusWhileImeActive() {
+        for (sdk in Build.VERSION_CODES.R..Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertFalse(TermuxActivity.shouldKeepStatusBarVisibleForImeInFullscreen(sdk, false))
+            assertFalse(TermuxActivity.shouldKeepStatusBarVisibleForImeInFullscreen(sdk, true))
+        }
+        assertFalse(TermuxActivity.shouldKeepStatusBarVisibleForImeInFullscreen(Build.VERSION_CODES.VANILLA_ICE_CREAM, false))
+        assertTrue(TermuxActivity.shouldKeepStatusBarVisibleForImeInFullscreen(Build.VERSION_CODES.VANILLA_ICE_CREAM, true))
+        assertTrue(TermuxActivity.shouldKeepStatusBarVisibleForImeInFullscreen(36, true))
     }
 }
