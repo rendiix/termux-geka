@@ -64,13 +64,10 @@ public final class FullscreenInsetsPolicy {
     }
 
     /**
-     * Resolves the system bar visibility strategy for the current fullscreen and IME state.
+     * Resolves the system bar visibility strategy for the current fullscreen state.
      */
     @NonNull
-    public static SystemBarStrategy resolveSystemBarStrategy(int sdkInt,
-                                                             boolean fullscreen,
-                                                             boolean imeActive,
-                                                             boolean statusBarAlreadyKeptForIme) {
+    public static SystemBarStrategy resolveSystemBarStrategy(int sdkInt, boolean fullscreen) {
         if (!fullscreen) {
             return SystemBarStrategy.NON_FULLSCREEN;
         }
@@ -78,6 +75,21 @@ public final class FullscreenInsetsPolicy {
             return SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT;
         }
         return SystemBarStrategy.HIDE_ALL;
+    }
+
+    /**
+     * Resolves the system bar visibility strategy for the current fullscreen and IME state.
+     *
+     * <p>On API 35+, {@link SystemBarStrategy#KEEP_STATUS_BAR_TRANSPARENT} is used unconditionally
+     * in fullscreen mode, so {@code imeActive} and {@code statusBarAlreadyKeptForIme} do not
+     * change the selected strategy.
+     */
+    @NonNull
+    public static SystemBarStrategy resolveSystemBarStrategy(int sdkInt,
+                                                             boolean fullscreen,
+                                                             boolean imeActive,
+                                                             boolean statusBarAlreadyKeptForIme) {
+        return resolveSystemBarStrategy(sdkInt, fullscreen);
     }
 
     /**
@@ -243,6 +255,9 @@ public final class FullscreenInsetsPolicy {
             return 0L;
         }
         long elapsed = nowUptimeMs - lastRehideUptimeMs;
-        return elapsed >= minIntervalMs ? 0L : Math.max(0L, minIntervalMs - elapsed);
+        if (elapsed < 0L || elapsed >= minIntervalMs) {
+            return 0L;
+        }
+        return minIntervalMs - elapsed;
     }
 }

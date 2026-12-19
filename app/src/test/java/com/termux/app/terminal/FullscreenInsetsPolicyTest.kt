@@ -59,15 +59,27 @@ class FullscreenInsetsPolicyTest {
     fun resolveSystemBarStrategy_preventsToggleBlackBarOnApi35Plus() {
         assertEquals(
             SystemBarStrategy.NON_FULLSCREEN,
+            FullscreenInsetsPolicy.resolveSystemBarStrategy(36, false)
+        )
+        assertEquals(
+            SystemBarStrategy.NON_FULLSCREEN,
             FullscreenInsetsPolicy.resolveSystemBarStrategy(36, false, true, true)
         )
         // API 30-34 always hides all system bars in fullscreen
+        assertEquals(
+            SystemBarStrategy.HIDE_ALL,
+            FullscreenInsetsPolicy.resolveSystemBarStrategy(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, true)
+        )
         assertEquals(
             SystemBarStrategy.HIDE_ALL,
             FullscreenInsetsPolicy.resolveSystemBarStrategy(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, true, true, false)
         )
         // API 35-36: consistently uses KEEP_STATUS_BAR_TRANSPARENT in fullscreen so status bar
         // does not leave a resting black bar before IME opens or flash 2x when IME shows/hides.
+        assertEquals(
+            SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
+            FullscreenInsetsPolicy.resolveSystemBarStrategy(Build.VERSION_CODES.VANILLA_ICE_CREAM, true)
+        )
         assertEquals(
             SystemBarStrategy.KEEP_STATUS_BAR_TRANSPARENT,
             FullscreenInsetsPolicy.resolveSystemBarStrategy(Build.VERSION_CODES.VANILLA_ICE_CREAM, true, false, false)
@@ -254,5 +266,7 @@ class FullscreenInsetsPolicyTest {
         assertEquals(0L, FullscreenInsetsPolicy.computeRemainingRehideDelayMs(350L, 100L, 250L))
         assertEquals(0L, FullscreenInsetsPolicy.computeRemainingRehideDelayMs(1000L, 100L, 250L))
         assertEquals(250L, FullscreenInsetsPolicy.computeRemainingRehideDelayMs(100L, 100L, 250L))
+        // Non-monotonic / backwards clock returns 0 instead of inflating the cooldown delay
+        assertEquals(0L, FullscreenInsetsPolicy.computeRemainingRehideDelayMs(50L, 100L, 250L))
     }
 }
