@@ -2,11 +2,11 @@ package com.termux.app.activities
 
 import android.graphics.Color
 import android.os.Bundle
+import androidx.core.graphics.drawable.toDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,7 +68,8 @@ class HelpActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val initialDark = isTermuxDarkThemeActive(resources.configuration)
+        val initialDark = isTermuxDarkThemeActive(resources.configuration, this)
+        window.setBackgroundDrawable((if (initialDark) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
         val initialStyle = if (initialDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)
         } else {
@@ -81,6 +82,7 @@ class HelpActivity : ComponentActivity() {
         setContent {
             val darkTheme = shouldUseTermuxDarkTheme()
             LaunchedEffect(darkTheme) {
+                window.setBackgroundDrawable((if (darkTheme) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
                 val style = if (darkTheme) {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {
@@ -94,18 +96,11 @@ class HelpActivity : ComponentActivity() {
                     topBar = {
                         TopAppBar(
                             title = {
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.action_open_help),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.help_offline_subtitle),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = stringResource(R.string.action_open_help),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
                             },
                             navigationIcon = {
                                 IconButton(onClick = { finish() }) {
@@ -160,8 +155,7 @@ class HelpActivity : ComponentActivity() {
             )
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -175,11 +169,7 @@ class HelpActivity : ComponentActivity() {
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                border = BorderStroke(
-                                    0.75.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                )
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
                                     text = row.key,
@@ -202,6 +192,7 @@ class HelpActivity : ComponentActivity() {
                         if (idx < section.rows.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                thickness = 0.5.dp,
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             )
                         }

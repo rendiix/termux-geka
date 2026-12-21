@@ -70,7 +70,6 @@ internal fun StylingTabSwitcher(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -156,7 +155,6 @@ internal fun StylingSearchField(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .height(42.dp)
@@ -255,10 +253,11 @@ internal fun FilterChipPill(
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
-        border = BorderStroke(
-            0.7.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        ),
+        border = if (selected) {
+            BorderStroke(0.7.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
@@ -281,8 +280,7 @@ private val RowCardShape = RoundedCornerShape(14.dp)
 private val SwatchBoxShape = RoundedCornerShape(10.dp)
 private val RowDotModifier = Modifier.size(9.dp).clip(CircleShape)
 private val RowSelectedBorderWidth = 1.2.dp
-private val RowNormalBorderWidth = 0.6.dp
-private val SwatchBorderWidth = 0.8.dp
+private val SwatchBorderWidth = 0.5.dp
 
 @Composable
 private fun ThemeColorDot(colorArgb: Int) {
@@ -300,20 +298,16 @@ internal fun ColorThemeRow(
     onLicenseClick: (ColorThemeItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-    }
     val containerColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
-    val borderStroke = remember(isSelected, borderColor) {
-        BorderStroke(if (isSelected) RowSelectedBorderWidth else RowNormalBorderWidth, borderColor)
+    val selectedBorderColor = MaterialTheme.colorScheme.primary
+    val borderStroke = remember(isSelected, selectedBorderColor) {
+        if (isSelected) BorderStroke(RowSelectedBorderWidth, selectedBorderColor) else null
     }
-    val swatchBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    val swatchBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
     val swatchBg = remember(item.palette.background) { Color(item.palette.background) }
     val swatchFg = remember(item.palette.foreground) { Color(item.palette.foreground) }
 
@@ -416,18 +410,14 @@ internal fun FontItemRow(
     onLicenseClick: (FontItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-    }
     val containerColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
-    val borderStroke = remember(isSelected, borderColor) {
-        BorderStroke(if (isSelected) RowSelectedBorderWidth else RowNormalBorderWidth, borderColor)
+    val selectedBorderColor = MaterialTheme.colorScheme.primary
+    val borderStroke = remember(isSelected, selectedBorderColor) {
+        if (isSelected) BorderStroke(RowSelectedBorderWidth, selectedBorderColor) else null
     }
 
     Surface(
@@ -590,7 +580,7 @@ internal fun CustomActiveStylingRow(
                 shape = SwatchBoxShape,
                 color = previewPalette?.let { Color(it.background) } ?: MaterialTheme.colorScheme.primary,
                 border = previewPalette?.let {
-                    BorderStroke(SwatchBorderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    BorderStroke(SwatchBorderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f))
                 },
                 modifier = Modifier.size(36.dp)
             ) {
@@ -647,7 +637,6 @@ internal fun ImportStylingActionRow(
     Surface(
         shape = RowCardShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(RowNormalBorderWidth, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RowCardShape)
@@ -741,7 +730,6 @@ internal fun ResetOptionRow(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))

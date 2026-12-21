@@ -332,13 +332,13 @@ class ComposeUiInteractionTest {
         composeRule.waitForIdle()
         // At 420dp total height (< 460dp inner), compact bar is shown and list is displayed (2 nodes: preview + row)
         composeRule.onNodeWithText("$ ls -la").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Default (OLED Black)").assertCountEquals(2)
+        composeRule.onAllNodesWithText("Default (Catppuccin Mocha)").assertCountEquals(2)
 
         // At 260dp total height (landscape + IME), preview bar hides so only list row remains visible
         containerHeight = 260.dp
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("$ ls -la").assertCountEquals(0)
-        composeRule.onNodeWithText("Default (OLED Black)").assertIsDisplayed()
+        composeRule.onNodeWithText("Default (Catppuccin Mocha)").assertIsDisplayed()
     }
 
     private class StubSessionClient : TerminalSessionClient {

@@ -407,11 +407,12 @@ private fun MacroPreviewTargetRow(
         val tapSelected = activeTarget == MacroEditTarget.TAP
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = if (tapSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                width = if (tapSelected) 1.2.dp else 0.8.dp,
-                color = if (tapSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            ),
+            color = if (tapSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (tapSelected) {
+                BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                null
+            },
             modifier = Modifier
                 .weight(1f)
                 .height(42.dp)
@@ -436,11 +437,12 @@ private fun MacroPreviewTargetRow(
         val swipeSelected = activeTarget == MacroEditTarget.SWIPE_UP
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = if (swipeSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                width = if (swipeSelected) 1.2.dp else 0.8.dp,
-                color = if (swipeSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            ),
+            color = if (swipeSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (swipeSelected) {
+                BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                null
+            },
             modifier = Modifier
                 .weight(1.25f)
                 .height(42.dp)
@@ -476,7 +478,7 @@ private fun MacroPreviewTargetRow(
 private fun DisabledSwipeBanner(onEnable: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -512,8 +514,7 @@ private fun ActiveMacroSequenceStrip(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
@@ -645,6 +646,11 @@ private fun MacroSourceTabSwitcher(
                 Surface(
                     shape = RoundedCornerShape(9.dp),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
@@ -766,8 +772,7 @@ private fun MacroBuilderKeysTabContent(
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onAppendKey(tpl.key) }

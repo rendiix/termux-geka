@@ -1,6 +1,5 @@
 package com.termux.app.ui.drawer
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -28,11 +27,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +69,6 @@ fun TermuxSessionDrawer(
     onToggleKeyboardClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
-    appVersion: String = "",
     currentSplitPreset: SplitLayoutPreset = SplitLayoutPreset.SINGLE,
     activeSplitSlotIndex: Int = 0,
     enabledSplitPresets: List<SplitLayoutPreset> = SplitLayoutPreset.DEFAULT_ENABLED_PRESETS,
@@ -116,7 +114,7 @@ fun TermuxSessionDrawer(
             )
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                 thickness = 0.5.dp
             )
 
@@ -152,7 +150,7 @@ fun TermuxSessionDrawer(
             }
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                 thickness = 0.5.dp
             )
 
@@ -314,7 +312,6 @@ private fun SessionItemRow(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = backgroundColor,
-        border = if (isSelected) BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
@@ -368,7 +365,11 @@ private fun SessionItemRow(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    color = if (isRunning) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    },
                     textDecoration = if (!isRunning) TextDecoration.LineThrough else TextDecoration.None,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -420,7 +421,11 @@ private fun SessionItemRow(
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = if (exitStatus == 0) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.error,
+                    color = if (exitStatus == 0) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
                     modifier = Modifier.padding(end = 2.dp)
                 )
             } else if (isSelected) {
@@ -469,14 +474,13 @@ private fun ActionFooter(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Keyboard Button (Obsidian Secondary)
-        OutlinedButton(
+        FilledTonalButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleKeyboardClick()
             },
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-            colors = ButtonDefaults.outlinedButtonColors(
+            colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             ),

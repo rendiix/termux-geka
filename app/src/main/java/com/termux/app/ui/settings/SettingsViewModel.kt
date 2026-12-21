@@ -15,6 +15,7 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.termux.theme.TermuxThemeUtils
+import com.termux.shared.theme.NightMode
 import com.termux.shared.ui.TermuxToastBus
 import com.termux.shared.ui.ToastTone
 import kotlinx.coroutines.Dispatchers
@@ -45,28 +46,54 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
+            val startSeq = propertiesWriteSeq.get()
             val loadedProps = withContext(Dispatchers.IO) {
                 TermuxPropertiesRepository.flushPendingWrites()
                 propertiesRepo.load()
             }
-            _uiState.update { state ->
-                if (state.corePrefs.properties == loadedProps) state
-                else state.copy(corePrefs = state.corePrefs.copy(properties = loadedProps))
+            if (propertiesWriteSeq.get() == startSeq) {
+                _uiState.update { state ->
+                    if (state.corePrefs.properties == loadedProps) state
+                    else state.copy(corePrefs = state.corePrefs.copy(properties = loadedProps))
+                }
+                TermuxThemeUtils.setAppNightMode(loadedProps.nightMode)
             }
         }
     }
 
     fun reload() {
-        _uiState.value = loadSnapshot(loadPropertiesFromDisk = true)
+        val startSeq = propertiesWriteSeq.get()
+        TermuxPropertiesRepository.flushPendingWrites()
+        val snapshot = loadSnapshot(loadPropertiesFromDisk = true)
+        if (propertiesWriteSeq.get() == startSeq) {
+            _uiState.value = snapshot
+            TermuxThemeUtils.setAppNightMode(snapshot.corePrefs.properties.nightMode)
+        } else {
+            _uiState.update { current ->
+                snapshot.copy(
+                    corePrefs = snapshot.corePrefs.copy(properties = current.corePrefs.properties)
+                )
+            }
+        }
     }
 
     fun reloadAsync() {
         viewModelScope.launch {
+            val startSeq = propertiesWriteSeq.get()
             val snapshot = withContext(Dispatchers.IO) {
                 TermuxPropertiesRepository.flushPendingWrites()
                 loadSnapshot(loadPropertiesFromDisk = true)
             }
-            _uiState.value = snapshot
+            if (propertiesWriteSeq.get() == startSeq) {
+                _uiState.value = snapshot
+                TermuxThemeUtils.setAppNightMode(snapshot.corePrefs.properties.nightMode)
+            } else {
+                _uiState.update { current ->
+                    snapshot.copy(
+                        corePrefs = snapshot.corePrefs.copy(properties = current.corePrefs.properties)
+                    )
+                }
+            }
         }
     }
 
@@ -87,7 +114,11 @@ class SettingsViewModel(
             backgroundOpacityPercent = prefs?.terminalBackgroundOpacityPercent ?: TERMUX_APP.DEFAULT_VALUE_TERMINAL_BACKGROUND_OPACITY,
             hasPortraitBackground = backgroundRepo.hasBackgroundImage(BackgroundOrientation.PORTRAIT),
             hasLandscapeBackground = backgroundRepo.hasBackgroundImage(BackgroundOrientation.LANDSCAPE),
-            properties = if (loadPropertiesFromDisk) propertiesRepo.load() else TermuxRuntimePropertiesState()
+            properties = if (loadPropertiesFromDisk) {
+                propertiesRepo.load()
+            } else {
+                TermuxRuntimePropertiesState(nightMode = NightMode.getAppNightMode().getName())
+            }
         )
         val gesturePrefs = TermuxGesturePreferencesState(
             singleTapAction = prefs?.gestureSingleTapAction ?: TERMUX_APP.DEFAULT_VALUE_GESTURE_SINGLE_TAP_ACTION,

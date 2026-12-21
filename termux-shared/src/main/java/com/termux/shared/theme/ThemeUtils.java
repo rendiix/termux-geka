@@ -1,10 +1,13 @@
 package com.termux.shared.theme;
 
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.content.res.TypedArray;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class ThemeUtils {
@@ -20,22 +23,123 @@ public class ThemeUtils {
      */
     public static boolean isNightModeEnabled(Context context) {
         if (context == null) return false;
-        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-
+        Resources res = context.getResources();
+        Configuration config = res != null ? res.getConfiguration() : null;
+        return resolveSystemDarkTheme(config, context);
     }
 
-    /** Will return true if mode is set to {@link NightMode#TRUE}, otherwise will return true if
-     * mode is set to {@link NightMode#SYSTEM} and night mode is enabled by system. */
+    /**
+     * Resolves whether dark mode should be active for {@link NightMode#SYSTEM}.
+     * Checks the local configuration, application configuration, system configuration, and
+     * {@link UiModeManager}.
+     *
+     * <p>Authoritative system sources ({@code Resources.getSystem()} and {@link UiModeManager})
+     * take precedence over stale or inverted local/app configuration values. This protects Follow
+     * System from battery-saver dark mode and OEM quirks where an {@link Activity} configuration
+     * retains stale {@code UI_MODE_NIGHT_NO}/{@code UNDEFINED} (or leftover
+     * {@code setLocalNightMode(MODE_NIGHT_YES)}) after switching back to {@link NightMode#SYSTEM}.
+     */
+    public static boolean resolveSystemDarkTheme(@Nullable Configuration localConfig, @Nullable Context context) {
+        int localNight = localConfig != null
+            ? (localConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            : Configuration.UI_MODE_NIGHT_UNDEFINED;
+        int appNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
+        int sysNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
+        int uiModeManagerNight = -1;
+
+        if (context != null) {
+            Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+            Resources appRes = appCtx.getResources();
+            Configuration appConfig = appRes != null ? appRes.getConfiguration() : null;
+            if (appConfig != null) {
+                appNight = appConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            }
+            try {
+                UiModeManager uiModeManager = (UiModeManager) appCtx.getSystemService(Context.UI_MODE_SERVICE);
+                if (uiModeManager != null) {
+                    uiModeManagerNight = uiModeManager.getNightMode();
+                }
+            } catch (Exception ignored) {
+                // Ignore service lookup failures on restricted/mocked contexts
+            }
+        }
+
+        try {
+            Resources sysRes = Resources.getSystem();
+            Configuration sysConfig = sysRes != null ? sysRes.getConfiguration() : null;
+            if (sysConfig != null) {
+                sysNight = sysConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            }
+        } catch (Exception ignored) {
+            // Ignore in unusual environments
+        }
+
+        return resolveSystemDarkThemeFlags(localNight, appNight, sysNight, uiModeManagerNight);
+    }
+
+    /** Pure flag evaluation for unit testing Follow System dark mode resolution. */
+    public static boolean resolveSystemDarkThemeFlags(
+        int localNightMask,
+        int appNightMask,
+        int systemNightMask,
+        int uiModeManagerNight
+    ) {
+        // Authoritative system sources take precedence so stale/inverted local or app values
+        // cannot flip Follow System from dark to light (or stick dark after switching from TRUE).
+        if (systemNightMask == Configuration.UI_MODE_NIGHT_YES
+            || uiModeManagerNight == UiModeManager.MODE_NIGHT_YES) {
+            return true;
+        }
+
+        if (systemNightMask == Configuration.UI_MODE_NIGHT_NO
+            && uiModeManagerNight == UiModeManager.MODE_NIGHT_NO) {
+            return false;
+        }
+
+        // If system config and either app or local config agree on Light mode (e.g., scheduled
+        // AUTO/CUSTOM during daytime), ignore a stale override on the other config.
+        if (systemNightMask == Configuration.UI_MODE_NIGHT_NO
+            && (appNightMask == Configuration.UI_MODE_NIGHT_NO
+                || localNightMask == Configuration.UI_MODE_NIGHT_NO)) {
+            return false;
+        }
+
+        // When system configuration is undefined, prefer explicit app Light mode over a stale
+        // activity-local dark override (e.g., leftover setLocalNightMode(MODE_NIGHT_YES)).
+        if (systemNightMask == Configuration.UI_MODE_NIGHT_UNDEFINED
+            && appNightMask == Configuration.UI_MODE_NIGHT_NO) {
+            return false;
+        }
+
+        // Fall back to app/local configuration (covers AUTO/CUSTOM schedules and unit test overrides).
+        if (appNightMask == Configuration.UI_MODE_NIGHT_YES
+            || localNightMask == Configuration.UI_MODE_NIGHT_YES) {
+            return true;
+        }
+
+        if (localNightMask == Configuration.UI_MODE_NIGHT_NO
+            || appNightMask == Configuration.UI_MODE_NIGHT_NO
+            || systemNightMask == Configuration.UI_MODE_NIGHT_NO
+            || uiModeManagerNight == UiModeManager.MODE_NIGHT_NO) {
+            return false;
+        }
+
+        // Default to dark when all sources are undefined/unresolved (dark-first terminal UI).
+        return true;
+    }
+
+    /**
+     * Returns {@code true} if mode is set to {@link NightMode#TRUE}, {@code false} if set to
+     * {@link NightMode#FALSE}, or {@link #isNightModeEnabled(Context)} for {@link NightMode#SYSTEM}
+     * and unknown/{@code null} mode names (matching the {@link NightMode#SYSTEM} default).
+     */
     public static boolean shouldEnableDarkTheme(Context context, String name) {
         if (NightMode.TRUE.getName().equals(name))
             return true;
         else if (NightMode.FALSE.getName().equals(name))
             return false;
-        else if (NightMode.SYSTEM.getName().equals(name)) {
+        else
             return isNightModeEnabled(context);
-        } else {
-            return false;
-        }
     }
 
 

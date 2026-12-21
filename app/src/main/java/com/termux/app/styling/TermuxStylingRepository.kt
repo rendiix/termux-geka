@@ -345,7 +345,7 @@ class TermuxStylingRepository(
         const val COLORS_OUTPUT_FILE = "colors.properties"
         const val FONT_OUTPUT_FILE = "font.ttf"
 
-        const val DEFAULT_COLOR_LABEL = "Default (OLED Black)"
+        const val DEFAULT_COLOR_LABEL = "Default (Catppuccin Mocha)"
         const val DEFAULT_FONT_LABEL = "Default (JetBrains Mono Nerd)"
         private const val QUERY_INT_STRIDE = 22
         private const val MAX_FONT_BYTES = 20 * 1024 * 1024

@@ -64,26 +64,8 @@ pub fn notify_font_changed() -> i64 {
     (FONT_GENERATION.fetch_add(1, Ordering::AcqRel) + 1) as i64
 }
 
-pub const fn default_termux_palette() -> [u32; 259] {
+const fn build_xterm_cube_palette(ansi16: [u32; 16], fg: u32, bg: u32, cursor: u32) -> [u32; 259] {
     let mut c = [0u32; 259];
-    let ansi16: [u32; 16] = [
-        0xff000000, // black
-        0xffcd0000, // dim red
-        0xff00cd00, // dim green
-        0xffcdcd00, // dim yellow
-        0xff6495ed, // dim blue
-        0xffcd00cd, // dim magenta
-        0xff00cdcd, // dim cyan
-        0xffe5e5e5, // dim white
-        0xff7f7f7f, // medium grey
-        0xffff0000, // bright red
-        0xff00ff00, // bright green
-        0xffffff00, // bright yellow
-        0xff5c5cff, // light blue
-        0xffff00ff, // bright magenta
-        0xff00ffff, // bright cyan
-        0xffffffff, // bright white
-    ];
     let mut i = 0;
     while i < 16 {
         c[i] = ansi16[i];
@@ -107,10 +89,57 @@ pub const fn default_termux_palette() -> [u32; 259] {
         g += 1;
     }
 
-    c[256] = 0xffffffff;
-    c[257] = 0xff000000;
-    c[258] = 0xffffffff;
+    c[256] = fg;
+    c[257] = bg;
+    c[258] = cursor;
     c
+}
+
+pub const fn default_termux_palette() -> [u32; 259] {
+    let ansi16: [u32; 16] = [
+        0xff45475a, // color0 (surface1)
+        0xfff38ba8, // color1 (red)
+        0xffa6e3a1, // color2 (green)
+        0xfff9e2af, // color3 (yellow)
+        0xff89b4fa, // color4 (blue)
+        0xfff5c2e7, // color5 (pink)
+        0xff94e2d5, // color6 (teal)
+        0xffbac2de, // color7 (subtext1)
+        0xff585b70, // color8 (surface2)
+        0xfff38ba8, // color9 (bright red)
+        0xffa6e3a1, // color10 (bright green)
+        0xfff9e2af, // color11 (bright yellow)
+        0xff89b4fa, // color12 (bright blue)
+        0xfff5c2e7, // color13 (bright pink)
+        0xff94e2d5, // color14 (bright teal)
+        0xffa6adc8, // color15 (subtext0)
+    ];
+    let mut c = build_xterm_cube_palette(ansi16, 0xffcdd6f4, 0xff1e1e2e, 0xfff5e0dc);
+    c[16] = 0xfffab387; // color16 (peach)
+    c[17] = 0xfff5e0dc; // color17 (rosewater)
+    c
+}
+
+const fn properties_base_palette() -> [u32; 259] {
+    let ansi16: [u32; 16] = [
+        0xff000000, // black
+        0xffcd0000, // dim red
+        0xff00cd00, // dim green
+        0xffcdcd00, // dim yellow
+        0xff6495ed, // dim blue
+        0xffcd00cd, // dim magenta
+        0xff00cdcd, // dim cyan
+        0xffe5e5e5, // dim white
+        0xff7f7f7f, // medium grey
+        0xffff0000, // bright red
+        0xff00ff00, // bright green
+        0xffffff00, // bright yellow
+        0xff5c5cff, // light blue
+        0xffff00ff, // bright magenta
+        0xff00ffff, // bright cyan
+        0xffffffff, // bright white
+    ];
+    build_xterm_cube_palette(ansi16, 0xffcdd6f4, 0xff1e1e2e, 0xfff5e0dc)
 }
 
 pub fn perceived_brightness(argb: u32) -> i32 {
@@ -159,8 +188,9 @@ pub fn parse_color_value(raw: &str) -> Option<u32> {
 }
 
 pub fn parse_properties_to_palette(content: &str) -> Result<[u32; 259], String> {
-    let mut colors = default_termux_palette();
+    let mut colors = properties_base_palette();
     let mut cursor_exists = false;
+    let mut has_entries = false;
 
     for raw_line in content.lines() {
         let line = raw_line.trim_start();
@@ -178,6 +208,7 @@ pub fn parse_properties_to_palette(content: &str) -> Result<[u32; 259], String> 
         if key.is_empty() {
             continue;
         }
+        has_entries = true;
 
         let color_idx = if key == "foreground" {
             256usize
@@ -201,6 +232,10 @@ pub fn parse_properties_to_palette(content: &str) -> Result<[u32; 259], String> 
         let parsed = parse_color_value(val)
             .ok_or_else(|| format!("Property '{key}' has invalid color: '{val}'"))?;
         colors[color_idx] = parsed;
+    }
+
+    if !has_entries {
+        return Ok(default_termux_palette());
     }
 
     if !cursor_exists {
@@ -263,7 +298,11 @@ pub fn apply_color_theme(termux_dir: &Path, theme_id: &str) -> Result<[u32; 259]
         .find(|t| t.id == theme_id)
         .ok_or_else(|| format!("Unknown color theme: {theme_id}"))?;
 
-    let palette = parse_properties_to_palette(theme.raw_properties)?;
+    let palette = if theme.is_default {
+        default_termux_palette()
+    } else {
+        parse_properties_to_palette(theme.raw_properties)?
+    };
     let target = termux_dir.join(COLORS_FILE_NAME);
     write_file_atomic(&target, theme.raw_properties.as_bytes())?;
 
@@ -677,6 +716,44 @@ mod tests {
         assert!(BUNDLED_COLOR_THEMES.iter().any(|t| t.id == "gnometerm-new.properties"));
         assert!(BUNDLED_COLOR_THEMES.iter().any(|t| t.id == "nancy.properties"));
         assert!(get_color_license("catppuccin-mocha.properties").is_some());
+        let default_license = get_color_license(STYLING_DEFAULT_ID);
+        assert!(default_license.is_some());
+        assert!(default_license.unwrap().contains("Catppuccin"));
+    }
+
+    #[test]
+    fn non_default_themes_do_not_inherit_catppuccin_ansi_or_cube_overrides() {
+        // Empty / comment-only input resolves to the full Catppuccin Mocha default palette.
+        assert_eq!(parse_properties_to_palette("").unwrap(), default_termux_palette());
+        assert_eq!(
+            parse_properties_to_palette("# Using default color theme.\n").unwrap(),
+            default_termux_palette()
+        );
+
+        // Theme omitting color16/color17 gets standard xterm cube entries (#000000/#00005f).
+        let dracula = BUNDLED_COLOR_THEMES
+            .iter()
+            .find(|t| t.id == "dracula.properties")
+            .unwrap();
+        let dracula_pal = parse_properties_to_palette(dracula.raw_properties).unwrap();
+        assert_eq!(dracula_pal[16], 0xff000000);
+        assert_eq!(dracula_pal[17], 0xff00005f);
+
+        // Theme omitting color0 (white-on-black) gets #000000 instead of Catppuccin surface1 (#45475a).
+        let wob = BUNDLED_COLOR_THEMES
+            .iter()
+            .find(|t| t.id == "white-on-black.properties")
+            .unwrap();
+        let wob_pal = parse_properties_to_palette(wob.raw_properties).unwrap();
+        assert_eq!(wob_pal[0], 0xff000000);
+
+        // Omitting bg/fg still falls back to Catppuccin Mocha fg/bg (Option A).
+        let partial = parse_properties_to_palette("color1=#ff0000\n").unwrap();
+        assert_eq!(partial[0], 0xff000000);
+        assert_eq!(partial[16], 0xff000000);
+        assert_eq!(partial[17], 0xff00005f);
+        assert_eq!(partial[256], 0xffcdd6f4);
+        assert_eq!(partial[257], 0xff1e1e2e);
     }
 
     #[test]
@@ -697,7 +774,7 @@ mod tests {
         let colon = parse_properties_to_palette("color0: #171421\ncolor1: rgb:ff/00/80\n").unwrap();
         assert_eq!(colon[0], 0xff171421);
         assert_eq!(colon[1], 0xffff0080);
-        assert_eq!(colon[257], 0xff000000);
+        assert_eq!(colon[257], 0xff1e1e2e);
     }
 
     #[test]

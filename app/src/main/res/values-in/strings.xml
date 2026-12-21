@@ -282,7 +282,6 @@
     <string name="settings_fullscreen">Mode Layar Penuh</string>
     <string name="settings_keep_screen_on">Layar Tetap Menyala</string>
     <string name="settings_margin_adjustment">Penyesuaian Margin Terminal</string>
-    <string name="settings_margin_adjustment_desc">Sesuaikan margin bawah agar Extra Keys tidak tertutup keyboard</string>
     <string name="settings_bell_behavior">Perilaku Bel</string>
     <string name="settings_transcript_rows">Kapasitas Riwayat Baris</string>
     <string name="settings_open_url_on_tap">Buka URL saat Diketuk</string>
@@ -294,14 +293,11 @@
     <string name="settings_only_without_hardware_keyboard">Hanya Tanpa Keyboard Fisik</string>
     <string name="settings_hide_keyboard_startup">Sembunyikan Keyboard saat Mulai</string>
     <string name="settings_char_based_input">Masukan Berbasis Karakter</string>
-    <string name="settings_char_based_input_desc">Kirim karakter langsung tanpa penyangga kata IME (cocok untuk TUI/Vim)</string>
     <string name="settings_keyboard_toggle_behavior">Perilaku Alih Keyboard</string>
     <string name="settings_back_key">Fungsi Tombol Kembali</string>
     <string name="settings_volume_keys">Fungsi Tombol Volume</string>
     <string name="settings_disable_hw_shortcuts">Nonaktifkan Pintasan Keyboard Fisik</string>
-    <string name="settings_disable_hw_shortcuts_desc">Serahkan penanganan pintasan Ctrl+Alt langsung ke aplikasi terminal</string>
     <string name="settings_ctrl_space_workaround">Penanganan Khusus Ctrl+Space</string>
-    <string name="settings_ctrl_space_workaround_desc">Perbaiki pengiriman karakter NUL dari Ctrl+Space pada sebagian keyboard</string>
     <string name="settings_reset_keyboard">Setel Ulang Keyboard &amp; Tombol</string>
 
     <string name="settings_section_tap_actions">Aksi Ketukan Terminal</string>
@@ -317,7 +313,6 @@
     <string name="settings_two_finger_scroll">Gulir 2 Jari</string>
     <string name="settings_gesture_haptics">Umpan Balik Haptik Gestur</string>
     <string name="settings_touch_mouse">Simulasi Tetikus Sentuh</string>
-    <string name="settings_touch_mouse_desc">Ubah ketukan menjadi klik tetikus pada aplikasi TUI seperti nvim, tmux, atau htop</string>
     <string name="settings_mouse_one_finger_tap">Ketuk 1 Jari (Mode Tetikus)</string>
     <string name="settings_mouse_two_finger_tap">Ketuk 2 Jari (Mode Tetikus)</string>
     <string name="settings_mouse_two_finger_anchor">Titik Klik 2 Jari</string>
@@ -332,7 +327,6 @@
     <string name="settings_log_level">Tingkat Log</string>
     <string name="settings_log_level_picker_title">Pilih Tingkat Log</string>
     <string name="settings_key_logging">Catat Masukan Tombol Terminal</string>
-    <string name="settings_key_logging_desc">Catat kejadian keyboard dan IME ke logcat untuk keperluan debug</string>
     <string name="settings_plugin_error_notif">Notifikasi Galat Plugin</string>
     <string name="settings_crash_report_notif">Notifikasi Laporan Kerusakan</string>
     <string name="settings_hide_session_toast">Sembunyikan Pesan Ganti Sesi</string>
@@ -343,7 +337,6 @@
     <string name="settings_toolbar_visibility">Tampilan Bilah Alat</string>
     <string name="settings_toolbar_style">Gaya Bilah Alat</string>
     <string name="settings_drag_swap">Seret untuk Menukar Posisi</string>
-    <string name="settings_drag_swap_desc">Seret pegangan panel (⋮⋮) ke panel lain untuk menukar posisi</string>
     <string name="settings_snap_picker_layouts">Tata Letak di Menu Bagi Layar</string>
     <string name="settings_snap_picker_count">%1$d / %2$d dipilih</string>
     <string name="settings_reset_split_pane">Setel Ulang Pengaturan Panel</string>
@@ -448,7 +441,6 @@
 
     <!-- Styling Screen -->
     <string name="styling_title">Tema &amp; Font</string>
-    <string name="styling_subtitle_counts">%1$d tema • %2$d font</string>
     <string name="styling_reset_cd">Setel ulang ke bawaan</string>
     <string name="styling_search_colors_placeholder">Cari tema warna…</string>
     <string name="styling_search_fonts_placeholder">Cari font terminal…</string>
@@ -468,12 +460,12 @@
     <string name="styling_custom_font">Font Khusus</string>
     <string name="styling_custom_color_file">Khusus (colors.properties)</string>
     <string name="styling_custom_font_file">Khusus (font.ttf)</string>
-    <string name="styling_default_color_label">Bawaan (OLED Black)</string>
+    <string name="styling_default_color_label">Bawaan (Catppuccin Mocha)</string>
     <string name="styling_default_font_label">Bawaan (JetBrains Mono Nerd)</string>
     <string name="styling_default_font_badge">Bawaan • Regular • v3.5.1</string>
     <string name="styling_reset_dialog_title">Setel Ulang ke Bawaan</string>
     <string name="styling_reset_colors_title">Setel Ulang Tema Warna</string>
-    <string name="styling_reset_colors_target">OLED Black</string>
+    <string name="styling_reset_colors_target">Catppuccin Mocha</string>
     <string name="styling_reset_font_title">Setel Ulang Font Terminal</string>
     <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
     <string name="styling_error_apply_color">Gagal menerapkan tema warna: %1$s</string>
@@ -722,9 +714,7 @@
 
     <!-- Typography & Backup -->
     <string name="settings_bold_as_bright">Teks Tebal Lebih Terang</string>
-    <string name="settings_bold_as_bright_desc">Render teks ANSI tebal memakai palet warna terang 8–15</string>
     <string name="settings_font_ligatures">Ligatur Font</string>
-    <string name="settings_font_ligatures_desc">Gabungkan glif operator kode seperti -&gt; dan !==</string>
     <string name="settings_line_spacing">Jarak Baris</string>
     <string name="opt_line_spacing_100">1.0x (Bawaan)</string>
     <string name="opt_line_spacing_110">1.1x</string>
@@ -732,13 +722,26 @@
     <string name="opt_line_spacing_130">1.3x</string>
     <string name="settings_section_backup_restore">Cadangkan &amp; Pulihkan</string>
     <string name="settings_backup_config">Cadangkan Konfigurasi</string>
-    <string name="settings_backup_config_desc">Ekspor properti, tema, font, dan preferensi ke ZIP</string>
     <string name="settings_restore_config">Pulihkan Konfigurasi</string>
-    <string name="settings_restore_config_desc">Impor konfigurasi dari berkas cadangan ZIP</string>
     <string name="backup_export_success">Cadangan tersimpan (%1$d berkas, %2$d pref)</string>
     <string name="backup_import_success">%1$d berkas dan %2$d pengaturan dipulihkan</string>
     <string name="backup_failed">Operasi cadangan gagal: %1$s</string>
-    <string name="help_offline_subtitle">Panduan Luring &amp; Pintasan</string>
     <string name="help_open_wiki">Buka Wiki Termux</string>
+    <string name="action_copy_last_output">Salin output perintah terakhir</string>
+    <string name="msg_last_output_copied">Output perintah terakhir disalin</string>
+    <string name="msg_no_last_output">Belum ada output perintah yang tersimpan</string>
+    <string name="action_command_palette">Palet Perintah &amp; Cuplikan</string>
+    <string name="action_broadcast_input">Alihkan Masukan Siaran</string>
+    <string name="msg_broadcast_on">Masukan siaran diaktifkan di %1$d panel</string>
+    <string name="msg_broadcast_off">Masukan siaran dinonaktifkan</string>
+    <string name="msg_broadcast_requires_split">Buka bagi layar terlebih dahulu untuk menyiarkan masukan</string>
+    <string name="broadcast_banner_label">Siaran AKTIF · %1$d panel</string>
+    <string name="broadcast_banner_stop">Hentikan</string>
+    <string name="command_palette_hint">Cari aksi, sesi, cuplikan…</string>
+    <string name="snippet_add_title">Tambah Cuplikan Perintah</string>
+    <string name="snippet_title_label">Judul cuplikan</string>
+    <string name="snippet_command_label">Perintah shell</string>
+    <string name="snippet_new_session_label">Jalankan di sesi baru</string>
+    <string name="snippet_save">Simpan</string>
 
 </resources>

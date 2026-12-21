@@ -1,8 +1,11 @@
 package com.termux.shared.ui
 
+import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -12,8 +15,13 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -23,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.shared.R
 import com.termux.shared.theme.NightMode
+import com.termux.shared.theme.ThemeUtils
 
 val ObsidianFontFamily = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
@@ -97,7 +106,7 @@ val ObsidianTypography = Typography(
     )
 )
 
-private val SharedDarkColorScheme = darkColorScheme(
+val SharedDarkColorScheme = darkColorScheme(
     primary = Color(0xFFFAFAFA),
     onPrimary = Color(0xFF09090B),
     primaryContainer = Color(0xFF27272A),
@@ -135,25 +144,32 @@ private val SharedDarkColorScheme = darkColorScheme(
     scrim = Color(0xFF000000)
 )
 
-private val SharedLightColorScheme = lightColorScheme(
+val SharedLightColorScheme = lightColorScheme(
     primary = Color(0xFF09090B),
     onPrimary = Color(0xFFFAFAFA),
     primaryContainer = Color(0xFFE4E4E7),
     onPrimaryContainer = Color(0xFF09090B),
-    secondary = Color(0xFF16A34A),
+    secondary = Color(0xFF15803D),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF4F4F5),
+    secondaryContainer = Color(0xFFE6E6EA),
     onSecondaryContainer = Color(0xFF18181B),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
     background = Color(0xFFFAFAFA),
     onBackground = Color(0xFF09090B),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF09090B),
-    surfaceVariant = Color(0xFFF4F4F5),
+    surfaceVariant = Color(0xFFEEEEF1),
     onSurfaceVariant = Color(0xFF52525B),
-    surfaceContainer = Color(0xFFF4F4F5),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF3F3F5),
+    surfaceContainer = Color(0xFFEEEEF1),
     surfaceContainerHigh = Color(0xFFE4E4E7),
+    surfaceContainerHighest = Color(0xFFD8D8DC),
     outline = Color(0xFFA1A1AA),
-    outlineVariant = Color(0xFFE4E4E7)
+    outlineVariant = Color(0xFFD4D4D8)
 )
 
 val SharedExpressiveShapes = Shapes(
@@ -164,20 +180,58 @@ val SharedExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(16.dp)
 )
 
-fun isSharedDarkThemeActive(configuration: Configuration): Boolean {
+fun isSharedDarkThemeActive(configuration: Configuration, context: Context? = null): Boolean {
     return when (NightMode.getAppNightMode()) {
         NightMode.TRUE -> true
         NightMode.FALSE -> false
-        NightMode.SYSTEM -> (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        NightMode.SYSTEM -> ThemeUtils.resolveSystemDarkTheme(configuration, context)
     }
 }
 
 @Composable
-fun shouldUseSharedDarkTheme(): Boolean {
-    return when (NightMode.getAppNightMode()) {
+fun rememberObservedAppNightMode(): NightMode {
+    var mode by remember { mutableStateOf(NightMode.getAppNightMode()) }
+    DisposableEffect(Unit) {
+        val disposed = AtomicBoolean(false)
+        val mainLooper = Looper.getMainLooper()
+        val mainHandler = Handler(mainLooper)
+        val update = Runnable {
+            if (!disposed.get()) {
+                mode = NightMode.getAppNightMode()
+            }
+        }
+        val listener = Runnable {
+            if (Looper.myLooper() == mainLooper) {
+                update.run()
+            } else {
+                mainHandler.post(update)
+            }
+        }
+        NightMode.addAppNightModeListener(listener)
+        mode = NightMode.getAppNightMode()
+        onDispose {
+            disposed.set(true)
+            mainHandler.removeCallbacks(update)
+            NightMode.removeAppNightModeListener(listener)
+        }
+    }
+    return mode
+}
+
+@Composable
+fun shouldUseSharedDarkTheme(nightModeName: String? = null): Boolean {
+    val effectiveMode = if (nightModeName != null) {
+        NightMode.modeOf(nightModeName, NightMode.SYSTEM)
+    } else {
+        rememberObservedAppNightMode()
+    }
+    return when (effectiveMode) {
         NightMode.TRUE -> true
         NightMode.FALSE -> false
-        NightMode.SYSTEM -> isSystemInDarkTheme()
+        NightMode.SYSTEM -> ThemeUtils.resolveSystemDarkTheme(
+            LocalConfiguration.current,
+            LocalContext.current
+        )
     }
 }
 

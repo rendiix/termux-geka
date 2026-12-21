@@ -239,12 +239,12 @@ impl Dimensions for TerminalSize {
 
 pub fn default_xterm_palette() -> [u32; 259] {
     let mut c = [0u32; 259];
-    // Standard 16 ANSI colors matching Termux TerminalColors::COLOR_SCHEME
+    // Standard 16 ANSI colors matching Catppuccin Mocha default
     let ansi16: [u32; 16] = [
-        0xFF000000, 0xFFCD0000, 0xFF00CD00, 0xFFCDCD00,
-        0xFF0000EE, 0xFFCD00CD, 0xFF00CDCD, 0xFFE5E5E5,
-        0xFF7F7F7F, 0xFFFF0000, 0xFF00FF00, 0xFFFFFF00,
-        0xFF5C5CFF, 0xFFFF00FF, 0xFF00FFFF, 0xFFFFFFFF,
+        0xFF45475A, 0xFFF38BA8, 0xFFA6E3A1, 0xFFF9E2AF,
+        0xFF89B4FA, 0xFFF5C2E7, 0xFF94E2D5, 0xFFBAC2DE,
+        0xFF585B70, 0xFFF38BA8, 0xFFA6E3A1, 0xFFF9E2AF,
+        0xFF89B4FA, 0xFFF5C2E7, 0xFF94E2D5, 0xFFA6ADC8,
     ];
     c[..16].copy_from_slice(&ansi16);
 
@@ -263,10 +263,13 @@ pub fn default_xterm_palette() -> [u32; 259] {
         c[232 + i] = 0xFF000000 | (v << 16) | (v << 8) | v;
     }
 
+    c[16] = 0xFFFAB387; // color16 (peach)
+    c[17] = 0xFFF5E0DC; // color17 (rosewater)
+
     // Special indices: Foreground, Background, Cursor
-    c[256] = 0xFFFFFFFF;
-    c[257] = 0xFF000000;
-    c[258] = 0xFFA0A0A0;
+    c[256] = 0xFFCDD6F4;
+    c[257] = 0xFF1E1E2E;
+    c[258] = 0xFFF5E0DC;
     c
 }
 

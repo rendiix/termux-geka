@@ -119,7 +119,7 @@ class TermuxStylingViewModelTest {
         assertEquals(STYLING_DEFAULT_ID, vm.uiState.value.activeFontId)
         assertFalse(vm.uiState.value.isApplying)
 
-        // Reset search/filter, select Dracula, filter to Light (so default OLED Black is not in filteredColors), then resetColorsToDefault
+        // Reset search/filter, select Dracula, filter to Light (so Default (Catppuccin Mocha) is not in filteredColors), then resetColorsToDefault
         vm.updateSearch("")
         vm.selectColorFilter(ColorFilter.ALL)
         awaitUntil { vm.uiState.value.filteredColors.any { it.id == "dracula.properties" } }

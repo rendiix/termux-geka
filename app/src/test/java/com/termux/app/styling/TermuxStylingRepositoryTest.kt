@@ -71,7 +71,7 @@ class TermuxStylingRepositoryTest {
         """.trimIndent()
         val colonPalette = TermuxStylingRepository.parseColorPalette(colonOnlyColors)
         assertEquals(0xffc01c28.toInt(), colonPalette.color1)
-        assertEquals(0xff000000.toInt(), colonPalette.background)
+        assertEquals(0xff1e1e2e.toInt(), colonPalette.background)
     }
 
     @Test

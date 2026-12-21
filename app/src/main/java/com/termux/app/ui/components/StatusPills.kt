@@ -14,7 +14,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -34,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -149,7 +150,7 @@ fun LivePulseIndicator(
             }
         }
 
-        DisposableEffect(lifecycleOwner) {
+        DisposableEffect(lifecycleOwner, context) {
             val observer = LifecycleEventObserver { _, _ ->
                 val resumedNow = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                 isResumed = resumedNow
@@ -208,12 +209,18 @@ fun LivePulseIndicator(
 fun StatusPill(
     label: String,
     modifier: Modifier = Modifier,
-    badgeColor: Color = MaterialTheme.colorScheme.primary
+    badgeColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = if (
+        MaterialTheme.colorScheme.surface.luminance() > 0.5f && badgeColor.luminance() > 0.12f
+    ) {
+        lerp(badgeColor, Color.Black, 0.35f)
+    } else {
+        badgeColor
+    }
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = badgeColor.copy(alpha = 0.14f),
-        border = BorderStroke(0.6.dp, badgeColor.copy(alpha = 0.45f)),
         modifier = modifier
     ) {
         Text(
@@ -221,7 +228,7 @@ fun StatusPill(
             style = MaterialTheme.typography.labelSmall,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            color = badgeColor,
+            color = contentColor,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }

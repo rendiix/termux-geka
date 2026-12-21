@@ -203,7 +203,7 @@ fun ExtraKeysEditorScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             ExtraKeysEditorTopBar(
@@ -612,7 +612,6 @@ private fun ExtraKeysGridPreviewCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -965,12 +964,14 @@ private fun ExtraKeysCatalogSection(
             .padding(bottom = 20.dp)
     ) {
         filteredTemplates.forEach { template ->
-            val previewSpec = EditableExtraKeySpec(
-                value = template.key,
-                isMacro = template.isMacro,
-                display = template.customDisplay
-            )
-            val display = resolveKeyDisplay(previewSpec, state.styleId)
+            val display = remember(template, state.styleId) {
+                val previewSpec = EditableExtraKeySpec(
+                    value = template.key,
+                    isMacro = template.isMacro,
+                    display = template.customDisplay
+                )
+                resolveKeyDisplay(previewSpec, state.styleId)
+            }
             val chipCoordsHolder = remember { CoordinatesHolder() }
             val latestTemplate by rememberUpdatedState(template)
 

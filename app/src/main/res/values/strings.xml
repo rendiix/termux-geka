@@ -283,7 +283,6 @@
     <string name="settings_fullscreen">Fullscreen Mode</string>
     <string name="settings_keep_screen_on">Keep Screen On</string>
     <string name="settings_margin_adjustment">Terminal Margin Adjustment</string>
-    <string name="settings_margin_adjustment_desc">Adjust bottom margin so the keyboard does not cover Extra Keys</string>
     <string name="settings_bell_behavior">Bell Behavior</string>
     <string name="settings_transcript_rows">Scrollback History</string>
     <string name="settings_open_url_on_tap">Open URL on Tap</string>
@@ -295,14 +294,11 @@
     <string name="settings_only_without_hardware_keyboard">Only Without Hardware Keyboard</string>
     <string name="settings_hide_keyboard_startup">Hide Keyboard on Startup</string>
     <string name="settings_char_based_input">Character-Based Input</string>
-    <string name="settings_char_based_input_desc">Send characters directly without IME buffering (useful for TUI/Vim)</string>
     <string name="settings_keyboard_toggle_behavior">Keyboard Toggle Behavior</string>
     <string name="settings_back_key">Back Key</string>
     <string name="settings_volume_keys">Volume Keys</string>
     <string name="settings_disable_hw_shortcuts">Disable Hardware Shortcuts</string>
-    <string name="settings_disable_hw_shortcuts_desc">Let terminal apps handle Ctrl+Alt shortcuts directly</string>
     <string name="settings_ctrl_space_workaround">Ctrl+Space Workaround</string>
-    <string name="settings_ctrl_space_workaround_desc">Fix NUL character input from Ctrl+Space on some keyboards</string>
     <string name="settings_reset_keyboard">Reset Keyboard &amp; Keys</string>
 
     <string name="settings_section_tap_actions">Terminal Tap Actions</string>
@@ -318,7 +314,6 @@
     <string name="settings_two_finger_scroll">Two-Finger Scroll</string>
     <string name="settings_gesture_haptics">Gesture Haptic Feedback</string>
     <string name="settings_touch_mouse">Touch Mouse Simulation</string>
-    <string name="settings_touch_mouse_desc">Send taps as mouse clicks in TUI apps such as nvim, tmux, or htop</string>
     <string name="settings_mouse_one_finger_tap">One-Finger Tap (Mouse)</string>
     <string name="settings_mouse_two_finger_tap">Two-Finger Tap (Mouse)</string>
     <string name="settings_mouse_two_finger_anchor">Two-Finger Click Anchor</string>
@@ -333,7 +328,6 @@
     <string name="settings_log_level">Log Level</string>
     <string name="settings_log_level_picker_title">Select Log Level</string>
     <string name="settings_key_logging">Log Terminal Key Input</string>
-    <string name="settings_key_logging_desc">Record keyboard &amp; IME events to logcat for debugging</string>
     <string name="settings_plugin_error_notif">Plugin Error Notifications</string>
     <string name="settings_crash_report_notif">Crash Report Notifications</string>
     <string name="settings_hide_session_toast">Hide Session Switch Toast</string>
@@ -344,7 +338,6 @@
     <string name="settings_toolbar_visibility">Toolbar Visibility</string>
     <string name="settings_toolbar_style">Toolbar Style</string>
     <string name="settings_drag_swap">Drag &amp; Drop Swap</string>
-    <string name="settings_drag_swap_desc">Drag the pane handle (⋮⋮) onto another pane to swap</string>
     <string name="settings_snap_picker_layouts">Snap Picker Layouts</string>
     <string name="settings_snap_picker_count">%1$d / %2$d selected</string>
     <string name="settings_reset_split_pane">Reset Pane Settings</string>
@@ -449,7 +442,6 @@
 
     <!-- Styling Screen -->
     <string name="styling_title">Theme &amp; Font</string>
-    <string name="styling_subtitle_counts">%1$d themes • %2$d fonts</string>
     <string name="styling_reset_cd">Reset to defaults</string>
     <string name="styling_search_colors_placeholder">Search color themes…</string>
     <string name="styling_search_fonts_placeholder">Search terminal fonts…</string>
@@ -469,12 +461,12 @@
     <string name="styling_custom_font">Custom Font</string>
     <string name="styling_custom_color_file">Custom (colors.properties)</string>
     <string name="styling_custom_font_file">Custom (font.ttf)</string>
-    <string name="styling_default_color_label">Default (OLED Black)</string>
+    <string name="styling_default_color_label">Default (Catppuccin Mocha)</string>
     <string name="styling_default_font_label">Default (JetBrains Mono Nerd)</string>
     <string name="styling_default_font_badge">Built-in • Regular • v3.5.1</string>
     <string name="styling_reset_dialog_title">Reset to Default</string>
     <string name="styling_reset_colors_title">Reset Color Theme</string>
-    <string name="styling_reset_colors_target">OLED Black</string>
+    <string name="styling_reset_colors_target">Catppuccin Mocha</string>
     <string name="styling_reset_font_title">Reset Terminal Font</string>
     <string name="styling_reset_font_target">JetBrains Mono Nerd</string>
     <string name="styling_error_apply_color">Failed to apply color theme: %1$s</string>
@@ -723,9 +715,7 @@
 
     <!-- Typography & Backup -->
     <string name="settings_bold_as_bright">Bold Text as Bright Color</string>
-    <string name="settings_bold_as_bright_desc">Render ANSI bold text using bright colors 8–15</string>
     <string name="settings_font_ligatures">Font Ligatures</string>
-    <string name="settings_font_ligatures_desc">Combine programming operator glyphs such as -&gt; and !==</string>
     <string name="settings_line_spacing">Line Spacing</string>
     <string name="opt_line_spacing_100">1.0x (Default)</string>
     <string name="opt_line_spacing_110">1.1x</string>
@@ -733,13 +723,10 @@
     <string name="opt_line_spacing_130">1.3x</string>
     <string name="settings_section_backup_restore">Backup &amp; Restore</string>
     <string name="settings_backup_config">Backup Configuration</string>
-    <string name="settings_backup_config_desc">Export properties, theme, font, and preferences to ZIP</string>
     <string name="settings_restore_config">Restore Configuration</string>
-    <string name="settings_restore_config_desc">Import configuration from a saved ZIP backup</string>
     <string name="backup_export_success">Backup saved (%1$d files, %2$d prefs)</string>
     <string name="backup_import_success">Restored %1$d files and %2$d settings</string>
     <string name="backup_failed">Backup operation failed: %1$s</string>
-    <string name="help_offline_subtitle">Offline Reference &amp; Shortcuts</string>
     <string name="help_open_wiki">Open Termux Wiki</string>
     <string name="action_copy_last_output">Copy last command output</string>
     <string name="msg_last_output_copied">Last command output copied</string>

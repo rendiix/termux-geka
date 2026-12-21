@@ -3,6 +3,7 @@ package com.termux.shared.termux.extrakeys;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -37,12 +38,14 @@ import android.widget.PopupWindow;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.view.ContextThemeWrapper;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.MaterialColors;
 import com.termux.shared.R;
 import com.termux.shared.termux.terminal.io.TerminalExtraKeys;
+import com.termux.shared.theme.NightMode;
 import com.termux.shared.theme.ThemeUtils;
 
 /**
@@ -358,7 +361,10 @@ public final class ExtraKeysView extends GridLayout {
         setButtonColors(palette[2], palette[4], buttonBg, palette[3]);
         refreshCachedTintLists();
         setBackgroundColor(resolveContainerViewBackground(mContainerBackgroundColor));
+        recolorExistingButtons();
+    }
 
+    private void recolorExistingButtons() {
         int childCount = getChildCount();
         for (int i = 0; i < childCount; i++) {
             View child = getChildAt(i);
@@ -385,40 +391,63 @@ public final class ExtraKeysView extends GridLayout {
 
     public void initDynamicThemeColors(Context context) {
         mHasAppliedTerminalPalette = false;
-        Context dynamicContext = DynamicColors.wrapContextIfAvailable(context);
-        boolean isNight = ThemeUtils.isNightModeEnabled(context);
+        boolean isNight = ThemeUtils.shouldEnableDarkTheme(context, NightMode.getAppNightMode().getName());
+        int expectedNightMask = isNight ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+        Configuration currentConfig = context.getResources().getConfiguration();
+        int currentNightMask = currentConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        Context configContext = context;
+        if (currentNightMask != expectedNightMask) {
+            Configuration overrideConfig = new Configuration(currentConfig);
+            overrideConfig.uiMode = (overrideConfig.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | expectedNightMask;
+            configContext = context.createConfigurationContext(overrideConfig);
+        }
+        int m3Theme = isNight
+            ? com.google.android.material.R.style.Theme_Material3_Dark_NoActionBar
+            : com.google.android.material.R.style.Theme_Material3_Light_NoActionBar;
+        Context themeContext = new ContextThemeWrapper(configContext, m3Theme);
+        Context dynamicContext = DynamicColors.wrapContextIfAvailable(themeContext);
 
-        int defContainer = isNight ? 0xFF1C1B1F : 0xFFF3F3F7;
-        mContainerBackgroundColor = MaterialColors.getColor(dynamicContext,
-            com.google.android.material.R.attr.colorSurfaceContainer,
-            defContainer);
+        // Obsidian neutral fallbacks matching SharedDarkColorScheme / SharedLightColorScheme
+        int defContainer = isNight ? 0xFF121215 : 0xFFEEEEF1;
+        int defKeyBg = isNight ? 0xFF18181B : 0xFFE4E4E7;
+        int defText = isNight ? 0xFFFAFAFA : 0xFF09090B;
+        int defActiveBg = isNight ? 0xFF27272A : 0xFFD4D4D8;
+        int defActiveText = isNight ? 0xFFFAFAFA : 0xFF09090B;
+        int defRipple = isNight ? 0x33FFFFFF : 0x22000000;
 
-        int defKeyBg = isNight ? 0xFF2B2930 : 0xFFE6E5EA;
-        int keyBg = MaterialColors.getColor(dynamicContext,
-            com.google.android.material.R.attr.colorSurfaceContainerHigh,
-            defKeyBg);
+        if (DynamicColors.isDynamicColorAvailable()) {
+            mContainerBackgroundColor = MaterialColors.getColor(dynamicContext,
+                com.google.android.material.R.attr.colorSurfaceContainer,
+                defContainer);
 
-        int defText = isNight ? 0xFFE6E1E5 : 0xFF1C1B1F;
-        int keyText = MaterialColors.getColor(dynamicContext,
-            com.google.android.material.R.attr.colorOnSurface,
-            defText);
+            int keyBg = MaterialColors.getColor(dynamicContext,
+                com.google.android.material.R.attr.colorSurfaceContainerHigh,
+                defKeyBg);
 
-        int defActiveBg = isNight ? 0xFF4F378B : 0xFFE8DEF8;
-        int keyActiveBg = MaterialColors.getColor(dynamicContext,
-            com.google.android.material.R.attr.colorPrimaryContainer,
-            defActiveBg);
+            int keyText = MaterialColors.getColor(dynamicContext,
+                com.google.android.material.R.attr.colorOnSurface,
+                defText);
 
-        int defActiveText = isNight ? 0xFFEADDFF : 0xFF21005D;
-        int keyActiveText = MaterialColors.getColor(dynamicContext,
-            com.google.android.material.R.attr.colorOnPrimaryContainer,
-            defActiveText);
+            int keyActiveBg = MaterialColors.getColor(dynamicContext,
+                com.google.android.material.R.attr.colorPrimaryContainer,
+                defActiveBg);
 
-        mButtonRippleColor = MaterialColors.getColor(dynamicContext,
-            androidx.appcompat.R.attr.colorControlHighlight,
-            isNight ? 0x33FFFFFF : 0x22000000);
+            int keyActiveText = MaterialColors.getColor(dynamicContext,
+                com.google.android.material.R.attr.colorOnPrimaryContainer,
+                defActiveText);
 
-        setButtonColors(keyText, keyActiveText, keyBg, keyActiveBg);
+            mButtonRippleColor = MaterialColors.getColor(dynamicContext,
+                androidx.appcompat.R.attr.colorControlHighlight,
+                defRipple);
+
+            setButtonColors(keyText, keyActiveText, keyBg, keyActiveBg);
+        } else {
+            mContainerBackgroundColor = defContainer;
+            mButtonRippleColor = defRipple;
+            setButtonColors(defText, defActiveText, defKeyBg, defActiveBg);
+        }
         setBackgroundColor(resolveContainerViewBackground(mContainerBackgroundColor));
+        recolorExistingButtons();
     }
 
     public int getContainerBackgroundColor() {

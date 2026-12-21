@@ -71,6 +71,7 @@ import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties
 import com.termux.shared.ui.ExpressiveToastHost
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,7 +106,7 @@ class FileReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val initialDark = isTermuxDarkThemeActive(resources.configuration)
+        val initialDark = isTermuxDarkThemeActive(resources.configuration, this)
         val initialStyle = if (initialDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)
         } else {
@@ -278,6 +279,8 @@ class FileReceiverActivity : ComponentActivity() {
             "uri: \"$uri\", path: \"${uri.path}\", fragment: \"${uri.fragment}\""
         )
         lifecycleScope.launch {
+            var openedStream: InputStream? = null
+            var handedOff = false
             try {
                 val (inputStream, attachmentFileName) = withContext(Dispatchers.IO) {
                     var displayName: String? = null
@@ -291,18 +294,24 @@ class FileReceiverActivity : ComponentActivity() {
                     if (displayName == null) displayName = subjectFromIntent
                     if (displayName == null) displayName = UriUtils.getUriFileBasename(uri, true)
                     val stream = contentResolver.openInputStream(uri)
+                    openedStream = stream
                     stream to displayName
                 }
                 if (!isFinishing && !isDestroyed) {
                     promptNameAndSave(inputStream, attachmentFileName)
-                } else {
-                    try { inputStream?.close() } catch (_: IOException) {}
+                    handedOff = true
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!isFinishing && !isDestroyed) {
                     showErrorDialogAndQuit("Unable to handle shared content:\n\n${e.message}")
                 }
                 Logger.logStackTraceWithMessage(LOG_TAG, "handleContentUri(uri=$uri) failed", e)
+            } finally {
+                if (!handedOff) {
+                    try { openedStream?.close() } catch (_: IOException) {}
+                }
             }
         }
     }

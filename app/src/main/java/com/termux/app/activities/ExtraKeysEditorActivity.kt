@@ -2,6 +2,7 @@ package com.termux.app.activities
 
 import android.graphics.Color
 import android.os.Bundle
+import androidx.core.graphics.drawable.toDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -29,7 +30,8 @@ class ExtraKeysEditorActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val initialDark = isTermuxDarkThemeActive(resources.configuration)
+        val initialDark = isTermuxDarkThemeActive(resources.configuration, this)
+        window.setBackgroundDrawable((if (initialDark) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
         val initialStyle = if (initialDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)
         } else {
@@ -42,6 +44,7 @@ class ExtraKeysEditorActivity : ComponentActivity() {
         setContent {
             val darkTheme = shouldUseTermuxDarkTheme()
             LaunchedEffect(darkTheme) {
+                window.setBackgroundDrawable((if (darkTheme) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
                 val style = if (darkTheme) {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {

@@ -525,7 +525,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
         if (activeSlotViews.isEmpty()) return
         activeSlotIndex = activeSlot.coerceIn(0, activeSlotViews.lastIndex)
         for (i in paneHosts.indices) {
-            val title = titles.getOrNull(i) ?: context.getString(R.string.session_default_title, i + 1)
+            val title = titles.getOrNull(i) ?: formatDefaultSessionTitle(i + 1)
             val activeChanged = paneHosts[i].bindState(
                 slotIndex = i,
                 title = title,
@@ -536,6 +536,9 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             }
         }
     }
+
+    private fun formatDefaultSessionTitle(slotNumber: Int): String =
+        context.getString(R.string.session_default_title, slotNumber)
 
     private fun revealOnlyPaneToolbarIfAutoHide(targetSlot: Int) {
         if (paneHosts.isEmpty()) return
@@ -680,7 +683,7 @@ class TerminalSplitContainerView @JvmOverloads constructor(
             host.applyToolbarConfiguration(toolbarVisibilityMode, toolbarStyleMode, dragSwapEnabled)
             host.bindState(
                 slotIndex = idx,
-                title = titles.getOrNull(idx) ?: context.getString(R.string.session_default_title, idx + 1),
+                title = titles.getOrNull(idx) ?: formatDefaultSessionTitle(idx + 1),
                 isActive = (idx == activeSlot)
             )
             paneHosts.add(host)

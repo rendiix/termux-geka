@@ -260,7 +260,7 @@ fun TerminalContextSheetContent(
                 badgeColor = if (state.isRunning) {
                     MaterialTheme.colorScheme.secondary
                 } else {
-                    MaterialTheme.colorScheme.outline
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
             Spacer(modifier = Modifier.width(4.dp))
@@ -397,11 +397,7 @@ private fun SheetSectionTitle(title: String) {
 private fun ConnectedInsetSheet(content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -419,10 +415,6 @@ private fun QuickTile(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        ),
         modifier = modifier
             .height(38.dp)
             .clip(RoundedCornerShape(10.dp))

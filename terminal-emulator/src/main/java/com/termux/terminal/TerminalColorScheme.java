@@ -11,29 +11,28 @@ import java.util.Properties;
  */
 public final class TerminalColorScheme {
 
-    /** http://upload.wikimedia.org/wikipedia/en/1/15/Xterm_256color_chart.svg, but with blue color brighter. */
+    /** Default terminal color scheme: Catppuccin Mocha. */
     private static final int[] DEFAULT_COLORSCHEME = {
-        // 16 original colors. First 8 are dim.
-        0xff000000, // black
-        0xffcd0000, // dim red
-        0xff00cd00, // dim green
-        0xffcdcd00, // dim yellow
-        0xff6495ed, // dim blue
-        0xffcd00cd, // dim magenta
-        0xff00cdcd, // dim cyan
-        0xffe5e5e5, // dim white
-        // Second 8 are bright:
-        0xff7f7f7f, // medium grey
-        0xffff0000, // bright red
-        0xff00ff00, // bright green
-        0xffffff00, // bright yellow
-        0xff5c5cff, // light blue
-        0xffff00ff, // bright magenta
-        0xff00ffff, // bright cyan
-        0xffffffff, // bright white
+        // 16 original colors (Catppuccin Mocha). First 8 are normal, next 8 are bright.
+        0xff45475a, // color0 (surface1)
+        0xfff38ba8, // color1 (red)
+        0xffa6e3a1, // color2 (green)
+        0xfff9e2af, // color3 (yellow)
+        0xff89b4fa, // color4 (blue)
+        0xfff5c2e7, // color5 (pink)
+        0xff94e2d5, // color6 (teal)
+        0xffbac2de, // color7 (subtext1)
+        0xff585b70, // color8 (surface2)
+        0xfff38ba8, // color9 (bright red)
+        0xffa6e3a1, // color10 (bright green)
+        0xfff9e2af, // color11 (bright yellow)
+        0xff89b4fa, // color12 (bright blue)
+        0xfff5c2e7, // color13 (bright pink)
+        0xff94e2d5, // color14 (bright teal)
+        0xffa6adc8, // color15 (subtext0)
 
-        // 216 color cube, six shades of each color:
-        0xff000000, 0xff00005f, 0xff000087, 0xff0000af, 0xff0000d7, 0xff0000ff, 0xff005f00, 0xff005f5f, 0xff005f87, 0xff005faf, 0xff005fd7, 0xff005fff,
+        // 216 color cube (color16/17 overridden with Catppuccin Mocha peach/rosewater):
+        0xfffab387, 0xfff5e0dc, 0xff000087, 0xff0000af, 0xff0000d7, 0xff0000ff, 0xff005f00, 0xff005f5f, 0xff005f87, 0xff005faf, 0xff005fd7, 0xff005fff,
         0xff008700, 0xff00875f, 0xff008787, 0xff0087af, 0xff0087d7, 0xff0087ff, 0xff00af00, 0xff00af5f, 0xff00af87, 0xff00afaf, 0xff00afd7, 0xff00afff,
         0xff00d700, 0xff00d75f, 0xff00d787, 0xff00d7af, 0xff00d7d7, 0xff00d7ff, 0xff00ff00, 0xff00ff5f, 0xff00ff87, 0xff00ffaf, 0xff00ffd7, 0xff00ffff,
         0xff5f0000, 0xff5f005f, 0xff5f0087, 0xff5f00af, 0xff5f00d7, 0xff5f00ff, 0xff5f5f00, 0xff5f5f5f, 0xff5f5f87, 0xff5f5faf, 0xff5f5fd7, 0xff5f5fff,
@@ -57,7 +56,40 @@ public final class TerminalColorScheme {
         0xff808080, 0xff8a8a8a, 0xff949494, 0xff9e9e9e, 0xffa8a8a8, 0xffb2b2b2, 0xffbcbcbc, 0xffc6c6c6, 0xffd0d0d0, 0xffdadada, 0xffe4e4e4, 0xffeeeeee,
 
         // COLOR_INDEX_DEFAULT_FOREGROUND, COLOR_INDEX_DEFAULT_BACKGROUND and COLOR_INDEX_DEFAULT_CURSOR:
-        0xffffffff, 0xff000000, 0xffffffff};
+        0xffcdd6f4, 0xff1e1e2e, 0xfff5e0dc};
+
+    /**
+     * Baseline palette used when parsing non-default .properties themes:
+     * standard xterm ANSI 0..15, 216-color cube (no Catppuccin color16/17 overrides),
+     * and grayscale ramp, with Catppuccin Mocha foreground/background/cursor defaults.
+     */
+    private static final int[] PROPERTIES_BASE_COLORSCHEME = buildPropertiesBaseColorScheme();
+
+    private static int[] buildPropertiesBaseColorScheme() {
+        int[] base = DEFAULT_COLORSCHEME.clone();
+        int[] xtermAnsi16 = {
+            0xff000000, // black
+            0xffcd0000, // dim red
+            0xff00cd00, // dim green
+            0xffcdcd00, // dim yellow
+            0xff6495ed, // dim blue
+            0xffcd00cd, // dim magenta
+            0xff00cdcd, // dim cyan
+            0xffe5e5e5, // dim white
+            0xff7f7f7f, // medium grey
+            0xffff0000, // bright red
+            0xff00ff00, // bright green
+            0xffffff00, // bright yellow
+            0xff5c5cff, // light blue
+            0xffff00ff, // bright magenta
+            0xff00ffff, // bright cyan
+            0xffffffff, // bright white
+        };
+        System.arraycopy(xtermAnsi16, 0, base, 0, xtermAnsi16.length);
+        base[16] = 0xff000000;
+        base[17] = 0xff00005f;
+        return base;
+    }
 
     public final int[] mDefaultColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
@@ -70,7 +102,11 @@ public final class TerminalColorScheme {
     }
 
     public void updateWith(Properties props) {
-        reset();
+        if (props.isEmpty()) {
+            reset();
+            return;
+        }
+        System.arraycopy(PROPERTIES_BASE_COLORSCHEME, 0, mDefaultColors, 0, TextStyle.NUM_INDEXED_COLORS);
         boolean cursorPropExists = false;
         for (Map.Entry<Object, Object> entries : props.entrySet()) {
             String key = (String) entries.getKey();

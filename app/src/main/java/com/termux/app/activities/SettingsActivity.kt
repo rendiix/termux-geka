@@ -4,12 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Environment
+import androidx.core.graphics.drawable.toDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +29,7 @@ import com.termux.app.ui.settings.TermuxExpressiveSettingsScreen
 import com.termux.app.ui.settings.TermuxSettingsNavigationCallbacks
 import com.termux.app.ui.theme.TermuxTheme
 import com.termux.app.ui.theme.isTermuxDarkThemeActive
+import com.termux.app.ui.theme.shouldUseTermuxDarkTheme
 import com.termux.shared.activities.ReportActivity
 import com.termux.shared.android.AndroidUtils
 import com.termux.shared.file.FileUtils
@@ -37,7 +38,6 @@ import com.termux.shared.logger.Logger
 import com.termux.shared.models.ReportInfo
 import com.termux.shared.termux.TermuxConstants
 import com.termux.shared.termux.TermuxUtils
-import com.termux.shared.termux.settings.properties.TermuxPropertyConstants
 import com.termux.shared.ui.ExpressiveToastHost
 import com.termux.shared.ui.TermuxToastBus
 import com.termux.shared.ui.ToastTone
@@ -121,7 +121,8 @@ class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val initialDark = isTermuxDarkThemeActive(resources.configuration)
+        val initialDark = isTermuxDarkThemeActive(resources.configuration, this)
+        window.setBackgroundDrawable((if (initialDark) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
         val initialStyle = if (initialDark) {
             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {
@@ -136,12 +137,9 @@ class SettingsActivity : ComponentActivity() {
 
         setContent {
             val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
-            val darkTheme = when (uiState.corePrefs.properties.nightMode) {
-                TermuxPropertyConstants.IVALUE_NIGHT_MODE_TRUE -> true
-                TermuxPropertyConstants.IVALUE_NIGHT_MODE_FALSE -> false
-                else -> isSystemInDarkTheme()
-            }
+            val darkTheme = shouldUseTermuxDarkTheme(uiState.corePrefs.properties.nightMode)
             LaunchedEffect(darkTheme) {
+                window.setBackgroundDrawable((if (darkTheme) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
                 val style = if (darkTheme) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {

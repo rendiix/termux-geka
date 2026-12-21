@@ -102,7 +102,6 @@ private fun BackgroundOpacityCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -154,12 +153,13 @@ private fun BackgroundOpacityCard(
                         color = if (selected) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            MaterialTheme.colorScheme.surfaceContainerHighest
                         },
-                        border = BorderStroke(
-                            0.7.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        ),
+                        border = if (selected) {
+                            BorderStroke(0.7.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(50))
@@ -211,7 +211,6 @@ private fun BackgroundPicturesCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -267,8 +266,8 @@ private fun BackgroundPicturesCard(
             )
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                thickness = 0.6.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                thickness = 0.5.dp,
                 modifier = Modifier.padding(vertical = 10.dp)
             )
 
@@ -323,11 +322,17 @@ private fun OrientationPictureSlotRow(
                 modifier = Modifier
                     .size(width = thumbWidth, height = thumbHeight)
                     .clip(thumbShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(
-                        width = 0.8.dp,
-                        color = if (hasImage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        shape = thumbShape
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .then(
+                        if (hasImage) {
+                            Modifier.border(
+                                width = 0.8.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = thumbShape
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                     .clickable(enabled = !isBusy, onClick = onPick)
             ) {
@@ -379,7 +384,7 @@ private fun OrientationPictureSlotRow(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 contentColor = MaterialTheme.colorScheme.onSurface
             )
         ) {

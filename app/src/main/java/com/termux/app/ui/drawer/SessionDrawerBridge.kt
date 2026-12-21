@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import com.termux.BuildConfig
 import com.termux.app.TermuxActivity
 import com.termux.app.activities.SettingsActivity
 import com.termux.app.terminal.split.SplitLayoutPreset
@@ -215,7 +214,6 @@ class SessionDrawerBridge(private val activity: TermuxActivity) {
 
                 TermuxSessionDrawer(
                     items = cur.items,
-                    appVersion = BuildConfig.VERSION_NAME,
                     currentSplitPreset = cur.currentSplitPreset,
                     activeSplitSlotIndex = cur.activeSplitSlotIndex,
                     enabledSplitPresets = cur.enabledSplitPresets,

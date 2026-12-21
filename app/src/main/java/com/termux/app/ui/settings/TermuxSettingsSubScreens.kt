@@ -141,14 +141,12 @@ internal fun MainSettingsContent(
             SettingsItemRow(
                 icon = Icons.Default.SaveAlt,
                 title = stringResource(R.string.settings_backup_config),
-                subtitle = stringResource(R.string.settings_backup_config_desc),
                 onClick = navigation.onBackupConfig
             )
             SettingsRowDivider()
             SettingsItemRow(
                 icon = Icons.Default.Download,
                 title = stringResource(R.string.settings_restore_config),
-                subtitle = stringResource(R.string.settings_restore_config_desc),
                 onClick = navigation.onRestoreConfig
             )
         }
@@ -236,7 +234,6 @@ internal fun TermuxAppearanceSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Tune,
                 title = stringResource(R.string.settings_margin_adjustment),
-                subtitle = stringResource(R.string.settings_margin_adjustment_desc),
                 checked = corePrefs.terminalMarginAdjustment,
                 onCheckedChange = callbacks.onToggleTerminalMarginAdjustment
             )
@@ -288,7 +285,6 @@ internal fun TermuxAppearanceSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.FormatBold,
                 title = stringResource(R.string.settings_bold_as_bright),
-                subtitle = stringResource(R.string.settings_bold_as_bright_desc),
                 checked = corePrefs.boldAsBright,
                 onCheckedChange = callbacks.onToggleBoldAsBright
             )
@@ -296,7 +292,6 @@ internal fun TermuxAppearanceSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Code,
                 title = stringResource(R.string.settings_font_ligatures),
-                subtitle = stringResource(R.string.settings_font_ligatures_desc),
                 checked = corePrefs.fontLigatures,
                 onCheckedChange = callbacks.onToggleFontLigatures
             )
@@ -375,7 +370,6 @@ internal fun TermuxKeyboardSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Code,
                 title = stringResource(R.string.settings_char_based_input),
-                subtitle = stringResource(R.string.settings_char_based_input_desc),
                 checked = props.enforceCharBasedInput,
                 onCheckedChange = callbacks.onToggleEnforceCharBasedInput
             )
@@ -409,7 +403,6 @@ internal fun TermuxKeyboardSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.DoNotDisturbOn,
                 title = stringResource(R.string.settings_disable_hw_shortcuts),
-                subtitle = stringResource(R.string.settings_disable_hw_shortcuts_desc),
                 checked = props.disableHardwareKeyboardShortcuts,
                 onCheckedChange = callbacks.onToggleDisableHardwareKeyboardShortcuts
             )
@@ -417,7 +410,6 @@ internal fun TermuxKeyboardSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Terminal,
                 title = stringResource(R.string.settings_ctrl_space_workaround),
-                subtitle = stringResource(R.string.settings_ctrl_space_workaround_desc),
                 checked = props.ctrlSpaceWorkaround,
                 onCheckedChange = callbacks.onToggleCtrlSpaceWorkaround
             )
@@ -523,7 +515,6 @@ internal fun TermuxGestureSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Mouse,
                 title = stringResource(R.string.settings_touch_mouse),
-                subtitle = stringResource(R.string.settings_touch_mouse_desc),
                 checked = gesturePrefs.touchMouseEnabled,
                 onCheckedChange = callbacks.onToggleTouchMouseEnabled
             )
@@ -630,7 +621,6 @@ internal fun TermuxDiagnosticsSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.Code,
                 title = stringResource(R.string.settings_key_logging),
-                subtitle = stringResource(R.string.settings_key_logging_desc),
                 checked = corePrefs.terminalViewKeyLogging,
                 onCheckedChange = callbacks.onToggleTerminalViewKeyLogging
             )
@@ -717,7 +707,6 @@ internal fun TermuxSplitPaneSettingsContent(
             SettingsSwitchRow(
                 icon = Icons.Default.TouchApp,
                 title = stringResource(R.string.settings_drag_swap),
-                subtitle = stringResource(R.string.settings_drag_swap_desc),
                 checked = splitPanePrefs.dragSwapEnabled,
                 onCheckedChange = callbacks.onToggleDragSwap
             )

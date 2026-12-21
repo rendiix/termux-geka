@@ -6,13 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
+import androidx.core.graphics.drawable.toDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -97,7 +97,8 @@ open class ReportActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Logger.logVerbose(LOG_TAG, "onCreate")
 
-        val initialDark = isSharedDarkThemeActive(resources.configuration)
+        val initialDark = isSharedDarkThemeActive(resources.configuration, this)
+        window.setBackgroundDrawable((if (initialDark) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
         val initialStyle = if (initialDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)
         } else {
@@ -120,6 +121,7 @@ open class ReportActivity : ComponentActivity() {
         setContent {
             val darkTheme = shouldUseSharedDarkTheme()
             LaunchedEffect(darkTheme) {
+                window.setBackgroundDrawable((if (darkTheme) 0xFF000000.toInt() else 0xFFFAFAFA.toInt()).toDrawable())
                 val style = if (darkTheme) {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {
@@ -609,7 +611,7 @@ private fun ReportScreen(
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -666,7 +668,10 @@ private fun ReportScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                items(blocks) { block ->
+                itemsIndexed(
+                    items = blocks,
+                    key = { index, block -> "${index}_${block.javaClass.simpleName}" }
+                ) { _, block ->
                     val linkColor = MaterialTheme.colorScheme.primary
                     val codeBgColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     when (block) {
@@ -691,10 +696,6 @@ private fun ReportScreen(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {

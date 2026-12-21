@@ -4,27 +4,10 @@ use std::fs;
 use std::path::Path;
 
 const DEFAULT_COLORSCHEME: [u32; 259] = build_default_colorscheme();
+const PROPERTIES_BASE_COLORSCHEME: [u32; 259] = build_properties_base_colorscheme();
 
-const fn build_default_colorscheme() -> [u32; 259] {
+const fn build_xterm_cube_palette(ansi16: [u32; 16], fg: u32, bg: u32, cursor: u32) -> [u32; 259] {
     let mut c = [0u32; 259];
-    let ansi16: [u32; 16] = [
-        0xff000000, // black
-        0xffcd0000, // dim red
-        0xff00cd00, // dim green
-        0xffcdcd00, // dim yellow
-        0xff6495ed, // dim blue
-        0xffcd00cd, // dim magenta
-        0xff00cdcd, // dim cyan
-        0xffe5e5e5, // dim white
-        0xff7f7f7f, // medium grey
-        0xffff0000, // bright red
-        0xff00ff00, // bright green
-        0xffffff00, // bright yellow
-        0xff5c5cff, // light blue
-        0xffff00ff, // bright magenta
-        0xff00ffff, // bright cyan
-        0xffffffff, // bright white
-    ];
     let mut i = 0;
     while i < 16 {
         c[i] = ansi16[i];
@@ -48,10 +31,57 @@ const fn build_default_colorscheme() -> [u32; 259] {
         g += 1;
     }
 
-    c[256] = 0xffffffff; // foreground
-    c[257] = 0xff000000; // background
-    c[258] = 0xffffffff; // cursor
+    c[256] = fg;
+    c[257] = bg;
+    c[258] = cursor;
     c
+}
+
+const fn build_default_colorscheme() -> [u32; 259] {
+    let ansi16: [u32; 16] = [
+        0xff45475a, // color0 (surface1)
+        0xfff38ba8, // color1 (red)
+        0xffa6e3a1, // color2 (green)
+        0xfff9e2af, // color3 (yellow)
+        0xff89b4fa, // color4 (blue)
+        0xfff5c2e7, // color5 (pink)
+        0xff94e2d5, // color6 (teal)
+        0xffbac2de, // color7 (subtext1)
+        0xff585b70, // color8 (surface2)
+        0xfff38ba8, // color9 (bright red)
+        0xffa6e3a1, // color10 (bright green)
+        0xfff9e2af, // color11 (bright yellow)
+        0xff89b4fa, // color12 (bright blue)
+        0xfff5c2e7, // color13 (bright pink)
+        0xff94e2d5, // color14 (bright teal)
+        0xffa6adc8, // color15 (subtext0)
+    ];
+    let mut c = build_xterm_cube_palette(ansi16, 0xffcdd6f4, 0xff1e1e2e, 0xfff5e0dc);
+    c[16] = 0xfffab387; // color16 (peach)
+    c[17] = 0xfff5e0dc; // color17 (rosewater)
+    c
+}
+
+const fn build_properties_base_colorscheme() -> [u32; 259] {
+    let ansi16: [u32; 16] = [
+        0xff000000, // black
+        0xffcd0000, // dim red
+        0xff00cd00, // dim green
+        0xffcdcd00, // dim yellow
+        0xff6495ed, // dim blue
+        0xffcd00cd, // dim magenta
+        0xff00cdcd, // dim cyan
+        0xffe5e5e5, // dim white
+        0xff7f7f7f, // medium grey
+        0xffff0000, // bright red
+        0xff00ff00, // bright green
+        0xffffff00, // bright yellow
+        0xff5c5cff, // light blue
+        0xffff00ff, // bright magenta
+        0xff00ffff, // bright cyan
+        0xffffffff, // bright white
+    ];
+    build_xterm_cube_palette(ansi16, 0xffcdd6f4, 0xff1e1e2e, 0xfff5e0dc)
 }
 
 fn perceived_brightness(argb: u32) -> i32 {
@@ -100,8 +130,9 @@ fn parse_color_value(raw: &str) -> Option<u32> {
 }
 
 fn parse_properties(content: &str) -> Result<[u32; 259], String> {
-    let mut colors = DEFAULT_COLORSCHEME;
+    let mut colors = PROPERTIES_BASE_COLORSCHEME;
     let mut cursor_exists = false;
+    let mut has_entries = false;
 
     for raw_line in content.lines() {
         let line = raw_line.trim_start();
@@ -119,6 +150,7 @@ fn parse_properties(content: &str) -> Result<[u32; 259], String> {
         if key.is_empty() {
             continue;
         }
+        has_entries = true;
 
         let color_idx = if key == "foreground" {
             256usize
@@ -142,6 +174,10 @@ fn parse_properties(content: &str) -> Result<[u32; 259], String> {
         let parsed = parse_color_value(val)
             .ok_or_else(|| format!("Invalid color value for {key}: {val}"))?;
         colors[color_idx] = parsed;
+    }
+
+    if !has_entries {
+        return Ok(DEFAULT_COLORSCHEME);
     }
 
     if !cursor_exists {
@@ -271,13 +307,13 @@ fn main() {
     let default_preview = preview_from_palette(&DEFAULT_COLORSCHEME);
     let default_entry = ThemeEntry {
         id: "Default".to_string(),
-        display_name: "Default (OLED Black)".to_string(),
-        display_name_lower: "default (oled black)".to_string(),
+        display_name: "Default (Catppuccin Mocha)".to_string(),
+        display_name_lower: "default (catppuccin mocha)".to_string(),
         is_default: true,
         is_dark: true,
         preview_19: default_preview,
         raw_properties: "# Using default color theme.\n".to_string(),
-        license: None,
+        license: licenses.get("catppuccin-mocha").cloned(),
     };
     themes.insert(0, default_entry);
 

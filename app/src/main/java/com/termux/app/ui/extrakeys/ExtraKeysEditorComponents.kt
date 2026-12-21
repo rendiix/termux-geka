@@ -100,11 +100,11 @@ internal data class ActiveDragState(
 internal fun GridKeyTile(
     displayLabel: String,
     popupLabel: String?,
-    allCaps: Boolean = true,
-    maxCols: Int = 7,
     isSelected: Boolean,
     isDraggingGhost: Boolean,
     modifier: Modifier = Modifier,
+    allCaps: Boolean = true,
+    maxCols: Int = 7,
     showLeadingIndicator: Boolean = false,
     showTrailingIndicator: Boolean = false
 ) {
@@ -121,7 +121,7 @@ internal fun GridKeyTile(
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+        MaterialTheme.colorScheme.surfaceContainerHighest
     }
     val keyFontSize = when {
         maxCols >= 11 -> 10.sp
@@ -216,7 +216,6 @@ internal fun SelectedKeyInspectorBar(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -295,13 +294,12 @@ internal fun SelectedKeyInspectorBar(
 internal fun CatalogKeyCard(
     display: String,
     description: String,
-    compactSingleLine: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactSingleLine: Boolean = false
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
         modifier = modifier
     ) {
         if (compactSingleLine) {

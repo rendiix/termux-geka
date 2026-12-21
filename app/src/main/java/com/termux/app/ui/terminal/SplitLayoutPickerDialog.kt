@@ -131,7 +131,7 @@ fun SplitLayoutPickerDialog(
                     StatusPill(
                         label = currentPreset.shortLabel,
                         badgeColor = if (currentPreset == SplitLayoutPreset.SINGLE) {
-                            MaterialTheme.colorScheme.outline
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.primary
                         }
@@ -232,8 +232,8 @@ fun SplitLayoutPickerDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                    thickness = 0.6.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    thickness = 0.5.dp,
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
 
@@ -243,7 +243,6 @@ fun SplitLayoutPickerDialog(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
@@ -364,14 +363,11 @@ fun SnapLayoutWireframePreview(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (isSelectedCard) 1.4.dp else 0.7.dp,
-            color = if (isSelectedCard) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            }
-        ),
+        border = if (isSelectedCard) {
+            BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = modifier
             .fillMaxWidth()
             .height(height)
@@ -511,14 +507,11 @@ private fun SnapZoneTile(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHighest
         },
-        border = BorderStroke(
-            width = if (highlighted) 1.2.dp else 0.6.dp,
-            color = if (highlighted) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-            }
-        ),
+        border = if (highlighted) {
+            BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = clickableModifier
     ) {
         Box(contentAlignment = Alignment.Center) {
